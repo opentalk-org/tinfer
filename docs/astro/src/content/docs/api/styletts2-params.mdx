@@ -4,13 +4,13 @@ description: Explicit settings for the Rust StyleTTS2 model.
 ---
 
 Configure these fields in model `settings`; Rust callers can override them through
-`StreamParams.model`. Missing required fields and unknown fields are rejected.
+`StreamParams.model`. Missing required fields and unknown fields are rejected when a
+stream opens. The language is chosen per stream through `StreamParams.language`.
 
 | Field | Purpose |
 | --- | --- |
 | `use_diffusion` | Enable diffusion refinement |
 | `phonemized` | Treat input as phonemes |
-| `language` | Language code; empty uses the model language |
 | `embedding_scale` | Diffusion guidance scale |
 | `diffusion_steps` | Between 2 and 5 |
 | `style_interpolation_factor` | Style continuity between text units |

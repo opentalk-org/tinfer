@@ -4,10 +4,13 @@ description: The Rust audio delivery structure.
 ---
 
 `AudioChunk` contains `audio: Vec<f32>`, `sample_rate: u32`, `chunk_index: u64`,
-`text_span: Range<usize>`, and optional `alignment`.
+`source: Range<usize>`, `start_us: u64`, and optional `alignment`.
 
-The index advances for each nonempty audio output. The span refers to its text unit;
-multiple audio windows can share that span. Errors arrive through `Result`, separately.
+The index advances for each nonempty audio output. `source` is the UTF-8 byte range of
+the stream input the audio renders; multiple audio windows can share it, and inserted
+silence has an empty range at the break's position. `start_us` places the first sample
+on the stream's utterance clock, which counts every delivered sample including silence.
+Errors arrive through `Result`, separately.
 
 `AudioChunk::merge` concatenates audio and checks sample rates. It returns the overall
-text span and does not merge alignment metadata.
+source range and does not merge alignment metadata.

@@ -26,22 +26,20 @@ test("model changes replace language choices and select baked default", () => {
   assert.equal(language.value, "pl");
 });
 
-test("single socket mode enables timing and its chunk schedule after protocol switch", () => {
-  assert.deepEqual(controlState("api", "ws_single"), {
+test("single socket mode enables timing and its chunk schedule", () => {
+  assert.deepEqual(controlState("ws_single"), {
     timing: true,
     granularityDisabled: false,
-    voiceSettingsDisabled: false,
     scheduleDisabled: false,
   });
 });
 
 test("POST modes disable socket schedule and plain audio disables highlighting", () => {
-  assert.deepEqual(controlState("api", "post_audio"), {
+  assert.deepEqual(controlState("post_audio"), {
     timing: false,
     granularityDisabled: true,
-    voiceSettingsDisabled: false,
     scheduleDisabled: true,
   });
-  assert.equal(controlState("api", "stream_timing").granularityDisabled, false);
-  assert.equal(controlState("api", "stream_timing").scheduleDisabled, true);
+  assert.equal(controlState("stream_timing").granularityDisabled, false);
+  assert.equal(controlState("stream_timing").scheduleDisabled, true);
 });

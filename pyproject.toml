@@ -7,7 +7,7 @@ dependencies = ["tinfer-model-conversion"]
 
 [dependency-groups]
 dev = ["pytest>=8"]
-examples = ["grpcio-tools>=1.76", "websockets>=15"]
+examples = ["websockets>=15"]
 
 [tool.uv.workspace]
 members = ["tools/model_conversion"]

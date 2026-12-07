@@ -102,7 +102,7 @@ impl SpeechQuery {
             model.insert("apply_text_normalization".into(), serde_json::json!(normalization));
         }
         if let Some(language) = &self.language_code {
-            model.insert("language".into(), serde_json::json!(language));
+            params.language = Some(language.clone());
         }
         params
     }

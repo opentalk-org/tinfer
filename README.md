@@ -1,6 +1,6 @@
 # Tinfer
 
-Streaming StyleTTS2 inference with gRPC and ElevenLabs-compatible HTTP/WebSocket APIs.
+Streaming TTS inference with ElevenLabs-compatible HTTP/WebSocket APIs.
 The Rust engine schedules streams, batches model calls, and cuts text into synthesis units.
 StyleTTS2 generates audio through native ONNX Runtime or TensorRT execution.
 
@@ -63,4 +63,4 @@ uv run pytest tools/model_conversion/tests
 `nix build .#tinfer` builds the CPU server; `nix build .#tinfer-server` builds its OCI image.
 Mount your exported model and supply a matching YAML configuration when running the image.
 
-Python HTTP, WebSocket, and gRPC clients are retained in [examples](examples/README.md).
+Python HTTP and WebSocket clients are retained in [examples](examples/README.md).

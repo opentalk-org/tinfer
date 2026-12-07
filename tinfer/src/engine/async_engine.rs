@@ -1,6 +1,8 @@
 use std::sync::Arc;
+use std::time::Duration;
 
-use crate::{AudioChunk, Engine, ModelConfig, ModelInfo, Result, Stream, StreamParams};
+use super::engine::StreamEvent;
+use crate::{AudioChunk, Engine, InstanceInfo, ModelConfig, ModelInfo, Result, Stream, StreamParams};
 
 #[derive(Clone)]
 pub struct AsyncEngine {
@@ -21,9 +23,17 @@ impl AsyncEngine {
         self.call(move |engine| engine.load_model(config)).await
     }
 
-    pub async fn unload_model(&self, model: &str) -> Result<()> {
+    pub async fn reload_model(&self, config: ModelConfig, drain: Duration) -> Result<()> {
+        self.call(move |engine| engine.reload_model(config, drain)).await
+    }
+
+    pub async fn unload_model(&self, model: &str, drain: Duration) -> Result<()> {
         let model = model.to_owned();
-        self.call(move |engine| engine.unload_model(&model)).await
+        self.call(move |engine| engine.unload_model(&model, drain)).await
+    }
+
+    pub async fn instances(&self) -> Result<Vec<InstanceInfo>> {
+        self.call(|engine| engine.instances()).await
     }
 
     pub async fn get_model_ids(&self) -> Result<Vec<String>> {
@@ -75,6 +85,23 @@ impl AsyncStream {
     pub async fn add_text(&self, text: &str) -> Result<()> {
         let text = text.to_owned();
         self.call(move |stream| stream.add_text(&text)).await
+    }
+
+    pub async fn add_break(&self, duration: Duration) -> Result<()> {
+        self.call(move |stream| stream.add_break(duration)).await
+    }
+
+    pub async fn add_mark(&self, name: &str) -> Result<()> {
+        let name = name.to_owned();
+        self.call(move |stream| stream.add_mark(&name)).await
+    }
+
+    pub async fn flush(&self, sequence: u64) -> Result<()> {
+        self.call(move |stream| stream.flush(sequence)).await
+    }
+
+    pub async fn recv_event(&self) -> Result<StreamEvent> {
+        self.call(|stream| stream.recv_event()).await
     }
 
     pub async fn force_generate(&self) -> Result<()> {

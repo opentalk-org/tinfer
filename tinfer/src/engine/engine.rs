@@ -4,30 +4,52 @@ use std::time::Duration;
 
 use crossbeam_channel::{Receiver, Sender, bounded};
 
-use super::caller::{Call, callers};
+use super::caller::Call;
+use super::timeline::Event;
 use crate::models::Model;
-use crate::{AudioChunk, Config, Error, ModelInfo, Result, StreamParams};
+use crate::{AudioChunk, Config, Error, ModelConfig, ModelInfo, Result, StreamParams};
 
 pub(crate) enum Delivery {
     Chunk(AudioChunk),
+    Mark { name: String, at_us: u64 },
+    Flushed(u64),
     End(bool),
     Error(Error),
 }
 
+/// What a stream produces, in timeline order.
+#[derive(Clone, Debug, PartialEq)]
+pub enum StreamEvent {
+    Audio(AudioChunk),
+    /// A mark reached on the utterance clock.
+    Mark {
+        name: String,
+        at_us: u64,
+    },
+    /// Everything before the flush with this sequence number is delivered.
+    Flushed(u64),
+    /// All input so far is rendered; `finished` when the stream accepts no more.
+    End {
+        finished: bool,
+    },
+}
+
 pub(crate) enum Message {
-    Load(crate::ModelConfig, Sender<Result<()>>),
-    Unload(String, Sender<Result<()>>),
+    Add(Instance, Sender<Result<()>>),
+    Replace(Instance, Duration, Sender<Result<()>>),
+    Unload(String, Duration, Sender<Result<()>>),
+    Instances(Sender<Result<Vec<InstanceInfo>>>),
     Models(Sender<Result<Vec<ModelInfo>>>),
     Voices(String, Sender<Result<Vec<String>>>),
     Create(String, String, StreamParams, Option<String>, Sender<Result<(u64, Receiver<Delivery>)>>),
     Append(u64, String, Sender<Result<()>>),
+    Insert(u64, Event, Sender<Result<()>>),
     Wake(u64, Sender<Result<()>>),
     Force(u64, Sender<Result<()>>),
     Finish(u64, Sender<Result<()>>),
     Cancel(u64, Sender<Result<()>>),
-    State(u64, Sender<Result<serde_json::Value>>),
     Close(u64, Sender<Result<()>>),
-    Complete(Call, Result<Vec<crate::ModelOutput>>),
+    Complete(Call, Result<Vec<crate::models::StepOutput>>),
     Stop(Sender<Result<()>>),
 }
 
@@ -44,40 +66,65 @@ pub struct Stream {
     rx: Receiver<Delivery>,
 }
 
-pub(super) type LoadedModel = (Arc<dyn Model>, usize, serde_json::Map<String, serde_json::Value>);
+/// A model loaded outside the coordinator, so loading never stalls running streams.
+pub(crate) struct Instance {
+    pub model: Arc<dyn Model>,
+    pub config: ModelConfig,
+}
+
+impl Instance {
+    fn load(config: ModelConfig) -> Result<Self> {
+        config.validate()?;
+        Ok(Self { model: crate::models::load(&config)?, config })
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum InstanceState {
+    Ready,
+    /// Takes no new streams and is removed once its streams end or its drain timeout passes.
+    Draining,
+}
+
+#[derive(Clone, Debug)]
+pub struct InstanceInfo {
+    pub instance: u64,
+    pub state: InstanceState,
+    pub streams: usize,
+    pub config: ModelConfig,
+}
 
 impl Engine {
     pub fn new(config: Config) -> Result<Self> {
         config.validate()?;
-        let loaded = config
-            .models
-            .iter()
-            .map(|model| {
-                let settings = model.settings.as_object().expect("validated model settings are an object").clone();
-                crate::models::load(model).map(|loaded| (loaded, model.max_batch, settings))
-            })
-            .collect::<Result<Vec<_>>>()?;
+        let instances = config.models.into_iter().map(Instance::load).collect::<Result<Vec<_>>>()?;
         let (tx, rx) = bounded(config.engine.queue_capacity);
-        let (work_tx, work_rx) = bounded(config.engine.queue_capacity);
-        let caller_count = config.models.len().max(1);
-        let caller_joins = callers(caller_count, work_rx, tx.clone());
         let batch_wait = Duration::from_millis(config.engine.engine_timeout_ms);
         let defaults = config.defaults.stream_params();
-        let join = std::thread::spawn(move || {
-            super::coordinator::coordinate(loaded, rx, work_tx, batch_wait);
-            for join in caller_joins {
-                join.join().expect("caller thread must not panic");
-            }
-        });
+        let coordinator_tx = tx.clone();
+        let join = std::thread::spawn(move || super::coordinator::coordinate(instances, rx, coordinator_tx, batch_wait));
         Ok(Self { tx, join: Arc::new(Mutex::new(Some(join))), defaults })
     }
 
-    pub fn load_model(&self, config: crate::ModelConfig) -> Result<()> {
-        request(&self.tx, |reply| Message::Load(config, reply))
+    /// Loads a model under an id that is not being served.
+    pub fn load_model(&self, config: ModelConfig) -> Result<()> {
+        let instance = Instance::load(config)?;
+        request(&self.tx, |reply| Message::Add(instance, reply))
     }
 
-    pub fn unload_model(&self, model: &str) -> Result<()> {
-        request(&self.tx, |reply| Message::Unload(model.into(), reply))
+    /// Loads a new instance of a served model, then drains the old ones; returns once they are gone.
+    pub fn reload_model(&self, config: ModelConfig, drain: Duration) -> Result<()> {
+        let instance = Instance::load(config)?;
+        request(&self.tx, |reply| Message::Replace(instance, drain, reply))
+    }
+
+    /// Stops new streams on the model, waits up to `drain` for active ones, then removes it.
+    pub fn unload_model(&self, model: &str, drain: Duration) -> Result<()> {
+        request(&self.tx, |reply| Message::Unload(model.into(), drain, reply))
+    }
+
+    pub fn instances(&self) -> Result<Vec<InstanceInfo>> {
+        request(&self.tx, Message::Instances)
     }
 
     pub fn get_model_ids(&self) -> Result<Vec<String>> {
@@ -130,6 +177,22 @@ impl Stream {
         request(&self.tx, |reply| Message::Append(self.id, text.into(), reply))
     }
 
+    /// Inserts silence after the text added so far.
+    pub fn add_break(&self, duration: Duration) -> Result<()> {
+        request(&self.tx, |reply| Message::Insert(self.id, Event::Break(duration), reply))
+    }
+
+    /// Reports `name` once the audio for the text added so far is delivered.
+    pub fn add_mark(&self, name: &str) -> Result<()> {
+        request(&self.tx, |reply| Message::Insert(self.id, Event::Mark(name.into()), reply))
+    }
+
+    /// Renders the text added so far without waiting for more and acknowledges `sequence`
+    /// after its audio; text added later is held until then.
+    pub fn flush(&self, sequence: u64) -> Result<()> {
+        request(&self.tx, |reply| Message::Insert(self.id, Event::Flush(sequence), reply))
+    }
+
     pub fn force_generate(&self) -> Result<()> {
         request(&self.tx, |reply| Message::Force(self.id, reply))
     }
@@ -160,15 +223,25 @@ impl Stream {
         self.rx.try_iter().flat_map(|delivery| self.delivery(delivery).transpose()).collect()
     }
 
-    pub fn get_state(&self) -> Result<serde_json::Value> {
-        request(&self.tx, |reply| Message::State(self.id, reply))
+    pub fn recv_event(&self) -> Result<StreamEvent> {
+        match self.rx.recv().map_err(|_| Error::Shutdown)? {
+            Delivery::Chunk(chunk) => Ok(StreamEvent::Audio(chunk)),
+            Delivery::Mark { name, at_us } => Ok(StreamEvent::Mark { name, at_us }),
+            Delivery::Flushed(sequence) => Ok(StreamEvent::Flushed(sequence)),
+            Delivery::End(finished) => Ok(StreamEvent::End { finished }),
+            Delivery::Error(error) => Err(error),
+        }
     }
 
+    /// Audio-only reading, for streams that never insert events.
     fn delivery(&self, delivery: Delivery) -> Result<Option<AudioChunk>> {
         match delivery {
             Delivery::Chunk(chunk) => Ok(Some(chunk)),
             Delivery::End(_) => Ok(None),
             Delivery::Error(error) => Err(error),
+            Delivery::Mark { .. } | Delivery::Flushed(_) => {
+                Err(Error::Validation("stream has timeline events; read it with recv_event".into()))
+            }
         }
     }
 

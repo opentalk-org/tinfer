@@ -10,7 +10,8 @@ StyleTTS2 derives timings from predicted phoneme durations. Character timings ar
 interpolated within mapped words. Each emitted audio window clips its alignment
 and rebases time to the beginning of that window.
 
-`AudioChunk.text_span` identifies the source text unit in Unicode character positions.
-Several audio chunks can refer to the same text unit. Raw model alignment positions
-are local to that unit; consumers must account for the source span when displaying text.
+`AudioChunk.source` identifies the rendered input as a UTF-8 byte range, and each
+`AlignmentItem.span` is a byte range of the same input: the engine rebases model
+positions, which are local to the unit text, before delivery. Alignment times are
+relative to the start of their chunk; add `AudioChunk.start_us` for stream time.
 See [Alignment](/api/alignment) and the transport-specific timestamp responses.

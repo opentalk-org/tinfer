@@ -3,10 +3,10 @@ mod config;
 mod engine;
 mod models;
 pub mod server;
+mod text;
 mod types;
 
-pub use config::{Backend, Config, Device, EngineSettings, GrpcSettings, ModelConfig, SynthesisSettings, WebSettings};
-pub use engine::{AsyncEngine, AsyncStream, Engine, Stream};
-pub use types::{
-    Alignment, AlignmentItem, AlignmentType, AudioChunk, Error, ModelInfo, ModelOperation, ModelOutput, ModelRequest, Result, StreamParams,
-};
+pub use config::{AdminSettings, Backend, Config, Device, EngineSettings, ModelConfig, SynthesisSettings, WebSettings};
+pub use engine::{AsyncEngine, AsyncStream, Engine, InstanceInfo, InstanceState, Stream, StreamEvent};
+pub use models::{Progress, Scope, SessionSpec, StepInput, StepOutput, TextInput, Unit};
+pub use types::{Alignment, AlignmentItem, AlignmentType, AudioChunk, Error, ModelInfo, Result, StreamParams};

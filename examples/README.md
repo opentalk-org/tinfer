@@ -1,8 +1,7 @@
 # Client examples
 
-- [Python](python/README.md): HTTP, WebSocket, and gRPC clients, alignment, latency, and parameter comparisons.
+- [Python](python/README.md): HTTP and WebSocket clients, alignment, latency, and parameter comparisons.
 - [Browser](browser/): open `index.html` to try streaming synthesis in a browser.
 - [Electron](electron/README.md): desktop playback with word highlighting.
 
-All clients connect to the Rust server. The Python and Electron gRPC clients use
-the service contract in `tinfer/proto/styletts.proto`.
+All clients connect to the Rust server.

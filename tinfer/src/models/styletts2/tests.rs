@@ -1,8 +1,10 @@
 use std::fs;
 
 use super::manifest::Manifest;
+use super::postprocessing::alignment;
 use super::preprocessing::{StyleTts2Params, diffusion_schedule};
-use super::text::{normalize_text, tokenize};
+use super::text::{MappedItem, PreparedText, normalize_text, tokenize};
+use crate::AlignmentType;
 
 #[test]
 fn every_model_setting_is_explicit() {
@@ -10,7 +12,6 @@ fn every_model_setting_is_explicit() {
     let params: StyleTts2Params = serde_json::from_value(serde_json::json!({
         "use_diffusion": true,
         "phonemized": false,
-        "language": "",
         "embedding_scale": 1.0,
         "diffusion_steps": 5,
         "style_interpolation_factor": 0.7,
@@ -76,4 +77,28 @@ fn diffusion_schedule_repeats_the_minimum_after_requested_steps() {
     assert!(five.windows(2).take(4).all(|values| values[0] > values[1]));
     assert_eq!(five[4], 0.0001);
     assert_eq!(five[5], 0.0001);
+}
+
+#[test]
+fn alignment_spans_are_byte_ranges_of_the_unit_text() {
+    let original = "Zażółć, jaźń.";
+    let words = [(0, "Zażółć".len(), 6), ("Zażółć".len(), "Zażółć, ".len(), 0), ("Zażółć, ".len(), original.len(), 5)];
+    let text = PreparedText {
+        phonemes: "zaʐuw jaʑɲ.".into(),
+        mapping: words
+            .iter()
+            .map(|(start, end, phoneme_count)| MappedItem { original_start: *start, original_end: *end, phoneme_count: *phoneme_count })
+            .collect(),
+    };
+    let durations = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+
+    for kind in [AlignmentType::Word, AlignmentType::Char] {
+        for item in alignment(kind, original, &text, &durations).unwrap().items {
+            assert_eq!(&original[item.span.clone()], item.item);
+        }
+    }
+    let phonemes = alignment(AlignmentType::Phoneme, original, &text, &durations).unwrap().items;
+    assert_eq!(phonemes.len(), 11);
+    assert!(phonemes[..6].iter().all(|item| original[item.span.clone()] == *"Zażółć"));
+    assert!(phonemes[6..].iter().all(|item| original[item.span.clone()] == *"jaźń."));
 }

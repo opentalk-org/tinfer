@@ -2,8 +2,7 @@
 
 - `src/engine/`: stream coordination, scheduling, batching, and result delivery.
 - `src/models/`: model implementations and native execution backends.
-- `src/server/`: gRPC and HTTP/WebSocket interfaces.
-- `proto/`: canonical gRPC service definition used by the server and client examples.
+- `src/server/`: HTTP/WebSocket interfaces and the admin endpoints.
 - `tests/`: integration and backend tests.
 - `pysbd/`: sentence segmentation crate.
 - `espeak_align/`: phonemization and alignment crate.

@@ -1,4 +1,3 @@
-const protocolEl = document.getElementById("protocol");
 const modeEl = document.getElementById("mode");
 const hostEl = document.getElementById("host");
 const portEl = document.getElementById("port");
@@ -26,22 +25,15 @@ const trackEl = document.getElementById("track");
 
 const LOOKAHEAD_S = 0.03;
 
-const MODE_OPTIONS = {
-  grpc: [
-    { value: "unary", label: "Unary" },
-    { value: "stream", label: "Stream" },
-    { value: "incremental", label: "Incremental" },
-  ],
-  api: [
-    { value: "ws_single", label: "WebSocket — single context" },
-    { value: "ws_multi", label: "WebSocket — multiple contexts" },
-    { value: "post_audio", label: "POST — audio" },
-    { value: "post_timing", label: "POST — timing" },
-    { value: "stream_audio", label: "Streaming POST — audio" },
-    { value: "stream_timing", label: "Streaming POST — timing" },
-  ],
-};
-const DEFAULT_MODE = { grpc: "stream", api: "ws_single" };
+const MODE_OPTIONS = [
+  { value: "ws_single", label: "WebSocket — single context" },
+  { value: "ws_multi", label: "WebSocket — multiple contexts" },
+  { value: "post_audio", label: "POST — audio" },
+  { value: "post_timing", label: "POST — timing" },
+  { value: "stream_audio", label: "Streaming POST — audio" },
+  { value: "stream_timing", label: "Streaming POST — timing" },
+];
+const DEFAULT_MODE = "ws_single";
 const DEFAULT_SCHEDULE = [120, 160, 250, 290];
 
 function parseSchedule(value) {
@@ -58,10 +50,6 @@ const state = {
   timeline: [], // per-token {word, startMs, endMs, charStart?, charEnd?} on the playback clock
   wordSpans: [], // per highlighted word {el, charStart, charEnd}
   segments: [], // per-chunk cards {el, fill, startMs, endMs, durationMs}
-  protocol: null, // "grpc" | "websocket" — selects the highlight mapping
-  alignText: "", // text the gRPC alignment tokens must tile, for char-cursor mapping
-  alignCursor: 0, // running character offset while consuming gRPC alignment tokens
-  lastSpanIndex: -1, // last word a gRPC token mapped to, inherited by pause tokens
   pcmChunks: [], // raw Int16 PCM bytes per chunk, concatenated on Save WAV
   sampleRate: null, // sample rate of the accumulated PCM
   timer: null,
@@ -101,28 +89,6 @@ function buildHighlight(text, granularity) {
   }
 }
 
-function assignCharRange(entry, word) {
-  const at = state.alignCursor;
-  const slice = state.alignText.slice(at, at + word.length);
-  if (slice !== word) {
-    throw new Error(`alignment desync at char ${at}: sent ${JSON.stringify(slice)} != alignment ${JSON.stringify(word)}`);
-  }
-  entry.charStart = at;
-  entry.charEnd = at + word.length;
-  state.alignCursor = at + word.length;
-  entry.spanIndex = ownerSpanIndex(at, word);
-}
-
-function ownerSpanIndex(charStart, word) {
-  const rel = word.search(/\p{L}/u);
-  if (rel >= 0) {
-    const at = charStart + rel;
-    const idx = state.wordSpans.findIndex((s) => at >= s.charStart && at < s.charEnd);
-    if (idx >= 0) state.lastSpanIndex = idx;
-  }
-  return state.lastSpanIndex;
-}
-
 function populateCatalog(catalog) {
   state.catalog = catalog;
   window.TinferCatalogUi.populate(catalog, modelEl, voiceEl, languageEl);
@@ -130,18 +96,17 @@ function populateCatalog(catalog) {
 
 function populateModes() {
   modeEl.textContent = "";
-  for (const opt of MODE_OPTIONS[protocolEl.value]) {
+  for (const opt of MODE_OPTIONS) {
     const option = document.createElement("option");
     option.value = opt.value;
     option.textContent = opt.label;
     modeEl.appendChild(option);
   }
-  modeEl.value = DEFAULT_MODE[protocolEl.value];
+  modeEl.value = DEFAULT_MODE;
 }
 
 function isIncrementalMode() {
-  return (protocolEl.value === "grpc" && modeEl.value === "incremental") ||
-    modeEl.value === "ws_single" || modeEl.value === "ws_multi";
+  return modeEl.value === "ws_single" || modeEl.value === "ws_multi";
 }
 
 function updateControls() {
@@ -154,16 +119,9 @@ function updateControls() {
   endEl.disabled = !streamLive;
 }
 
-function syncProtocolDefaults() {
-  if (protocolEl.value === "grpc" && portEl.value === "8000") portEl.value = "50051";
-  if (protocolEl.value === "api" && portEl.value === "50051") portEl.value = "8000";
-  updateModeControls();
-}
-
 function updateModeControls() {
-  const controls = window.TinferCatalogUi.controlState(protocolEl.value, modeEl.value);
+  const controls = window.TinferCatalogUi.controlState(modeEl.value);
   granularityEl.disabled = controls.granularityDisabled;
-  alphaEl.disabled = betaEl.disabled = speedEl.disabled = controls.voiceSettingsDisabled;
   scheduleEl.disabled = controls.scheduleDisabled;
 }
 
@@ -176,16 +134,13 @@ async function send() {
     setStatus("Text is empty", true);
     return;
   }
-  state.protocol = protocolEl.value;
-  state.alignText = text;
-  const granularity = protocolEl.value === "grpc" ? "word" : granularityEl.value;
+  const granularity = granularityEl.value;
   buildHighlight(text, granularity);
   firstByteEl.textContent = "-";
   state.live = true;
   updateControls();
   setStatus("Starting");
   await window.tinfer.startSynthesis({
-    protocol: protocolEl.value,
     mode: modeEl.value,
     host: hostEl.value,
     port: portEl.value,
@@ -225,7 +180,7 @@ async function sync() {
   syncEl.disabled = true;
   setStatus("Syncing");
   try {
-    const catalog = await window.tinfer.syncCatalog({ protocol: protocolEl.value, host: hostEl.value, port: portEl.value });
+    const catalog = await window.tinfer.syncCatalog({ host: hostEl.value, port: portEl.value });
     populateCatalog(catalog);
     setStatus(`Synced ${catalog.length} models`);
   } catch (err) {
@@ -237,11 +192,6 @@ async function sync() {
 
 modelEl.addEventListener("change", () => window.TinferCatalogUi.updateSelection(state.catalog, modelEl, voiceEl, languageEl));
 syncEl.addEventListener("click", sync);
-protocolEl.addEventListener("change", () => {
-  populateModes();
-  syncProtocolDefaults();
-  updateControls();
-});
 modeEl.addEventListener("change", () => {
   updateControls();
   updateModeControls();
@@ -257,7 +207,7 @@ forceEl.addEventListener("click", () => window.tinfer.forceSynthesis());
 endEl.addEventListener("click", () => window.tinfer.endStream());
 
 populateModes();
-syncProtocolDefaults();
+updateModeControls();
 updateControls();
 
 window.tinfer.onSynthesisEvent(async (event) => {

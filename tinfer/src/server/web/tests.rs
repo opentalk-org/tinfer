@@ -3,20 +3,20 @@ use crate::{Alignment, AlignmentItem, AlignmentType, AudioChunk};
 
 #[test]
 fn full_response_timestamps_follow_the_concatenated_audio() {
-    let chunks = [3_200, 950]
+    let chunks = [(3_200, 0), (950, 3_200_000)]
         .into_iter()
         .enumerate()
-        .map(|(index, duration)| AudioChunk {
+        .map(|(index, (duration, start_us))| AudioChunk {
             audio: vec![0.1; duration],
             sample_rate: 1_000,
             chunk_index: index as u64,
-            text_span: 0..4,
+            source: 0..4,
+            start_us,
             alignment: Some(Alignment {
                 kind: AlignmentType::Char,
                 items: vec![AlignmentItem {
                     item: "a".into(),
-                    char_start: 0,
-                    char_end: 1,
+                    span: 0..1,
                     start_ms: 0,
                     end_ms: duration as u64,
                 }],

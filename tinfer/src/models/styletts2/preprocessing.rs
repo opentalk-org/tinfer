@@ -7,7 +7,7 @@ use serde::Deserialize;
 use super::manifest::Manifest;
 use super::text::{PreparedText, prepare_texts, tokenize};
 use crate::models::base::native::{ffi, tensor};
-use crate::{Error, ModelRequest, Result};
+use crate::{Error, Result};
 
 const MAX_DIFFUSION_STEPS: usize = 5;
 
@@ -16,7 +16,6 @@ const MAX_DIFFUSION_STEPS: usize = 5;
 pub(super) struct StyleTts2Params {
     pub use_diffusion: bool,
     pub phonemized: bool,
-    pub language: String,
     pub embedding_scale: f32,
     pub diffusion_steps: usize,
     pub style_interpolation_factor: f32,
@@ -25,6 +24,15 @@ pub(super) struct StyleTts2Params {
     pub speed: f32,
     pub seed: Option<u64>,
     pub apply_text_normalization: String,
+}
+
+/// One unit to start, borrowing its stream's session.
+pub(super) struct StartItem<'a> {
+    pub text: &'a str,
+    pub voice: &'a str,
+    pub language: &'a str,
+    pub params: &'a StyleTts2Params,
+    pub previous_style: Option<&'a [f32]>,
 }
 
 pub(super) struct PreparedBatch {
@@ -41,50 +49,52 @@ pub(super) fn validate_settings(value: &serde_json::Value) -> Result<()> {
         .map_err(|error| Error::Validation(format!("invalid StyleTTS2 settings: {error}")))
 }
 
+/// Parses and range-checks the merged settings of one stream.
+pub(super) fn parse_settings(settings: &serde_json::Map<String, serde_json::Value>) -> Result<StyleTts2Params> {
+    let params: StyleTts2Params = serde_json::from_value(serde_json::Value::Object(settings.clone()))
+        .map_err(|error| Error::Validation(format!("invalid StyleTTS2 parameters: {error}")))?;
+    if params.diffusion_steps < 2
+        || params.diffusion_steps > MAX_DIFFUSION_STEPS
+        || !params.speed.is_finite()
+        || params.speed <= 0.0
+        || !params.alpha.is_finite()
+        || !params.beta.is_finite()
+        || !params.embedding_scale.is_finite()
+        || !matches!(params.apply_text_normalization.as_str(), "auto" | "on" | "off")
+    {
+        return Err(Error::Validation("invalid StyleTTS2 generation parameters".into()));
+    }
+    Ok(params)
+}
+
+/// Builds the native start inputs; `operation` and `stream_ids` lead the tensor list.
 pub(super) fn prepare(
-    requests: &[ModelRequest],
+    items: &[StartItem],
+    operation: ffi::Tensor,
+    stream_ids: ffi::Tensor,
     manifest: &Manifest,
     voices: &Mutex<HashMap<String, Vec<f32>>>,
     phonemizers: &Mutex<HashMap<String, Engine>>,
 ) -> Result<PreparedBatch> {
-    let mut params = Vec::with_capacity(requests.len());
-    for request in requests {
-        let mut value = parameters(request)?;
-        if value.language.is_empty() {
-            value.language.clone_from(&manifest.default_language);
-        }
-        if !manifest.supported_languages.contains(&value.language)
-            || value.diffusion_steps < 2
-            || value.diffusion_steps > MAX_DIFFUSION_STEPS
-            || !value.speed.is_finite()
-            || value.speed <= 0.0
-            || !value.alpha.is_finite()
-            || !value.beta.is_finite()
-            || !value.embedding_scale.is_finite()
-            || !matches!(value.apply_text_normalization.as_str(), "auto" | "on" | "off")
-        {
-            return Err(Error::Validation("invalid StyleTTS2 generation parameters".into()));
-        }
-        params.push(value);
-    }
-    let request_texts = requests.iter().map(|request| request.text.as_str()).collect::<Vec<_>>();
+    let params = items.iter().map(|item| item.params).collect::<Vec<_>>();
+    let request_texts = items.iter().map(|item| item.text).collect::<Vec<_>>();
     let phonemized = params.iter().map(|value| value.phonemized).collect::<Vec<_>>();
-    let languages = params.iter().map(|value| value.language.as_str()).collect::<Vec<_>>();
+    let languages = items.iter().map(|item| item.language).collect::<Vec<_>>();
     let normalization = params.iter().map(|value| value.apply_text_normalization.as_str()).collect::<Vec<_>>();
     let texts = prepare_texts(&request_texts, &phonemized, &languages, &normalization, &manifest.symbols, phonemizers)?;
     let all_tokens = texts.iter().map(|text| tokenize(&text.phonemes, &manifest.symbols)).collect::<Vec<_>>();
     if all_tokens.iter().any(|tokens| tokens.len() < 2 || tokens.len() > 512) {
         return Err(Error::Validation("StyleTTS2 text must contain 1..511 model tokens".into()));
     }
-    let mut voice_vectors = Vec::with_capacity(requests.len() * 256);
-    for request in requests {
+    let mut voice_vectors = Vec::with_capacity(items.len() * 256);
+    for item in items {
         let mut cache = voices.lock().expect("StyleTTS2 voice cache lock poisoned");
-        if !cache.contains_key(&request.voice_id) {
-            cache.insert(request.voice_id.clone(), manifest.load_voice(&request.voice_id)?);
+        if !cache.contains_key(item.voice) {
+            cache.insert(item.voice.to_owned(), manifest.load_voice(item.voice)?);
         }
-        voice_vectors.extend_from_slice(&cache[&request.voice_id]);
+        voice_vectors.extend_from_slice(&cache[item.voice]);
     }
-    let batch = requests.len();
+    let batch = items.len();
     let width = all_tokens.iter().map(Vec::len).max().expect("model batch is non-empty");
     let mut padded = vec![0_i64; batch * width];
     let mut mask = vec![1_u8; batch * width];
@@ -109,34 +119,17 @@ pub(super) fn prepare(
     let interpolation = params.iter().map(|value| value.style_interpolation_factor).collect::<Vec<_>>();
     let mut previous = Vec::with_capacity(batch * 256);
     let mut has_previous = Vec::with_capacity(batch);
-    for request in requests {
-        let state = request.state["previous_style_vector"].as_array();
-        has_previous.push(u8::from(state.is_some()));
-        if let Some(values) = state {
-            if values.len() != 256 {
-                return Err(Error::Validation("StyleTTS2 previous style must contain 256 floats".into()));
-            }
-            previous.extend(
-                values
-                    .iter()
-                    .map(|value| value.as_f64().ok_or_else(|| Error::Validation("invalid StyleTTS2 previous style".into())))
-                    .collect::<Result<Vec<_>>>()?
-                    .into_iter()
-                    .map(|value| value as f32),
-            );
-        } else {
-            previous.extend(std::iter::repeat_n(0.0, 256));
+    for item in items {
+        has_previous.push(u8::from(item.previous_style.is_some()));
+        match item.previous_style {
+            Some(style) => previous.extend_from_slice(style),
+            None => previous.extend(std::iter::repeat_n(0.0, 256)),
         }
     }
     let sigmas = diffusion_schedule(params[0].diffusion_steps);
     let tensors = vec![
-        tensor("operation", ffi::DType::I32, vec![1], bytes(&[0_i32])),
-        tensor(
-            "stream_ids",
-            ffi::DType::I64,
-            vec![batch as i64],
-            bytes(&requests.iter().map(|request| request.stream_id as i64).collect::<Vec<_>>()),
-        ),
+        operation,
+        stream_ids,
         tensor("tokens", ffi::DType::I64, vec![batch as i64, width as i64], bytes(&padded)),
         tensor("mask", ffi::DType::Bool, vec![batch as i64, width as i64], mask),
         tensor("ref_s", ffi::DType::F32, vec![batch as i64, 256], bytes(&voice_vectors)),
@@ -155,10 +148,6 @@ pub(super) fn prepare(
         tensor("seeds", ffi::DType::I64, vec![batch as i64], bytes(&seeds)),
     ];
     Ok(PreparedBatch { tensors, texts })
-}
-
-pub(super) fn parameters(request: &ModelRequest) -> Result<StyleTts2Params> {
-    serde_json::from_value(request.params.clone()).map_err(|error| Error::Validation(format!("invalid StyleTTS2 parameters: {error}")))
 }
 
 pub(super) fn bytes<T: Copy>(values: &[T]) -> Vec<u8> {

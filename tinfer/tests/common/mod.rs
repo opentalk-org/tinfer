@@ -1,7 +1,7 @@
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::Path;
 
-use tinfer::{AlignmentType, Backend, Config, Device, EngineSettings, GrpcSettings, ModelConfig, SynthesisSettings, WebSettings};
+use tinfer::{AdminSettings, AlignmentType, Backend, Config, Device, EngineSettings, ModelConfig, SynthesisSettings, WebSettings};
 
 pub fn stub_model() -> ModelConfig {
     ModelConfig {
@@ -24,8 +24,8 @@ pub fn config(models: Vec<ModelConfig>) -> Config {
             inactivity_timeout_ms: 80,
             alignment_type: AlignmentType::Word,
         },
-        grpc: GrpcSettings { enabled: true, address: SocketAddr::new(localhost, 0) },
         web: web_settings(SocketAddr::new(localhost, 0)),
+        admin: AdminSettings { enabled: true, address: SocketAddr::new(localhost, 0), drain_timeout_ms: 1_000 },
         models,
     }
 }

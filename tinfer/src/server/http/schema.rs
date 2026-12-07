@@ -42,9 +42,7 @@ impl Speech {
         if let Some(seed) = self.seed {
             model.insert("seed".into(), json!(seed));
         }
-        if let Some(language) = &self.language_code {
-            model.insert("language".into(), json!(language));
-        }
+        params.language.clone_from(&self.language_code);
         if let Some(normalization) = &self.apply_text_normalization {
             model.insert("apply_text_normalization".into(), json!(normalization));
         }

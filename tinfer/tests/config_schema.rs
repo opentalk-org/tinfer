@@ -8,9 +8,6 @@ defaults:
   chunk_length_schedule: [200]
   inactivity_timeout_ms: 80
   alignment_type: word
-grpc:
-  enabled: true
-  address: 127.0.0.1:50051
 web:
   enabled: true
   websocket_enabled: true
@@ -19,6 +16,10 @@ web:
   websocket_inactivity_timeout_seconds: 20
   sync_alignment: false
   auto_mode: false
+admin:
+  enabled: true
+  address: 127.0.0.1:8001
+  drain_timeout_ms: 1000
 models:
   - id: stub
     model: stub
@@ -38,7 +39,6 @@ fn required_settings_deserialize_from_one_schema() {
     assert_eq!(config.defaults.chunk_length_schedule, [200]);
     assert_eq!(config.defaults.inactivity_timeout_ms, 80);
     assert_eq!(config.defaults.alignment_type, AlignmentType::Word);
-    assert!(config.grpc.enabled);
     assert!(config.web.websocket_enabled);
     assert_eq!(config.models[0].backend, Backend::Onnx);
     assert_eq!(config.models[0].device, Device::Auto);
@@ -48,7 +48,7 @@ fn required_settings_deserialize_from_one_schema() {
 
 #[test]
 fn every_settings_group_is_required() {
-    for group in ["engine", "defaults", "grpc", "web", "models"] {
+    for group in ["engine", "defaults", "web", "admin", "models"] {
         let yaml = CONFIG.lines().skip_while(|line| !line.starts_with(&format!("{group}:"))).next().expect("group exists");
         let source = CONFIG.replacen(&format!("{yaml}\n"), "", 1);
         assert!(serde_yaml::from_str::<Config>(&source).is_err(), "{group} must be required");

@@ -2,7 +2,6 @@ const { app, BrowserWindow, ipcMain } = require("electron");
 const path = require("node:path");
 
 const apiClient = require("./api-client");
-const grpcClient = require("./grpc-client");
 const { audioEvent, clearRun, createRun, currentRun } = require("./synthesis-run");
 
 let mainWindow = null;
@@ -29,7 +28,6 @@ function sendEvent(payload) {
 function startSynthesis(request) {
   const run = createRun();
   const startedAt = performance.now();
-  const client = request.protocol === "grpc" ? grpcClient : apiClient;
   sendEvent({ type: "status", status: `Running ${request.mode}` });
   return new Promise((resolve) => {
     let finished = false;
@@ -44,22 +42,14 @@ function startSynthesis(request) {
       clearRun(run);
       resolve({ ok: !error || run.cancelled, cancelled: run.cancelled });
     };
-    client.start(request, run, emit, finish);
+    apiClient.start(request, run, emit, finish);
   });
 }
 
-ipcMain.handle("catalog:sync", (_event, target) => {
-  if (target.protocol === "grpc") {
-    return grpcClient.fetchCatalog(apiClient.normalizeHostPort(target.host, target.port));
-  }
-  return apiClient.fetchCatalog(target.host, target.port);
-});
+ipcMain.handle("catalog:sync", (_event, target) => apiClient.fetchCatalog(target.host, target.port));
 
 ipcMain.handle("synthesis:start", async (_event, request) => {
   if (!request || !String(request.text).trim()) return { ok: false, error: "Text is empty." };
-  if (request.protocol === "grpc") {
-    request.address = apiClient.normalizeHostPort(request.host, request.port);
-  }
   try {
     return await startSynthesis(request);
   } catch (error) {

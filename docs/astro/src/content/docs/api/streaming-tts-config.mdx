@@ -3,12 +3,20 @@ title: Config
 description: Rust server configuration.
 ---
 
-The YAML maps to Rust `Config` and includes `engine`, `defaults`, `grpc`, `web`, and `models`.
+The YAML maps to Rust `Config` and includes `engine`, `defaults`, `web`, `admin`, and `models`.
 
 `engine` defines queue capacity and batch wait. `defaults` defines text chunk schedules,
 text timeout, and alignment. Server sections define addresses and transport settings.
 Each model supplies ID, model type, export path, backend, device, maximum batch size,
 and explicit model settings.
+
+`admin` serves model lifecycle endpoints on a separate address: `GET /admin/models`,
+`POST /admin/models` with a model configuration body, `GET` and `DELETE /admin/models/{id}`,
+and `POST /admin/models/{id}/reload` with an optional new configuration. Unload and reload
+stop new streams on the old instance and wait up to `drain_timeout_ms` (overridable with the
+`drain_timeout_ms` query parameter) before failing streams that are still active. Reload loads
+the new instance first, so it briefly needs memory for both. The endpoints have no
+authentication; bind them to a private address.
 
 Backend choices are `onnx` and `tensorrt`; devices are `cpu`, `cuda:N`, and `auto`.
 TensorRT requires CUDA. Build features are `onnx`, `onnx-cuda`, and `tensorrt`.

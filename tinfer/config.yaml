@@ -7,10 +7,6 @@ defaults:
   inactivity_timeout_ms: 80
   alignment_type: word
 
-grpc:
-  enabled: true
-  address: 0.0.0.0:50051
-
 web:
   enabled: true
   websocket_enabled: true
@@ -19,6 +15,11 @@ web:
   websocket_inactivity_timeout_seconds: 20
   sync_alignment: false
   auto_mode: false
+
+admin:
+  enabled: true
+  address: 127.0.0.1:8001
+  drain_timeout_ms: 30000
 
 models:
   - id: magda
@@ -38,4 +39,3 @@ models:
       phonemized: false
       seed: null
       apply_text_normalization: auto
-      language: ""

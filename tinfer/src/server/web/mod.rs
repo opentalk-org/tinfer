@@ -160,20 +160,20 @@ async fn generate_timed(engine: &AsyncEngine, voice: String, mut request: Speech
     merge_timed(chunks)
 }
 
+/// Alignment times become relative to the first chunk through the engine's utterance clock.
 fn merge_timed(chunks: Vec<AudioChunk>) -> Result<AudioChunk, WebError> {
-    let mut alignments = Vec::new();
-    let mut elapsed_samples = 0_u64;
-    for chunk in &chunks {
-        let offset_ms = elapsed_samples * 1_000 / u64::from(chunk.sample_rate);
-        if let Some(alignment) = &chunk.alignment {
-            alignments.extend(alignment.items.iter().cloned().map(|mut item| {
-                item.start_ms += offset_ms;
-                item.end_ms += offset_ms;
+    let origin_us = chunks.first().map_or(0, |chunk| chunk.start_us);
+    let alignments = chunks
+        .iter()
+        .filter_map(|chunk| chunk.alignment.as_ref().map(|alignment| (chunk.start_us - origin_us, alignment)))
+        .flat_map(|(offset_us, alignment)| {
+            alignment.items.iter().cloned().map(move |mut item| {
+                item.start_ms += offset_us / 1_000;
+                item.end_ms += offset_us / 1_000;
                 item
-            }));
-        }
-        elapsed_samples += chunk.audio.len() as u64;
-    }
+            })
+        })
+        .collect();
     let mut merged = AudioChunk::merge(chunks)?;
     merged.alignment = Some(Alignment { items: alignments, kind: AlignmentType::Char });
     Ok(merged)

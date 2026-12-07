@@ -32,8 +32,9 @@ pub enum AlignmentType {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct AlignmentItem {
     pub item: String,
-    pub char_start: usize,
-    pub char_end: usize,
+    /// UTF-8 byte range: within the unit text when a model returns it, within the original
+    /// input once the engine delivers it.
+    pub span: Range<usize>,
     pub start_ms: u64,
     pub end_ms: u64,
 }
@@ -49,7 +50,12 @@ pub struct AudioChunk {
     pub audio: Vec<f32>,
     pub sample_rate: u32,
     pub chunk_index: u64,
-    pub text_span: Range<usize>,
+    /// UTF-8 byte range of the original input this audio renders; empty for inserted silence.
+    pub source: Range<usize>,
+    /// Position of the first sample on the utterance clock, which counts model samples
+    /// including inserted silence.
+    pub start_us: u64,
+    /// Alignment times are relative to the start of this chunk.
     pub alignment: Option<Alignment>,
 }
 
@@ -59,8 +65,8 @@ impl AudioChunk {
         if chunks.iter().any(|chunk| chunk.sample_rate != sample_rate) {
             return Err(Error::Inference("inconsistent sample rates".into()));
         }
-        let end = chunks.iter().map(|chunk| chunk.text_span.end).max().unwrap_or(0);
-        Ok(Self { audio: chunks.into_iter().flat_map(|chunk| chunk.audio).collect(), sample_rate, text_span: 0..end, ..Self::default() })
+        let end = chunks.iter().map(|chunk| chunk.source.end).max().unwrap_or(0);
+        Ok(Self { audio: chunks.into_iter().flat_map(|chunk| chunk.audio).collect(), sample_rate, source: 0..end, ..Self::default() })
     }
 }
 
@@ -76,31 +82,8 @@ pub struct StreamParams {
     pub chunk_length_schedule: Vec<usize>,
     pub timeout: Duration,
     pub alignment_type: AlignmentType,
+    /// Requested language; the model's default language when absent.
+    pub language: Option<String>,
+    /// Overrides merged over the model's configured settings.
     pub model: serde_json::Value,
-}
-
-#[derive(Clone, Debug)]
-pub struct ModelRequest {
-    pub stream_id: u64,
-    pub operation: ModelOperation,
-    pub text: String,
-    pub voice_id: String,
-    pub params: serde_json::Value,
-    pub state: serde_json::Value,
-    pub alignment_type: AlignmentType,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ModelOperation {
-    Start,
-    Continue,
-}
-
-#[derive(Clone, Debug)]
-pub struct ModelOutput {
-    pub audio: Vec<f32>,
-    pub sample_rate: u32,
-    pub alignment: Option<Alignment>,
-    pub state: serde_json::Value,
-    pub complete: bool,
 }

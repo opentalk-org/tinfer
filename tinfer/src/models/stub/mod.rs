@@ -1,11 +1,12 @@
+use std::collections::{HashMap, VecDeque};
 use std::fs;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use serde::Deserialize;
 
-use super::base::Model;
 use super::base::native::{Handle, ffi, tensor};
-use crate::{Alignment, AlignmentItem, AlignmentType, Error, ModelConfig, ModelInfo, ModelOperation, ModelOutput, ModelRequest, Result};
+use super::base::{Model, Progress, SessionSpec, StepInput, StepOutput, TextInput, Unit};
+use crate::{Alignment, AlignmentItem, AlignmentType, Error, ModelConfig, ModelInfo, Result};
 
 #[derive(Deserialize)]
 struct Id {
@@ -20,14 +21,36 @@ struct Manifest {
     voices: Vec<Id>,
 }
 
+/// Per-stream settings; unknown keys are accepted because frontends forward their own fields.
+#[derive(Deserialize)]
+struct Settings {
+    /// Characters rendered per step; all remaining characters when absent.
+    characters_per_call: Option<usize>,
+}
+
+struct Pending {
+    unit: Unit,
+    rendered: usize,
+}
+
+struct Session {
+    alignment: AlignmentType,
+    characters_per_call: Option<usize>,
+    pending: VecDeque<Pending>,
+    /// The last step said no more text follows; an incremental stub renders its last unit only then.
+    ended: bool,
+}
+
 struct Stub {
     info: ModelInfo,
     voices: Vec<String>,
     sample_rate: u32,
+    text_input: TextInput,
+    sessions: Mutex<HashMap<u64, Session>>,
     native: Handle,
 }
 
-pub fn load(config: &ModelConfig) -> Result<Arc<dyn Model>> {
+pub fn load(config: &ModelConfig, text_input: TextInput) -> Result<Arc<dyn Model>> {
     let source = fs::read_to_string(config.path.join("manifest.toml")).map_err(|error| Error::Validation(error.to_string()))?;
     let manifest: Manifest = toml::from_str(&source).map_err(|error| Error::Validation(format!("invalid stub manifest: {error}")))?;
     if manifest.sample_rate == 0
@@ -46,6 +69,8 @@ pub fn load(config: &ModelConfig) -> Result<Arc<dyn Model>> {
         },
         voices: manifest.voices.into_iter().map(|voice| voice.id).collect(),
         sample_rate: manifest.sample_rate,
+        text_input,
+        sessions: Mutex::new(HashMap::new()),
         native,
     }))
 }
@@ -59,25 +84,82 @@ impl Model for Stub {
         &self.voices
     }
 
-    fn generate_batch(&self, batch: &[ModelRequest]) -> Result<Vec<ModelOutput>> {
+    fn sample_rate(&self) -> u32 {
+        self.sample_rate
+    }
+
+    fn text_input(&self) -> TextInput {
+        self.text_input
+    }
+
+    fn open(&self, stream: u64, spec: &SessionSpec) -> Result<()> {
+        let settings: Settings = serde_json::from_value(serde_json::Value::Object(spec.settings.clone()))
+            .map_err(|error| Error::Validation(format!("invalid stub settings: {error}")))?;
+        let session = Session {
+            alignment: spec.alignment,
+            characters_per_call: settings.characters_per_call,
+            pending: VecDeque::new(),
+            ended: false,
+        };
+        self.sessions.lock().expect("stub session lock poisoned").insert(stream, session);
+        Ok(())
+    }
+
+    fn step(&self, batch: &[StepInput]) -> Result<Vec<StepOutput>> {
+        let mut sessions = self.sessions.lock().expect("stub session lock poisoned");
         let mut values = Vec::new();
         let mut offsets = vec![0];
         let mut ranges = Vec::with_capacity(batch.len());
-        for request in batch {
-            let start = match request.operation {
-                ModelOperation::Start => 0,
-                ModelOperation::Continue => request.state["stub_character_offset"]
-                    .as_u64()
-                    .ok_or_else(|| Error::Validation("stub continuation is missing its character offset".into()))?
-                    as usize,
-            };
-            let limit = request.params["characters_per_call"].as_u64().map_or(usize::MAX, |value| value as usize);
-            let characters = request.text.chars().skip(start).take(limit).collect::<Vec<_>>();
-            let end = start + characters.len();
+        for input in batch {
+            let session = sessions.get_mut(&input.stream).ok_or_else(|| Error::Inference("stub stream is not open".into()))?;
+            session.ended = input.end_of_input || (session.ended && input.units.is_empty());
+            session.pending.extend(input.units.iter().cloned().map(|unit| Pending { unit, rendered: 0 }));
+            let reads_ahead = self.text_input == TextInput::Incremental && session.pending.len() == 1 && !session.ended;
+            let limit = if reads_ahead { 0 } else { session.characters_per_call.unwrap_or(usize::MAX) };
+            let front = session.pending.front().ok_or_else(|| Error::Inference("stub step has no unfinished unit".into()))?;
+            let characters = front.unit.text.chars().skip(front.rendered).take(limit).collect::<Vec<_>>();
+            let end = front.rendered + characters.len();
             values.extend(characters.into_iter().map(|character| i64::from(u32::from(character))));
             offsets.push(u32::try_from(values.len()).map_err(|_| Error::Validation("native batch contains too many characters".into()))?);
-            ranges.push((start, end, end == request.text.chars().count()));
+            ranges.push((front.rendered, end, reads_ahead));
         }
+        let (offsets, audio) = self.render(&values, &offsets)?;
+        batch
+            .iter()
+            .zip(ranges)
+            .enumerate()
+            .map(|(index, (input, (start, end, reads_ahead)))| {
+                let session = sessions.get_mut(&input.stream).expect("stream was found above");
+                let front = session.pending.front_mut().expect("stream has an unfinished unit");
+                front.rendered = end;
+                let progress = match (reads_ahead, end == front.unit.text.chars().count()) {
+                    (true, _) => Progress::NeedsInput,
+                    (false, true) => Progress::Finished,
+                    (false, false) => Progress::Rendering,
+                };
+                let output = StepOutput {
+                    audio: audio[offsets[index] as usize..offsets[index + 1] as usize].to_vec(),
+                    alignment: (!reads_ahead).then(|| alignment(session.alignment, &front.unit.text, start, end)).flatten(),
+                    unit: front.unit.id,
+                    progress,
+                };
+                if progress == Progress::Finished {
+                    session.pending.pop_front();
+                }
+                Ok(output)
+            })
+            .collect()
+    }
+
+    fn close(&self, stream: u64) -> Result<()> {
+        self.sessions.lock().expect("stub session lock poisoned").remove(&stream);
+        Ok(())
+    }
+}
+
+impl Stub {
+    /// Returns per-item sample offsets and the concatenated native audio.
+    fn render(&self, values: &[i64], offsets: &[u32]) -> Result<(Vec<u32>, Vec<f32>)> {
         let value_bytes = values.iter().flat_map(|value| value.to_ne_bytes()).collect();
         let offset_bytes = offsets.iter().flat_map(|offset| offset.to_ne_bytes()).collect();
         let mut native = self.native.generate(vec![
@@ -92,48 +174,23 @@ impl Model for Stub {
             offsets.data.chunks_exact(4).map(|bytes| u32::from_ne_bytes(bytes.try_into().expect("four-byte chunk"))).collect::<Vec<_>>();
         let audio =
             audio.data.chunks_exact(4).map(|bytes| f32::from_ne_bytes(bytes.try_into().expect("four-byte chunk"))).collect::<Vec<_>>();
-        batch
-            .iter()
-            .enumerate()
-            .zip(ranges)
-            .map(|((batch_index, request), (character_start, character_end, complete))| {
-                if !self.voices.contains(&request.voice_id) {
-                    return Err(Error::Validation(format!("voice not found: {}", request.voice_id)));
-                }
-                let start = offsets[batch_index] as usize;
-                let end = offsets[batch_index + 1] as usize;
-                let alignment = (request.alignment_type != AlignmentType::None).then(|| Alignment {
-                    kind: request.alignment_type,
-                    items: request
-                        .text
-                        .char_indices()
-                        .enumerate()
-                        .filter(|(index, _)| *index >= character_start && *index < character_end)
-                        .map(|(_, (start, character))| AlignmentItem {
-                            item: character.to_string(),
-                            char_start: start,
-                            char_end: start + character.len_utf8(),
-                            start_ms: 0,
-                            end_ms: 1,
-                        })
-                        .collect(),
-                });
-                Ok(ModelOutput {
-                    audio: audio[start..end].to_vec(),
-                    sample_rate: self.sample_rate,
-                    alignment,
-                    state: if complete {
-                        serde_json::json!({"text": request.text})
-                    } else {
-                        serde_json::json!({"text": request.text, "stub_character_offset": character_end})
-                    },
-                    complete,
-                })
-            })
-            .collect()
+        Ok((offsets, audio))
     }
+}
 
-    fn close_stream(&self, _stream_id: u64) -> Result<()> {
-        Ok(())
-    }
+fn alignment(kind: AlignmentType, text: &str, start: usize, end: usize) -> Option<Alignment> {
+    (kind != AlignmentType::None).then(|| Alignment {
+        kind,
+        items: text
+            .char_indices()
+            .enumerate()
+            .filter(|(index, _)| *index >= start && *index < end)
+            .map(|(_, (offset, character))| AlignmentItem {
+                item: character.to_string(),
+                span: offset..offset + character.len_utf8(),
+                start_ms: 0,
+                end_ms: 1,
+            })
+            .collect(),
+    })
 }

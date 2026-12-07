@@ -2,13 +2,6 @@ use std::env;
 use std::path::PathBuf;
 
 fn main() {
-    let protoc = protoc_bin_vendored::protoc_bin_path().expect("vendored protoc binary");
-    unsafe { env::set_var("PROTOC", protoc) };
-    let output = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo output directory"));
-    tonic_build::configure()
-        .file_descriptor_set_path(output.join("styletts_descriptor.bin"))
-        .compile_protos(&["proto/styletts.proto"], &["proto"])
-        .expect("compile styletts gRPC contract");
     let manifest = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("manifest directory"));
     let workspace = manifest.parent().expect("tinfer parent directory");
     let mut native = cxx_build::bridge("src/models/base/native.rs");
@@ -85,7 +78,6 @@ fn main() {
     for dylib in dylibs {
         println!("cargo:rustc-link-lib={dylib}");
     }
-    println!("cargo:rerun-if-changed=proto/styletts.proto");
     println!("cargo:rerun-if-changed=src/models/base/native.rs");
     println!("cargo:rerun-if-changed=src/models/base/cpp/model.hpp");
     println!("cargo:rerun-if-changed=src/models/base/cpp/model.cpp");

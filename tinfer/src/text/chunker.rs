@@ -7,8 +7,9 @@ use crate::{Error, Result};
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct PreparedChunk {
     pub text: String,
-    pub span: Range<usize>,
-    pub bytes: usize,
+    /// UTF-8 byte range of the input; it starts where `text` starts and also covers the
+    /// whitespace up to the next chunk.
+    pub source: Range<usize>,
 }
 
 #[derive(Clone, Copy)]
@@ -29,6 +30,7 @@ impl Chunker {
         Ok(Self { segmenter })
     }
 
+    /// `offset` is the byte position of `text` in the stream input.
     pub fn prepare(&self, text: &str, offset: usize, index: usize, schedule: &[usize]) -> Result<Vec<PreparedChunk>> {
         let chunks = if text.chars().count() <= limits(schedule, index).no_split {
             vec![text.to_owned()]
@@ -227,24 +229,18 @@ fn pack(pieces: Vec<String>, schedule: &[usize], index: usize) -> Vec<String> {
 
 fn source_spans(text: &str, chunks: Vec<String>, offset: usize) -> Result<Vec<PreparedChunk>> {
     let mut prepared: Vec<PreparedChunk> = Vec::new();
-    let mut byte_cursor = 0;
+    let mut cursor = 0;
     for chunk in chunks {
         let relative =
-            text[byte_cursor..].find(&chunk).ok_or_else(|| Error::Validation("text chunker output does not match source text".into()))?;
-        let byte_start = byte_cursor + relative;
+            text[cursor..].find(&chunk).ok_or_else(|| Error::Validation("text chunker output does not match source text".into()))?;
+        let start = cursor + relative;
         if let Some(previous) = prepared.last_mut() {
-            previous.span.end = offset + text[..byte_start].chars().count();
-            previous.bytes = byte_start;
+            previous.source.end = offset + start;
         }
-        byte_cursor = byte_start + chunk.len();
-        prepared.push(PreparedChunk {
-            text: chunk,
-            span: offset + text[..byte_start].chars().count()..offset + text[..byte_cursor].chars().count(),
-            bytes: byte_cursor,
-        });
+        cursor = start + chunk.len();
+        prepared.push(PreparedChunk { text: chunk, source: offset + start..offset + cursor });
     }
     let last = prepared.last_mut().ok_or_else(|| Error::Validation("text chunker produced an empty chunk".into()))?;
-    last.span.end = offset + text.chars().count();
-    last.bytes = text.len();
+    last.source.end = offset + text.len();
     Ok(prepared)
 }

@@ -1,0 +1,42 @@
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+
+use reqwest::{Client, StatusCode};
+use serde_json::Value;
+use tinfer::server::AdminServer;
+use tinfer::{AdminSettings, AsyncEngine, Engine};
+
+use crate::common;
+
+#[tokio::test]
+async fn admin_endpoints_load_reload_and_unload_models() {
+    let engine = Engine::new(common::config(vec![common::stub_model()])).unwrap();
+    let settings = AdminSettings { enabled: true, address: SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0), drain_timeout_ms: 1_000 };
+    let server = AdminServer::new(AsyncEngine::new(engine.clone()), settings);
+    let address = server.start().await.unwrap();
+    let client = Client::new();
+    let url = |path: &str| format!("http://{address}{path}");
+
+    let listed = client.get(url("/admin/models")).send().await.unwrap().json::<Value>().await.unwrap();
+    assert_eq!(listed[0]["config"]["id"], "stub");
+    assert_eq!(listed[0]["state"], "ready");
+
+    let mut other = serde_json::to_value(common::stub_model()).unwrap();
+    other["id"] = "other".into();
+    let created = client.post(url("/admin/models")).json(&other).send().await.unwrap();
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let duplicate = client.post(url("/admin/models")).json(&other).send().await.unwrap();
+    assert_eq!(duplicate.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let reloaded = client.post(url("/admin/models/stub/reload")).send().await.unwrap();
+    assert_eq!(reloaded.status(), StatusCode::OK);
+    let instances = reloaded.json::<Value>().await.unwrap();
+    assert_eq!(instances.as_array().unwrap().len(), 1);
+    assert_ne!(instances[0]["instance"], listed[0]["instance"]);
+
+    let removed = client.delete(url("/admin/models/other?drain_timeout_ms=0")).send().await.unwrap();
+    assert_eq!(removed.status(), StatusCode::NO_CONTENT);
+    assert_eq!(client.get(url("/admin/models/other")).send().await.unwrap().status(), StatusCode::NOT_FOUND);
+
+    server.stop().await;
+    engine.stop().unwrap();
+}

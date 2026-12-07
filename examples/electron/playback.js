@@ -32,8 +32,6 @@ function resetPlayback() {
   state.audioStartTime = null;
   state.nextStartTime = 0;
   state.timeline = [];
-  state.alignCursor = 0;
-  state.lastSpanIndex = -1;
   state.pcmChunks = [];
   state.done = false;
   saveEl.disabled = true;
@@ -96,26 +94,6 @@ function pcmToAudioBuffer(base64, sampleRate) {
   return buffer;
 }
 
-function updateSpokenSpansByChar(elapsed) {
-  let spokenMax = -1;
-  let current = -1;
-  for (const item of state.timeline) {
-    if (elapsed >= item.endMs) {
-      spokenMax = Math.max(spokenMax, item.spanIndex);
-    } else if (elapsed >= item.startMs) {
-      current = item.spanIndex;
-      break;
-    } else {
-      break;
-    }
-  }
-  if (current < 0) current = spokenMax + 1;
-  state.wordSpans.forEach((word, index) => {
-    word.el.classList.toggle("spoken", index < current);
-    word.el.classList.toggle("current", index === current);
-  });
-}
-
 function updateSpokenSpansByIndex(elapsed) {
   let currentIndex = -1;
   let spokenCount = 0;
@@ -136,8 +114,7 @@ function updateSpokenSpansByIndex(elapsed) {
 }
 
 function updateSpokenSpans(elapsed) {
-  if (state.protocol === "grpc") updateSpokenSpansByChar(elapsed);
-  else updateSpokenSpansByIndex(elapsed);
+  updateSpokenSpansByIndex(elapsed);
 }
 
 function addSegment(payload, startMs, endMs, durationMs) {
@@ -250,7 +227,6 @@ async function enqueueAudio(payload) {
   try {
     for (const item of payload.alignments || []) {
       const entry = { word: item.word, startMs: startMs + item.startMs, endMs: startMs + item.endMs };
-      if (state.protocol === "grpc") assignCharRange(entry, item.word);
       state.timeline.push(entry);
     }
   } catch (err) {

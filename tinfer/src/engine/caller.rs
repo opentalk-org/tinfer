@@ -1,43 +1,29 @@
-use std::ops::Range;
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
-use crossbeam_channel::{Receiver, Sender};
+use crossbeam_channel::{Sender, bounded};
 
 use super::engine::Message;
 use super::registry::EntryId;
-use crate::ModelRequest;
-use crate::models::Model;
+use crate::models::{Model, StepInput};
 
-#[derive(Clone)]
-pub(crate) struct Dispatch {
-    pub request_id: u64,
-    pub chunk_index: u64,
-    pub text_span: Range<usize>,
-    pub nonce: u64,
-}
-
-#[derive(Clone)]
+/// One step for one model entry; outputs return in `inputs` order.
 pub(crate) struct Call {
     pub entry: EntryId,
     pub model: Arc<dyn Model>,
-    pub batch: Vec<ModelRequest>,
-    pub dispatches: Vec<Dispatch>,
+    pub inputs: Vec<StepInput>,
 }
 
-pub(crate) fn callers(count: usize, rx: Receiver<Call>, tx: Sender<Message>) -> Vec<JoinHandle<()>> {
-    (0..count)
-        .map(|_| {
-            let rx = rx.clone();
-            let tx = tx.clone();
-            std::thread::spawn(move || {
-                while let Ok(call) = rx.recv() {
-                    let result = call.model.generate_batch(&call.batch);
-                    if tx.send(Message::Complete(call, result)).is_err() {
-                        break;
-                    }
-                }
-            })
-        })
-        .collect()
+/// Starts the step loop of one model instance. It ends once the returned sender is dropped.
+pub(crate) fn spawn(tx: Sender<Message>) -> (Sender<Call>, JoinHandle<()>) {
+    let (work, rx) = bounded::<Call>(1);
+    let join = std::thread::spawn(move || {
+        while let Ok(call) = rx.recv() {
+            let result = call.model.step(&call.inputs);
+            if tx.send(Message::Complete(call, result)).is_err() {
+                break;
+            }
+        }
+    });
+    (work, join)
 }

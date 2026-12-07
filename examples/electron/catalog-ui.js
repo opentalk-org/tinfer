@@ -25,13 +25,12 @@ function populate(catalog, modelSelect, voiceSelect, languageSelect, makeOption 
   updateSelection(catalog, modelSelect, voiceSelect, languageSelect, makeOption);
 }
 
-function controlState(protocol, mode) {
+function controlState(mode) {
   const socketMode = mode === "ws_single" || mode === "ws_multi";
-  const timing = protocol === "grpc" || socketMode || mode === "post_timing" || mode === "stream_timing";
+  const timing = socketMode || mode === "post_timing" || mode === "stream_timing";
   return {
     timing,
-    granularityDisabled: protocol === "grpc" || !timing,
-    voiceSettingsDisabled: protocol === "grpc",
+    granularityDisabled: !timing,
     scheduleDisabled: !socketMode,
   };
 }
