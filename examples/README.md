@@ -5,4 +5,4 @@
 - [Electron](electron/README.md): desktop playback with word highlighting.
 
 All clients connect to the Rust server. The Python and Electron gRPC clients use
-the service contract in `tinfer_rust/proto/styletts.proto`.
+the service contract in `tinfer/proto/styletts.proto`.

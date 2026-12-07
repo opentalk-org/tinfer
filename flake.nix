@@ -8,7 +8,7 @@
       server = import ./nix/server.nix {inherit pkgs;};
     in {
       packages = {
-        tinfer-rust = server;
+        tinfer = server;
         tinfer-server = import ./nix/image.nix {inherit pkgs server;};
         default = server;
       };

@@ -4,7 +4,7 @@ const protoLoader = require("@grpc/proto-loader");
 
 const { fromGrpc } = require("./catalog");
 
-const definition = protoLoader.loadSync(path.join(__dirname, "../../tinfer_rust/proto/styletts.proto"), {
+const definition = protoLoader.loadSync(path.join(__dirname, "../../tinfer/proto/styletts.proto"), {
   keepCase: true, longs: String, enums: String, defaults: true, oneofs: true,
 });
 const service = grpc.loadPackageDefinition(definition).styletts.v1;

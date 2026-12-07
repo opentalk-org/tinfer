@@ -1,4 +1,4 @@
-# Tinfer Rust
+# Tinfer
 
 Streaming StyleTTS2 inference with gRPC and ElevenLabs-compatible HTTP/WebSocket APIs.
 The Rust engine schedules streams, batches model calls, and cuts text into synthesis units.
@@ -8,7 +8,7 @@ StyleTTS2 generates audio through native ONNX Runtime or TensorRT execution.
 
 | Directory | Purpose |
 | --- | --- |
-| `tinfer_rust/` | Rust server, engine, native backends, and Rust tests |
+| `tinfer/` | Rust server, engine, native backends, and Rust tests |
 | `tools/model_conversion/` | Python model/voice conversion package and its tests |
 | `examples/` | Python, browser, and Electron clients |
 | `docs/astro/` | Documentation website |
@@ -20,12 +20,12 @@ StyleTTS2 generates audio through native ONNX Runtime or TensorRT execution.
 
 ```bash
 nix develop
-cargo run --manifest-path tinfer_rust/Cargo.toml --features onnx -- tinfer_rust/config.yaml
+cargo run --manifest-path tinfer/Cargo.toml --features onnx -- tinfer/config.yaml
 ```
 
 Set the model's `backend` to `onnx`, `device` to `cpu`, and `path` to its export directory.
 The export must contain `model.toml`, `voices/*.tinf`, and `onnx/cpu/{A,BC}.{onnx,tinf}`.
-The configured model settings in `tinfer_rust/config.yaml` are required.
+The configured model settings in `tinfer/config.yaml` are required.
 
 ```bash
 curl -H 'Content-Type: application/json' \
@@ -56,11 +56,11 @@ TensorRT conversion additionally requires `uv sync --package tinfer-model-conver
 ## Validation
 
 ```bash
-nix develop --command cargo test --manifest-path tinfer_rust/Cargo.toml --features onnx
+nix develop --command cargo test --manifest-path tinfer/Cargo.toml --features onnx
 uv run pytest tools/model_conversion/tests
 ```
 
-`nix build .#tinfer-rust` builds the CPU server; `nix build .#tinfer-server` builds its OCI image.
+`nix build .#tinfer` builds the CPU server; `nix build .#tinfer-server` builds its OCI image.
 Mount your exported model and supply a matching YAML configuration when running the image.
 
 Python HTTP, WebSocket, and gRPC clients are retained in [examples](examples/README.md).

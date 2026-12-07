@@ -5,7 +5,7 @@ from grpc_tools import protoc
 
 def main() -> None:
     output = Path(__file__).resolve().parent
-    proto = output.parents[2] / "tinfer_rust" / "proto"
+    proto = output.parents[2] / "tinfer" / "proto"
     result = protoc.main([
         "grpc_tools.protoc",
         f"-I{proto}",

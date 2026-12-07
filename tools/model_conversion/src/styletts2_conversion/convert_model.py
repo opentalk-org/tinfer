@@ -117,7 +117,7 @@ def convert_model(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Export an original StyleTTS2 model for tinfer_rust")
+    parser = argparse.ArgumentParser(description="Export an original StyleTTS2 model for tinfer")
     parser.add_argument("model_folder", type=Path)
     parser.add_argument("-o", "--output", type=Path, required=True)
     parser.add_argument("--backend", choices=[backend.value for backend in Backend], required=True)
