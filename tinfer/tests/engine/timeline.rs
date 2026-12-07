@@ -167,3 +167,22 @@ fn incremental_models_receive_committed_text_without_sentence_splitting() {
     assert_eq!(spans, vec![0..46]);
     engine.stop().unwrap();
 }
+
+#[test]
+fn scope_switches_apply_to_text_after_them() {
+    let engine = engine();
+    let stream = engine.create_stream("stub", "default", engine.stream_params()).unwrap();
+    stream.add_text("ab").unwrap();
+    stream.set_scope("quiet", "pl").unwrap();
+    stream.add_text("ab").unwrap();
+    assert!(stream.set_scope("missing", "pl").is_err());
+    assert!(stream.set_scope("quiet", "de").is_err());
+    stream.finish().unwrap();
+
+    let chunks = stream.collect_audio().unwrap();
+    assert_eq!(chunks.len(), 2);
+    assert_eq!((chunks[0].source.clone(), chunks[1].source.clone()), (0..2, 2..4));
+    let halved = chunks[0].audio.iter().map(|sample| sample * 0.5).collect::<Vec<_>>();
+    assert_eq!(chunks[1].audio, halved);
+    engine.stop().unwrap();
+}

@@ -91,6 +91,11 @@ impl AsyncStream {
         self.call(move |stream| stream.add_break(duration)).await
     }
 
+    pub async fn set_scope(&self, voice: &str, language: &str) -> Result<()> {
+        let (voice, language) = (voice.to_owned(), language.to_owned());
+        self.call(move |stream| stream.set_scope(&voice, &language)).await
+    }
+
     pub async fn add_mark(&self, name: &str) -> Result<()> {
         let name = name.to_owned();
         self.call(move |stream| stream.add_mark(&name)).await
@@ -98,6 +103,23 @@ impl AsyncStream {
 
     pub async fn flush(&self, sequence: u64) -> Result<()> {
         self.call(move |stream| stream.flush(sequence)).await
+    }
+
+    /// Forwards events from one blocking reader until the stream ends or fails. Unlike
+    /// `recv_event`, waiting on the receiver can be abandoned without losing an event.
+    pub fn events(&self) -> tokio::sync::mpsc::UnboundedReceiver<Result<StreamEvent>> {
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let stream = self.stream.clone();
+        tokio::task::spawn_blocking(move || {
+            loop {
+                let event = stream.recv_event();
+                let last = matches!(event, Err(_) | Ok(StreamEvent::End { finished: true }));
+                if tx.send(event).is_err() || last {
+                    break;
+                }
+            }
+        });
+        rx
     }
 
     pub async fn recv_event(&self) -> Result<StreamEvent> {

@@ -8,6 +8,15 @@ defaults:
   chunk_length_schedule: [200]
   inactivity_timeout_ms: 80
   alignment_type: word
+grpc:
+  enabled: true
+  address: 127.0.0.1:50051
+  max_message_bytes: 1048576
+  max_xml_bytes: 4194304
+  max_incomplete_markup_bytes: 8192
+  max_element_depth: 32
+  max_output_bytes: 4194304
+  idle_timeout_ms: 30000
 web:
   enabled: true
   websocket_enabled: true
@@ -48,7 +57,7 @@ fn required_settings_deserialize_from_one_schema() {
 
 #[test]
 fn every_settings_group_is_required() {
-    for group in ["engine", "defaults", "web", "admin", "models"] {
+    for group in ["engine", "defaults", "grpc", "web", "admin", "models"] {
         let yaml = CONFIG.lines().skip_while(|line| !line.starts_with(&format!("{group}:"))).next().expect("group exists");
         let source = CONFIG.replacen(&format!("{yaml}\n"), "", 1);
         assert!(serde_yaml::from_str::<Config>(&source).is_err(), "{group} must be required");

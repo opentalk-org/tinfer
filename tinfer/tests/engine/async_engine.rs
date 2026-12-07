@@ -1,6 +1,6 @@
 use tinfer::{AsyncEngine, Engine};
 
-mod common;
+use crate::common;
 
 fn engine() -> Engine {
     Engine::new(common::config(vec![common::stub_model()])).unwrap()

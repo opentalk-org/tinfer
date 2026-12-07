@@ -2,6 +2,13 @@ use std::env;
 use std::path::PathBuf;
 
 fn main() {
+    let protoc = protoc_bin_vendored::protoc_bin_path().expect("vendored protoc binary");
+    let includes = protoc_bin_vendored::include_path().expect("vendored protobuf includes");
+    // SAFETY: build scripts are single-threaded, so nothing reads the environment concurrently.
+    unsafe { env::set_var("PROTOC", protoc) };
+    tonic_build::configure()
+        .compile_protos(&["proto/speech/v1/speech.proto"], &[PathBuf::from("proto"), includes])
+        .expect("compile speech.v1 gRPC contract");
     let manifest = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("manifest directory"));
     let workspace = manifest.parent().expect("tinfer parent directory");
     let mut native = cxx_build::bridge("src/models/base/native.rs");
@@ -78,6 +85,7 @@ fn main() {
     for dylib in dylibs {
         println!("cargo:rustc-link-lib={dylib}");
     }
+    println!("cargo:rerun-if-changed=proto/speech/v1/speech.proto");
     println!("cargo:rerun-if-changed=src/models/base/native.rs");
     println!("cargo:rerun-if-changed=src/models/base/cpp/model.hpp");
     println!("cargo:rerun-if-changed=src/models/base/cpp/model.cpp");

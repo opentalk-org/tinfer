@@ -6,7 +6,7 @@ use crossbeam_channel::{Receiver, Sender, bounded};
 
 use super::caller::Call;
 use super::timeline::Event;
-use crate::models::Model;
+use crate::models::{Model, Scope};
 use crate::{AudioChunk, Config, Error, ModelConfig, ModelInfo, Result, StreamParams};
 
 pub(crate) enum Delivery {
@@ -44,6 +44,7 @@ pub(crate) enum Message {
     Create(String, String, StreamParams, Option<String>, Sender<Result<(u64, Receiver<Delivery>)>>),
     Append(u64, String, Sender<Result<()>>),
     Insert(u64, Event, Sender<Result<()>>),
+    Scope(u64, Scope, Sender<Result<()>>),
     Wake(u64, Sender<Result<()>>),
     Force(u64, Sender<Result<()>>),
     Finish(u64, Sender<Result<()>>),
@@ -180,6 +181,12 @@ impl Stream {
     /// Inserts silence after the text added so far.
     pub fn add_break(&self, duration: Duration) -> Result<()> {
         request(&self.tx, |reply| Message::Insert(self.id, Event::Break(duration), reply))
+    }
+
+    /// Renders text added after this with another voice and language.
+    pub fn set_scope(&self, voice: &str, language: &str) -> Result<()> {
+        let scope = Scope { voice: voice.into(), language: language.into() };
+        request(&self.tx, |reply| Message::Scope(self.id, scope, reply))
     }
 
     /// Reports `name` once the audio for the text added so far is delivered.

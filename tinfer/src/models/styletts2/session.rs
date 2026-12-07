@@ -14,8 +14,9 @@ const FRAME_MS: u64 = 25;
 pub(super) struct Session {
     pub params: StyleTts2Params,
     pub alignment: AlignmentType,
-    /// Style of the previously started unit; interpolated into the next one for prosodic continuity.
-    pub previous_style: Option<Vec<f32>>,
+    /// Voice and style of the previously started unit; interpolated into the next one for
+    /// prosodic continuity.
+    pub previous_style: Option<(String, Vec<f32>)>,
     pub pending: VecDeque<Unit>,
     pub active: Option<Active>,
 }
@@ -37,6 +38,11 @@ pub(super) struct Window {
     pub start_frame: u64,
     pub frame_count: u64,
     pub complete: bool,
+}
+
+/// Continuity only holds within one voice: another voice's style would bleed into the new one.
+pub(super) fn continuing_style<'a>(previous: &'a Option<(String, Vec<f32>)>, voice: &str) -> Option<&'a [f32]> {
+    previous.as_ref().filter(|(previous, _)| previous == voice).map(|(_, style)| style.as_slice())
 }
 
 /// Splits the native start output into per-item durations and styles.

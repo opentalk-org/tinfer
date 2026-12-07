@@ -1,0 +1,88 @@
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
+use std::time::Duration;
+
+use tokio::sync::{Mutex, watch};
+use tokio_stream::wrappers::TcpListenerStream;
+use tonic_health::ServingStatus;
+use tonic_health::server::HealthReporter;
+
+use super::super::health::{HealthState, ServingState};
+use super::pb;
+use super::service::Speech;
+use crate::{AsyncEngine, Error, GrpcSettings, Result};
+
+struct Running {
+    shutdown: watch::Sender<bool>,
+    done: watch::Receiver<bool>,
+    abort: tokio::task::AbortHandle,
+    reporter: HealthReporter,
+}
+
+/// Serves the speech.v1 SSML protocol and standard gRPC health.
+pub struct GrpcServer {
+    engine: AsyncEngine,
+    health: Arc<HealthState>,
+    settings: GrpcSettings,
+    shutdown_grace: Duration,
+    running: Mutex<Option<Running>>,
+}
+
+impl GrpcServer {
+    pub fn new(engine: AsyncEngine, health: Arc<HealthState>, settings: GrpcSettings, shutdown_grace: Duration) -> Self {
+        Self { engine, health, settings, shutdown_grace, running: Mutex::new(None) }
+    }
+
+    pub async fn start(&self) -> Result<SocketAddr> {
+        let mut running = self.running.lock().await;
+        assert!(running.is_none(), "gRPC server is already running");
+        let listener = tokio::net::TcpListener::bind(self.settings.address).await.map_err(|error| Error::Inference(error.to_string()))?;
+        let address = listener.local_addr().map_err(|error| Error::Inference(error.to_string()))?;
+        let (shutdown, mut stop) = watch::channel(false);
+        let (finished, done) = watch::channel(false);
+        let (reporter, health_service) = tonic_health::server::health_reporter();
+        let service = Speech {
+            engine: self.engine.clone(),
+            health: self.health.clone(),
+            settings: self.settings.clone(),
+            generations: AtomicU64::new(1),
+        };
+        let service =
+            pb::speech_service_server::SpeechServiceServer::new(service).max_decoding_message_size(self.settings.max_message_bytes);
+        let task = tokio::spawn(async move {
+            let result = tonic::transport::Server::builder()
+                .add_service(health_service)
+                .add_service(service)
+                .serve_with_incoming_shutdown(TcpListenerStream::new(listener), async move {
+                    let _ = stop.wait_for(|stop| *stop).await;
+                })
+                .await;
+            let _ = finished.send(true);
+            result
+        });
+        *running = Some(Running { shutdown, done, abort: task.abort_handle(), reporter });
+        self.health.set(ServingState::Ready);
+        Ok(address)
+    }
+
+    pub async fn stop(&self) -> Result<()> {
+        let running = self.running.lock().await.take();
+        let Some(mut running) = running else {
+            self.health.set(ServingState::Stopped);
+            return Ok(());
+        };
+        running.reporter.set_service_status("", ServingStatus::NotServing).await;
+        self.health.set(ServingState::Draining);
+        let deadline = tokio::time::Instant::now() + self.shutdown_grace;
+        let drained = tokio::time::timeout_at(deadline, self.health.drained()).await.is_ok();
+        let _ = running.shutdown.send(true);
+        let mut done = running.done;
+        let completed = drained && tokio::time::timeout_at(deadline, done.wait_for(|done| *done)).await.is_ok();
+        if !completed {
+            running.abort.abort();
+        }
+        self.health.set(ServingState::Stopped);
+        Ok(())
+    }
+}

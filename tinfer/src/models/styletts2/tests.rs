@@ -3,6 +3,7 @@ use std::fs;
 use super::manifest::Manifest;
 use super::postprocessing::alignment;
 use super::preprocessing::{StyleTts2Params, diffusion_schedule};
+use super::session::continuing_style;
 use super::text::{MappedItem, PreparedText, normalize_text, tokenize};
 use crate::AlignmentType;
 
@@ -101,4 +102,12 @@ fn alignment_spans_are_byte_ranges_of_the_unit_text() {
     assert_eq!(phonemes.len(), 11);
     assert!(phonemes[..6].iter().all(|item| original[item.span.clone()] == *"Zażółć"));
     assert!(phonemes[6..].iter().all(|item| original[item.span.clone()] == *"jaźń."));
+}
+
+#[test]
+fn style_continuity_does_not_cross_a_voice_switch() {
+    let previous = Some(("anna".to_owned(), vec![0.5; 4]));
+
+    assert_eq!(continuing_style(&previous, "anna"), Some([0.5; 4].as_slice()));
+    assert_eq!(continuing_style(&previous, "olek"), None);
 }

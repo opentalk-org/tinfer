@@ -102,6 +102,23 @@ impl SynthesisSettings {
     }
 }
 
+/// The speech.v1 SSML gRPC service and the bounds it enforces and advertises.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GrpcSettings {
+    pub enabled: bool,
+    pub address: SocketAddr,
+    pub max_message_bytes: usize,
+    /// Accumulated SSML per utterance, markup included.
+    pub max_xml_bytes: usize,
+    pub max_incomplete_markup_bytes: usize,
+    pub max_element_depth: usize,
+    /// Encoded output waiting for a slow client; exceeding it fails the RPC.
+    pub max_output_bytes: usize,
+    /// Longest wait for the next input event before an incremental stream is finished.
+    pub idle_timeout_ms: u64,
+}
+
 /// Model lifecycle endpoints. They have no authentication, so bind them to a private address.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -129,6 +146,7 @@ pub struct WebSettings {
 pub struct Config {
     pub engine: EngineSettings,
     pub defaults: SynthesisSettings,
+    pub grpc: GrpcSettings,
     pub web: WebSettings,
     pub admin: AdminSettings,
     pub models: Vec<ModelConfig>,
@@ -143,7 +161,18 @@ impl Config {
         let invalid_web = self.web.websocket_enabled && !self.web.enabled
             || !(1..=180).contains(&self.web.websocket_inactivity_timeout_seconds)
             || AudioFormat::from_str(&self.web.output_format).is_err();
-        if self.engine.queue_capacity == 0 || invalid_schedule || invalid_model || invalid_web || !self.web.enabled {
+        let grpc = &self.grpc;
+        let invalid_grpc =
+            [grpc.max_message_bytes, grpc.max_xml_bytes, grpc.max_incomplete_markup_bytes, grpc.max_element_depth, grpc.max_output_bytes]
+                .contains(&0)
+                || grpc.idle_timeout_ms == 0;
+        if self.engine.queue_capacity == 0
+            || invalid_schedule
+            || invalid_model
+            || invalid_web
+            || invalid_grpc
+            || !(self.grpc.enabled || self.web.enabled)
+        {
             return Err(Error::Validation("invalid server configuration".into()));
         }
         Ok(())

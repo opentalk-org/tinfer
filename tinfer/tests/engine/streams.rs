@@ -14,7 +14,7 @@ fn normal_engine_matches_tinfer_stream_flow() {
     let engine = engine();
 
     assert_eq!(engine.get_model_ids().unwrap(), vec!["stub"]);
-    assert_eq!(engine.get_voice_ids("stub").unwrap(), vec!["default"]);
+    assert_eq!(engine.get_voice_ids("stub").unwrap(), vec!["default", "quiet"]);
 
     let stream = engine.create_stream("stub", "default", engine.stream_params()).unwrap();
     stream.add_text("hello ").unwrap();

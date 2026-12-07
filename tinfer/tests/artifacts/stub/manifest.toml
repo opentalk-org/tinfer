@@ -1,7 +1,7 @@
 revision = "stub-onnx-cpu-r1"
 sample_rate = 24000
-languages = [{ id = "en-us" }]
-voices = [{ id = "default" }]
+languages = [{ id = "en-us" }, { id = "pl" }]
+voices = [{ id = "default" }, { id = "quiet" }]
 supported = [
   { backend = "onnx", platform = "cpu" },
   { backend = "onnx", platform = "cuda" },

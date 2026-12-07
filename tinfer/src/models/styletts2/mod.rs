@@ -63,6 +63,7 @@ pub fn load(config: &ModelConfig) -> Result<Arc<dyn Model>> {
             model_id: config.id.clone(),
             supported_languages: manifest.supported_languages.clone(),
             default_language: manifest.default_language.clone(),
+            sample_rate: manifest.sample_rate,
         },
         voices,
         manifest,
@@ -172,7 +173,7 @@ impl StyleTts2 {
                     voice: &unit.scope.voice,
                     language: &unit.scope.language,
                     params: &session.params,
-                    previous_style: session.previous_style.as_deref(),
+                    previous_style: session::continuing_style(&session.previous_style, &unit.scope.voice),
                 }
             })
             .collect::<Vec<_>>();
@@ -188,7 +189,7 @@ impl StyleTts2 {
             .map(|(((index, unit), text), started)| {
                 let session = &mut sessions[*index];
                 let output = StepOutput { audio: Vec::new(), alignment: None, unit: unit.id, progress: Progress::Rendering };
-                session.previous_style = Some(started.style);
+                session.previous_style = Some((unit.scope.voice.clone(), started.style));
                 session.active = Some(Active { unit, text, durations: started.durations });
                 (*index, output)
             })

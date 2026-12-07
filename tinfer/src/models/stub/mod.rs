@@ -66,6 +66,7 @@ pub fn load(config: &ModelConfig, text_input: TextInput) -> Result<Arc<dyn Model
             model_id: model_id.clone(),
             supported_languages: manifest.languages.into_iter().map(|language| language.id).collect(),
             default_language: manifest.language,
+            sample_rate: manifest.sample_rate,
         },
         voices: manifest.voices.into_iter().map(|voice| voice.id).collect(),
         sample_rate: manifest.sample_rate,
@@ -137,8 +138,11 @@ impl Model for Stub {
                     (false, true) => Progress::Finished,
                     (false, false) => Progress::Rendering,
                 };
+                // Each later voice is quieter, so tests can tell which voice rendered a unit.
+                let voice = self.voices.iter().position(|voice| *voice == front.unit.scope.voice).expect("engine validates voices");
+                let gain = 1.0 / (voice + 1) as f32;
                 let output = StepOutput {
-                    audio: audio[offsets[index] as usize..offsets[index + 1] as usize].to_vec(),
+                    audio: audio[offsets[index] as usize..offsets[index + 1] as usize].iter().map(|sample| sample * gain).collect(),
                     alignment: (!reads_ahead).then(|| alignment(session.alignment, &front.unit.text, start, end)).flatten(),
                     unit: front.unit.id,
                     progress,

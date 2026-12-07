@@ -75,6 +75,7 @@ pub struct ModelInfo {
     pub model_id: String,
     pub supported_languages: Vec<String>,
     pub default_language: String,
+    pub sample_rate: u32,
 }
 
 #[derive(Clone, Debug)]

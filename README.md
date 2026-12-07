@@ -1,6 +1,6 @@
 # Tinfer
 
-Streaming TTS inference with ElevenLabs-compatible HTTP/WebSocket APIs.
+Streaming TTS inference with ElevenLabs-compatible HTTP/WebSocket APIs and an SSML gRPC protocol.
 The Rust engine schedules streams, batches model calls, and cuts text into synthesis units.
 StyleTTS2 generates audio through native ONNX Runtime or TensorRT execution.
 

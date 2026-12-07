@@ -7,6 +7,16 @@ defaults:
   inactivity_timeout_ms: 80
   alignment_type: word
 
+grpc:
+  enabled: true
+  address: 0.0.0.0:50051
+  max_message_bytes: 1048576
+  max_xml_bytes: 4194304
+  max_incomplete_markup_bytes: 8192
+  max_element_depth: 32
+  max_output_bytes: 4194304
+  idle_timeout_ms: 30000
+
 web:
   enabled: true
   websocket_enabled: true

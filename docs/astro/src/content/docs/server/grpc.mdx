@@ -1,0 +1,67 @@
+---
+title: SSML gRPC
+description: The speech.v1 SSML protocol subset served over gRPC.
+---
+
+The gRPC server implements `speech.v1.SpeechService` from `tinfer/proto/speech/v1/speech.proto`:
+`Synthesize`, `SynthesizeStream`, `SynthesizeIncremental`, and `GetCapabilities`, plus standard
+`grpc.health.v1.Health`. The protocol rejects every feature a server does not implement rather
+than ignoring it, so anything outside the subset below fails with a gRPC error.
+
+## Configuration
+
+| Field | Supported |
+| --- | --- |
+| `model` | `tinfer/<model id>` of a loaded model; unknown models fail `NOT_FOUND` |
+| `speakers` | Aliases bound to saved voices `tinfer/<voice id>`; prompts, references, blends, conditioning, and voice extensions fail `UNIMPLEMENTED` |
+| `default_voice` | Required: an alias or `tinfer/<voice id>` |
+| `output` | `pcm` + `raw` + `s16le`, mono, at the model's sample rate, `byte_stream` framing; `pcm` + `wav` for `Synthesize` only |
+| `annotations` | `mark`, `break`, and one of `word`, `phoneme`, or `character`; `character` is estimated and needs `allow_approximation` |
+| `manual_flush` | Supported: input is validated immediately but rendered only at flush or finish |
+| `previous`, `next`, `seed`, `extensions`, `lexicons` | `UNIMPLEMENTED` when set |
+| `required_features` | Must be among the features `GetCapabilities` lists as native |
+
+`Ready.effective_config.output` reports the fully resolved format.
+
+## SSML subset
+
+Supported: `speak` (`version="1.1"`, `xml:lang`), `p`, `s`, `voice name`, `lang xml:lang`,
+`break time`, `mark name`, `xml:id`, comments, predefined entities, and numeric character
+references. Other profile elements and attributes (`prosody`, `emphasis`, `say-as`, `sub`,
+`phoneme`, `lexicon`, `lookup`, `audio`, every `tts:` element, `break strength`, a `break`
+without `time`, `voice tts:stability`) fail `UNIMPLEMENTED`; names outside the profile fail
+`INVALID_ARGUMENT`. `xml:lang="und"` fails `UNIMPLEMENTED` because no model detects language.
+
+A language tag matches a model language case-insensitively; a model language without a region
+(`pl`) serves every region of it (`pl-PL`). Unmatched languages fail `UNIMPLEMENTED`. Voice and
+language changes, breaks, marks, and flushes are engine barriers: text is not packed across them
+and later text waits for the audio before them. Paragraph and sentence boundaries add a separator
+so adjacent sentences are not joined. Errors name the SSML byte offset where they were detected.
+
+## Incremental streams
+
+The first event is `config` with sequence 1; every later event increments the sequence.
+`ssml_chunk` may split tags and entities anywhere. `flush` is rejected with
+`FAILED_PRECONDITION` before the root opens, inside incomplete markup, or inside `break`/`mark`;
+it is acknowledged with `flushed` after the audio before it. `finish` or client half-close requires
+a closed document. `cancel` ends with `End(cancelled=true)`. `update` and `clear_pending` fail
+`UNIMPLEMENTED`. An idle client fails `DEADLINE_EXCEEDED` after `idle_timeout_ms`.
+
+## Output
+
+Audio events concatenate into one raw PCM stream. Annotations are final and use the utterance
+clock in microseconds, which includes break silence; sources are byte ranges of the original SSML.
+Word and phoneme timings are the model's predicted durations; marks and breaks are reported at
+their position on the clock. A client that stops reading fails `RESOURCE_EXHAUSTED` once
+`max_output_bytes` of encoded output is queued.
+
+## Limits
+
+The `grpc` config section sets `max_message_bytes`, `max_xml_bytes`,
+`max_incomplete_markup_bytes`, `max_element_depth`, `max_output_bytes`, and `idle_timeout_ms`.
+`GetCapabilities` advertises them with the supported elements and features.
+
+A `Synthesize` result carries all audio in one message; clients with a 4 MiB receive limit
+(the gRPC default) fail on results longer than about 85 seconds of 24 kHz audio, so use
+`SynthesizeStream` for long documents. Each streaming call holds one blocking thread while it
+runs, so the runtime's blocking pool bounds concurrent streaming calls.

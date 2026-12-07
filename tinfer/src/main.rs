@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use tinfer::server::{AdminServer, HealthState, WebConfig, WebServer};
+use tinfer::server::{AdminServer, GrpcServer, HealthState, WebConfig, WebServer};
 use tinfer::{AsyncEngine, Config, Engine};
 
 #[tokio::main]
@@ -10,12 +10,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let engine = Engine::new(config.clone())?;
     let async_engine = AsyncEngine::new(engine.clone());
     let health = std::sync::Arc::new(HealthState::new());
+    let grpc =
+        config.grpc.enabled.then(|| GrpcServer::new(async_engine.clone(), health.clone(), config.grpc.clone(), Duration::from_secs(5)));
     let admin = config.admin.enabled.then(|| AdminServer::new(async_engine.clone(), config.admin.clone()));
     let web = config
         .web
         .enabled
         .then(|| WebServer::new(async_engine, health, WebConfig { settings: config.web.clone(), shutdown_grace: Duration::from_secs(5) }));
     if let Some(server) = &admin {
+        server.start().await?;
+    }
+    if let Some(server) = &grpc {
         server.start().await?;
     }
     if let Some(server) = &web {
@@ -26,6 +31,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         server.stop().await;
     }
     if let Some(server) = &web {
+        server.stop().await?;
+    }
+    if let Some(server) = &grpc {
         server.stop().await?;
     }
     engine.stop()?;

@@ -9,6 +9,7 @@ A stream belongs to one model and voice. Its operations are:
 | --- | --- |
 | `add_text` | Append text |
 | `add_break` | Insert silence after the text so far |
+| `set_scope` | Render text added after it with another voice and language |
 | `add_mark` | Report a named mark on the utterance clock after the audio before it |
 | `flush` | Render the text so far and acknowledge a sequence number after its audio |
 | `force_generate` | Make buffered text ready |

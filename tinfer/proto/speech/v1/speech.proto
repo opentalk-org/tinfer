@@ -1,0 +1,169 @@
+syntax = "proto3";
+package speech.v1;
+
+import "google/protobuf/struct.proto";
+
+// RPC semantics: README.md. SSML profile: ssml.md.
+service SpeechService {
+  rpc Synthesize(Request) returns (Result);
+  rpc SynthesizeStream(Request) returns (stream OutputEvent);
+  rpc SynthesizeIncremental(stream InputEvent) returns (stream OutputEvent);
+  rpc GetCapabilities(Config) returns (Capabilities);
+}
+
+message Request {
+  Config config = 1;
+  string ssml = 2; // One complete UTF-8 SSML document.
+}
+message Config {
+  string model = 1; // Qualified provider/model/revision identifier.
+  map<string, Voice> speakers = 2; // Aliases used by voice/@name and tts:turn/@speaker.
+  optional string default_voice = 3; // Alias or qualified saved-voice ID.
+  Context previous = 4;
+  Context next = 5;
+  AudioFormat output = 6;
+  repeated string annotations = 7; // word, character, phoneme, viseme, mark, action, break.
+  optional uint64 seed = 8;
+  bool manual_flush = 9;
+  bool allow_emulation = 10;
+  bool allow_approximation = 11;
+  repeated string required_features = 12;
+  google.protobuf.Struct extensions = 13; // Versioned namespace -> validated object.
+  map<string, string> lexicons = 14; // Request-local PLS XML, referenced as request:lexicon/<key>.
+}
+message Voice {
+  oneof source {
+    string id = 1; // Qualified saved-voice identifier.
+    string prompt = 2; // Voice identity description, not delivery instructions.
+    References references = 3;
+    Blend blend = 4;
+  }
+  google.protobuf.Struct extensions = 5;
+  References conditioning = 6; // Additional recordings with a saved id; capability-gated.
+}
+message References {
+  repeated Reference samples = 1;
+}
+message Reference {
+  AudioSource audio = 1;
+  optional string transcript = 2;
+}
+message Blend {
+  map<string, double> weights = 1; // Saved voice IDs -> nonnegative relative weights.
+}
+message Context {
+  optional string ssml = 1; // Complete conditioning document; never spoken.
+  repeated Reference audio = 2;
+  repeated string generation_ids = 3;
+}
+message AudioSource {
+  oneof source {
+    bytes data = 1;
+    string asset_id = 2;
+  }
+  AudioFormat format = 3; // byte_stream only; packet recordings need a self-contained container.
+}
+message AudioFormat {
+  string codec = 1;
+  string container = 2;
+  optional uint32 sample_rate_hz = 3;
+  optional uint32 channels = 4;
+  optional string sample_format = 5; // PCM only: s16le, f32le, etc.
+  optional uint32 bit_rate_bps = 6;
+  string framing = 7; // byte_stream (default) or packet; Ready resolves this explicitly.
+}
+
+// One utterance per RPC. Exactly one config first; then XML chunks and commands.
+message InputEvent {
+  uint64 sequence = 1; // Contiguous from 1, including config and all commands.
+  oneof event {
+    Config config = 2;
+    string ssml_chunk = 3; // Concatenate exactly. May split tags/entities, not UTF-8 code points.
+    Empty flush = 4; // Render the prefix; retain open scopes. See legal flush points.
+    Empty finish = 5; // Require a closed, well-formed document, then drain.
+    Empty cancel = 6; // Abort regardless of parser state; discard queued playback.
+    Update update = 7; // Patch advertised mutable extension fields at an ordered boundary.
+    Empty clear_pending = 8; // Discard pending synthesis content, retain scopes/in-flight output.
+  }
+}
+message Empty {}
+message Update {
+  google.protobuf.Struct extensions = 1; // Namespace -> field patch; arrays/maps replace whole.
+}
+message ControlAck {
+  uint64 sequence = 1;
+  string evidence = 2; // applied or dispatched; never imply an unobserved provider acknowledgement.
+  google.protobuf.Struct effective_extensions = 3; // Update result; absent for ClearPending.
+  repeated SourceRange discarded = 4; // ClearPending source ranges, when known.
+  bool discarded_complete = 5; // False means ranges are partial/unknown, not zero discarded text.
+}
+message OutputEvent {
+  oneof event {
+    Ready ready = 1;
+    bytes audio = 2; // byte_stream fragment OR exactly one packet, as negotiated.
+    Annotations annotations = 3;
+    uint64 flushed = 4; // Flush command sequence; prior audio emitted, annotations may follow.
+    End end = 5;
+    Feature applied = 6; // Newly encountered SSML feature decision, before its audio.
+    ControlAck updated = 7;
+    ControlAck cleared = 8;
+  }
+}
+message Ready {
+  Config effective_config = 1; // Fully resolved audio format and configuration defaults.
+  repeated Feature applied = 2;
+  string generation_id = 3;
+}
+message End {
+  bool cancelled = 1;
+  optional uint64 duration_us = 2; // Presentation duration; may be unavailable on cancellation.
+  google.protobuf.Struct usage = 3; // Namespaced counters with documented units.
+  google.protobuf.Struct metadata = 4; // Namespaced native completion metadata, not counters.
+  repeated Artifact artifacts = 5;
+  string completion_evidence = 6; // generated, gateway, transport; empty when cancelled.
+}
+message Artifact {
+  string kind = 1; // e.g. subtitle.
+  string media_type = 2;
+  oneof source { string asset_id = 3; bytes data = 4; }
+}
+message Annotations {
+  repeated Annotation items = 1; // Final-only; independent of audio chunk boundaries.
+}
+message Annotation {
+  string kind = 1;
+  string value = 2;
+  optional uint64 start_us = 3; // Coordinate in time_origin; absent if unknown.
+  optional uint64 end_us = 4;
+  repeated SourceRange sources = 5;
+  string provenance = 6; // native, forced_alignment, estimated, compiler.
+  google.protobuf.Struct extensions = 7; // e.g. versioned viseme animation payload.
+  string time_origin = 8; // utterance, segment, unknown; required, never inferred from zero.
+  optional string segment_id = 9; // Absent if provider exposes no reliable grouping.
+  optional uint64 utterance_offset_us = 10; // segment-local -> utterance, when genuinely known.
+}
+message SourceRange {
+  uint64 start_utf8 = 1;
+  uint64 end_utf8 = 2; // Exclusive byte offsets into the ORIGINAL concatenated SSML.
+  optional string xml_id = 3; // Nearest enclosing xml:id; offsets remain document-relative.
+}
+message Result {
+  Ready ready = 1;
+  oneof audio_output { bytes audio = 2; AudioPackets packet_audio = 5; }
+  Annotations annotations = 3;
+  End end = 4;
+}
+message AudioPackets { repeated bytes packets = 1; }
+message Feature {
+  string id = 1;
+  string implementation = 2; // native, emulated, approximate, unsupported.
+  string detail = 3;
+}
+message Capabilities {
+  string revision = 1;
+  repeated Feature features = 2;
+  // Keys unary/server_stream/incremental: JSON Schemas over Request's ProtoJSON.
+  // ssml: supported expanded XML names/attributes/values, not JSON validation of XML.
+  // limits/extensions: enforceable bounds and versioned extension schemas.
+  google.protobuf.Struct constraints = 3;
+}

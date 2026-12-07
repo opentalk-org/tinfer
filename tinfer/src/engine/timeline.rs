@@ -3,16 +3,19 @@ use std::time::Duration;
 
 use super::engine::Delivery;
 use super::request::Request;
+use crate::models::Scope;
+use crate::text::Chunker;
 use crate::{Alignment, AudioChunk};
 
 /// A point in the input that text never crosses: everything before it is rendered and
 /// delivered before it takes effect.
-#[derive(Clone, Debug)]
 pub(crate) enum Event {
     Break(Duration),
     Mark(String),
     /// Acknowledged with `Flushed` once the audio before it is delivered.
     Flush(u64),
+    /// Text after it renders with this voice and language, split by its language's segmenter.
+    Scope(Scope, Chunker),
 }
 
 impl Request {
@@ -45,6 +48,10 @@ impl Request {
                 }
                 Event::Flush(sequence) => {
                     let _ = self.output.send(Delivery::Flushed(sequence));
+                }
+                Event::Scope(scope, chunker) => {
+                    self.scope = scope;
+                    self.chunker = chunker;
                 }
             }
         }

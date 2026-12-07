@@ -1773,6 +1773,7 @@ dependencies = [
  "libloading",
  "minimp3",
  "prost",
+ "prost-types",
  "protoc-bin-vendored",
  "pysbd",
  "rayon",

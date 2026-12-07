@@ -2,7 +2,8 @@
 
 - `src/engine/`: stream coordination, scheduling, batching, and result delivery.
 - `src/models/`: model implementations and native execution backends.
-- `src/server/`: HTTP/WebSocket interfaces and the admin endpoints.
+- `src/server/`: SSML gRPC, HTTP/WebSocket interfaces, and the admin endpoints.
+- `proto/`: the speech.v1 SSML gRPC contract.
 - `tests/`: integration and backend tests.
 - `pysbd/`: sentence segmentation crate.
 - `espeak_align/`: phonemization and alignment crate.

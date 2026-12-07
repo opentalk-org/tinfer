@@ -8,6 +8,6 @@
   '';
   config = {
     Cmd = ["${server}/bin/tinfer" "/etc/tinfer/config.yaml"];
-    ExposedPorts = {"8000/tcp" = {};};
+    ExposedPorts = {"8000/tcp" = {}; "50051/tcp" = {};};
   };
 }

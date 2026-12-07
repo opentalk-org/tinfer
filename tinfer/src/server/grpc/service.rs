@@ -1,0 +1,228 @@
+use std::pin::Pin;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+use tokio::sync::mpsc;
+use tokio_stream::Stream;
+use tonic::{Request, Response, Status, Streaming};
+
+use super::feed::Feeder;
+use super::output::Writer;
+use super::pb;
+use super::pb::input_event::Event as Input;
+use super::pb::output_event::Event;
+use super::pump::{Control, output, pump};
+use super::setup::{self, Setup};
+use super::ssml::{Item, Limits, Parser};
+use super::{capabilities, ssml_status, status};
+use crate::server::health::{Admission, HealthState};
+use crate::{AlignmentType, AsyncEngine, AsyncStream, GrpcSettings, StreamParams};
+
+type Events = Pin<Box<dyn Stream<Item = Result<pb::OutputEvent, Status>> + Send>>;
+
+pub(super) struct Speech {
+    pub engine: AsyncEngine,
+    pub health: Arc<HealthState>,
+    pub settings: GrpcSettings,
+    pub generations: AtomicU64,
+}
+
+/// One utterance's engine stream and the halves that feed and read it.
+struct Utterance {
+    stream: AsyncStream,
+    feeder: Feeder,
+    writer: Writer,
+    ready: pb::Ready,
+    admission: Admission,
+}
+
+#[tonic::async_trait]
+impl pb::speech_service_server::SpeechService for Speech {
+    async fn synthesize(&self, request: Request<pb::Request>) -> Result<Response<pb::Result>, Status> {
+        let (config, items) = self.complete(request.into_inner())?;
+        let mut utterance = self.open(config, true).await?;
+        let result = collect(&mut utterance, items).await;
+        let _ = utterance.stream.cancel().await;
+        let _ = utterance.stream.close().await;
+        let events = result?;
+        let mut response = pb::Result { ready: Some(utterance.ready), audio_output: None, annotations: None, end: None };
+        let (mut audio, mut annotations) = (Vec::new(), Vec::new());
+        for event in events {
+            match event {
+                Event::Audio(bytes) => audio.extend(bytes),
+                Event::Annotations(batch) => annotations.extend(batch.items),
+                Event::End(end) => response.end = Some(end),
+                Event::Flushed(_) | Event::Ready(_) | Event::Applied(_) | Event::Updated(_) | Event::Cleared(_) => {
+                    unreachable!("a complete request has no commands or feature events")
+                }
+            }
+        }
+        response.audio_output = Some(pb::result::AudioOutput::Audio(audio));
+        response.annotations = Some(pb::Annotations { items: annotations });
+        Ok(Response::new(response))
+    }
+
+    type SynthesizeStreamStream = Events;
+
+    async fn synthesize_stream(&self, request: Request<pb::Request>) -> Result<Response<Events>, Status> {
+        let (config, items) = self.complete(request.into_inner())?;
+        let Utterance { stream, mut feeder, writer, ready, admission } = self.open(config, false).await?;
+        let started = async {
+            feeder.items(items).await?;
+            feeder.finish().await
+        };
+        if let Err(error) = started.await {
+            let _ = stream.cancel().await;
+            let _ = stream.close().await;
+            return Err(error);
+        }
+        let (output, events) = output(self.settings.max_output_bytes);
+        let _ = output.send(Event::Ready(ready));
+        let (_, control) = mpsc::unbounded_channel();
+        tokio::spawn(pump(stream, writer, control, output, admission));
+        Ok(Response::new(Box::pin(events)))
+    }
+
+    type SynthesizeIncrementalStream = Events;
+
+    async fn synthesize_incremental(&self, request: Request<Streaming<pb::InputEvent>>) -> Result<Response<Events>, Status> {
+        let mut inbound = request.into_inner();
+        let idle = Duration::from_millis(self.settings.idle_timeout_ms);
+        let first = tokio::time::timeout(idle, inbound.message())
+            .await
+            .map_err(|_| Status::deadline_exceeded("no config before the idle timeout"))??;
+        let config = match first {
+            Some(pb::InputEvent { sequence: 1, event: Some(Input::Config(config)) }) => config,
+            _ => return Err(Status::invalid_argument("the first input event must be config with sequence 1")),
+        };
+        let Utterance { stream, feeder, writer, ready, admission } = self.open(config, false).await?;
+        let (output, events) = output(self.settings.max_output_bytes);
+        let _ = output.send(Event::Ready(ready));
+        let (control_tx, control_rx) = mpsc::unbounded_channel();
+        tokio::spawn(pump(stream, writer, control_rx, output, admission));
+        let session = Session { parser: Parser::new(self.limits()), feeder, control: control_tx, idle };
+        tokio::spawn(session.run(inbound));
+        Ok(Response::new(Box::pin(events)))
+    }
+
+    async fn get_capabilities(&self, request: Request<pb::Config>) -> Result<Response<pb::Capabilities>, Status> {
+        let setup = setup::resolve(&self.engine, request.into_inner(), false).await?;
+        Ok(Response::new(capabilities::capabilities(&setup, &self.settings)))
+    }
+}
+
+impl Speech {
+    fn limits(&self) -> Limits {
+        Limits {
+            xml_bytes: self.settings.max_xml_bytes,
+            incomplete_markup_bytes: self.settings.max_incomplete_markup_bytes,
+            element_depth: self.settings.max_element_depth,
+        }
+    }
+
+    /// A complete request is validated in full before any generation starts.
+    fn complete(&self, request: pb::Request) -> Result<(pb::Config, Vec<Item>), Status> {
+        let config = request.config.ok_or_else(|| Status::invalid_argument("config is required"))?;
+        let mut parser = Parser::new(self.limits());
+        let items = parser.push(&request.ssml).map_err(|error| ssml_status(&error))?;
+        parser.check_finish().map_err(|error| ssml_status(&error))?;
+        Ok((config, items))
+    }
+
+    async fn open(&self, config: pb::Config, unary: bool) -> Result<Utterance, Status> {
+        let admission = self.health.admit().ok_or_else(|| Status::unavailable("server is not accepting requests"))?;
+        let setup: Arc<Setup> = Arc::new(setup::resolve(&self.engine, config, unary).await?);
+        let params = StreamParams {
+            alignment_type: setup.timing.map_or(AlignmentType::None, |timing| timing.alignment),
+            language: Some(setup.info.default_language.clone()),
+            ..self.engine.stream_params()
+        };
+        let stream = self.engine.create_stream(&setup.model, &setup.default_voice, params).await.map_err(status)?;
+        let book = Arc::default();
+        let writer = Writer::new(setup.clone(), Arc::clone(&book))?;
+        let ready = pb::Ready {
+            effective_config: Some(setup.effective.clone()),
+            applied: Vec::new(),
+            generation_id: format!("tinfer-{}", self.generations.fetch_add(1, Ordering::Relaxed)),
+        };
+        Ok(Utterance { feeder: Feeder::new(setup, stream.clone(), book), stream, writer, ready, admission })
+    }
+}
+
+async fn collect(utterance: &mut Utterance, items: Vec<Item>) -> Result<Vec<Event>, Status> {
+    utterance.feeder.items(items).await?;
+    utterance.feeder.finish().await?;
+    let mut events = Vec::new();
+    while !utterance.writer.event(utterance.stream.recv_event().await.map_err(status)?, &mut events)? {}
+    Ok(events)
+}
+
+/// The input half of an incremental RPC.
+struct Session {
+    parser: Parser,
+    feeder: Feeder,
+    control: mpsc::UnboundedSender<Control>,
+    idle: Duration,
+}
+
+impl Session {
+    async fn run(mut self, mut inbound: Streaming<pb::InputEvent>) {
+        if let Err(error) = self.read(&mut inbound).await {
+            let _ = self.control.send(Control::Fail(error));
+        }
+    }
+
+    /// Returns once the input is finished, cancelled or failed; the output side ends the RPC.
+    async fn read(&mut self, inbound: &mut Streaming<pb::InputEvent>) -> Result<(), Status> {
+        let mut sequence = 1;
+        let mut finished = false;
+        loop {
+            let message = match finished {
+                true => inbound.message().await?,
+                false => tokio::time::timeout(self.idle, inbound.message())
+                    .await
+                    .map_err(|_| Status::deadline_exceeded("no input before the idle timeout"))??,
+            };
+            let Some(pb::InputEvent { sequence: received, event }) = message else {
+                if !finished {
+                    self.finish().await?;
+                }
+                return Ok(());
+            };
+            sequence += 1;
+            if received != sequence {
+                return Err(Status::invalid_argument(format!("input sequence {received} does not follow {}", sequence - 1)));
+            }
+            match (event, finished) {
+                (Some(Input::Cancel(_)), _) => {
+                    let _ = self.control.send(Control::Cancel);
+                    return Ok(());
+                }
+                (Some(Input::SsmlChunk(chunk)), false) => {
+                    let items = self.parser.push(&chunk).map_err(|error| ssml_status(&error))?;
+                    self.feeder.items(items).await?;
+                }
+                (Some(Input::Flush(_)), false) => {
+                    self.parser.check_flush().map_err(|error| ssml_status(&error))?;
+                    self.feeder.flush(sequence).await?;
+                }
+                (Some(Input::Finish(_)), false) => {
+                    self.finish().await?;
+                    finished = true;
+                }
+                (Some(Input::Update(_) | Input::ClearPending(_)), false) => {
+                    return Err(Status::unimplemented("update and clear_pending are not supported"));
+                }
+                (Some(Input::Config(_)), _) => return Err(Status::invalid_argument("config may only be sent first")),
+                (None, _) => return Err(Status::invalid_argument("input event is empty")),
+                (Some(_), true) => return Err(Status::invalid_argument("only cancel may follow finish")),
+            }
+        }
+    }
+
+    async fn finish(&mut self) -> Result<(), Status> {
+        self.parser.check_finish().map_err(|error| ssml_status(&error))?;
+        self.feeder.finish().await
+    }
+}
