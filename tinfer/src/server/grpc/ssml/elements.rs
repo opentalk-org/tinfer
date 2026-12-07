@@ -1,60 +1,45 @@
 use std::ops::Range;
-use std::time::Duration;
 
+use super::attributes::{Attributes, Element, Resolved, TTS, XML, element};
 use super::lexer::Attribute;
-use super::{Code, Item, Parser, Root, SsmlError};
+use super::profile::{Event, Item, Prosody, Scope};
+use super::{Code, Parser, Root, SsmlError, values};
 
-const SSML: &str = "http://www.w3.org/2001/10/synthesis";
-const TTS: &str = "urn:speech:tts:1";
-const XML: &str = "http://www.w3.org/XML/1998/namespace";
-
-/// Profile elements this server does not implement.
-const UNSUPPORTED_SSML: [&str; 8] = ["prosody", "emphasis", "say-as", "sub", "phoneme", "lexicon", "lookup", "audio"];
-const UNSUPPORTED_TTS: [&str; 7] = ["style", "normalize", "turn", "do", "pause", "options", "native"];
-
-pub(super) enum Element {
-    Speak,
-    Paragraph,
-    Sentence,
-    Voice,
-    Lang,
-    Break(Duration),
-    Mark(String),
+/// Which structural elements may appear inside an open element.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Blocks {
+    pub paragraph: bool,
+    pub sentence: bool,
+    pub turn: bool,
 }
 
-impl Element {
-    pub fn is_empty_element(&self) -> bool {
-        matches!(self, Self::Break(_) | Self::Mark(_))
-    }
+/// What an open element allows inside it and what its end tag produces.
+pub(super) enum Kind {
+    Speak,
+    /// Paragraphs, sentences and turns, whose edges separate prosodic units.
+    Block,
+    Scope,
+    /// Character data only.
+    Text,
+    /// No content; the event is emitted at the end tag.
+    Empty(Event),
 }
 
 pub(super) struct Frame {
-    pub element: Element,
+    pub kind: Kind,
     /// The tag name as written, which its end tag must repeat.
     pub name: String,
     pub start: usize,
     pub namespaces: Vec<(String, String)>,
-    /// Voice and language to restore when the element closes.
-    pub restore: Option<(Option<String>, String)>,
-}
-
-/// An attribute resolved to its namespace URI ("" for none) and local name.
-struct Resolved {
-    namespace: String,
-    local: String,
-    value: String,
-    offset: usize,
+    pub blocks: Blocks,
+    /// Nothing inside renders before this element closes.
+    pub atomic: bool,
+    /// Inside a duration-controlled prosody subtree.
+    pub timed: bool,
 }
 
 impl Parser {
-    pub(super) fn start(
-        &mut self,
-        name: &str,
-        attributes: Vec<Attribute>,
-        empty: bool,
-        source: Range<usize>,
-        items: &mut Vec<Item>,
-    ) -> Result<(), SsmlError> {
+    pub(super) fn start(&mut self, name: &str, attributes: Vec<Attribute>, empty: bool, source: Range<usize>) -> Result<(), SsmlError> {
         let offset = source.start;
         let (declarations, attributes): (Vec<_>, Vec<_>) =
             attributes.into_iter().partition(|attribute| attribute.name == "xmlns" || attribute.name.starts_with("xmlns:"));
@@ -64,47 +49,114 @@ impl Parser {
             .collect::<Vec<_>>();
         let (prefix, local) = split(name);
         let namespace = self.namespace(prefix, &namespaces, offset)?;
-        let attributes = attributes
-            .into_iter()
-            .map(|attribute| {
-                let (prefix, local) = split(&attribute.name);
-                let namespace = match prefix {
-                    "" => String::new(),
-                    prefix => self.namespace(prefix, &namespaces, attribute.offset)?,
-                };
-                Ok(Resolved { namespace, local: local.to_owned(), value: attribute.value, offset: attribute.offset })
-            })
-            .collect::<Result<Vec<_>, SsmlError>>()?;
-        if self.stack.last().is_some_and(|frame| frame.element.is_empty_element()) {
-            return Err(SsmlError::new(Code::InvalidArgument, offset, "empty elements cannot contain elements"));
+        let resolved = attributes.into_iter().map(|attribute| self.resolve(attribute, &namespaces)).collect::<Result<Vec<_>, _>>()?;
+        let mut attributes = Attributes(resolved);
+        match self.stack.last().map(|frame| &frame.kind) {
+            Some(Kind::Empty(_)) => return Err(SsmlError::new(Code::InvalidArgument, offset, "empty elements cannot contain elements")),
+            Some(Kind::Text) => return Err(SsmlError::new(Code::InvalidArgument, offset, "this element accepts character data only")),
+            _ => {}
         }
-        let element = self.element(&namespace, local, &attributes, empty, offset)?;
-        let mut restore = None;
-        match &element {
-            Element::Speak => {
-                self.root = Root::Open;
-                self.language = value(&attributes, XML, "lang").expect("speak requires xml:lang").to_owned();
-                items.push(self.scope(offset));
-            }
-            Element::Paragraph | Element::Sentence => self.boundary(items),
-            Element::Voice => {
-                restore = Some((self.voice.clone(), self.language.clone()));
-                self.voice = Some(value(&attributes, "", "name").expect("voice requires name").to_owned());
-                items.push(self.scope(offset));
-            }
-            Element::Lang => {
-                restore = Some((self.voice.clone(), self.language.clone()));
-                self.language = value(&attributes, XML, "lang").expect("lang requires xml:lang").to_owned();
-                items.push(self.scope(offset));
-            }
-            Element::Break(_) | Element::Mark(_) => {}
-        }
-        let frame = Frame { element, name: name.to_owned(), start: offset, namespaces, restore };
+        let id = self.id(attributes.take("xml:id"))?;
+        let element = element(&namespace, local, attributes, id, offset)?;
+        let frame = self.contain(element, name, source.clone(), namespaces, empty)?;
         match empty {
-            true => self.close(frame, source, items),
+            true => self.close(frame, source.end..source.end),
             false => self.stack.push(frame),
         }
         Ok(())
+    }
+
+    /// Checks where the element may appear and opens it.
+    fn contain(
+        &mut self,
+        element: Element,
+        name: &str,
+        source: Range<usize>,
+        namespaces: Vec<(String, String)>,
+        empty: bool,
+    ) -> Result<Frame, SsmlError> {
+        let invalid = |message: &str| Err(SsmlError::new(Code::InvalidArgument, source.start, message));
+        let parent = self.stack.last();
+        let inherited = parent.map_or(Blocks::default(), |frame| frame.blocks);
+        let timed = parent.is_some_and(|frame| frame.timed);
+        let start = source.start;
+        let mut frame =
+            Frame { kind: Kind::Scope, name: name.to_owned(), start, namespaces, blocks: Blocks::default(), atomic: false, timed };
+        let scope = match element {
+            Element::Scope(Scope::Speak { .. }) if self.root != Root::Before => return invalid("one speak root per document"),
+            Element::Scope(scope @ Scope::Speak { .. }) => {
+                self.root = Root::Open;
+                frame.kind = Kind::Speak;
+                frame.blocks = Blocks { paragraph: true, sentence: true, turn: true };
+                self.emit(Item::Open { scope, source });
+                return Ok(frame);
+            }
+            _ if self.root != Root::Open => return invalid("the root element must be speak"),
+            Element::Event(Event::Lexicon { .. }) if self.stack.len() > 1 || self.rendering => {
+                return invalid("lexicon declarations must be speak children before any renderable content");
+            }
+            Element::Event(Event::Lexicon { id, uri }) => {
+                self.lexicons.insert(id.clone());
+                frame.kind = Kind::Empty(Event::Lexicon { id, uri });
+                return Ok(frame);
+            }
+            Element::Event(Event::Mark(name)) if !self.marks.insert(name.clone()) => return invalid("mark names must be unique"),
+            Element::Event(event) => {
+                self.rendering = true;
+                frame.kind = Kind::Empty(event);
+                return Ok(frame);
+            }
+            Element::Scope(scope) => scope,
+        };
+        self.rendering = true;
+        match &scope {
+            Scope::Paragraph | Scope::Sentence if empty => return invalid("p and s must wrap content"),
+            Scope::Paragraph if !inherited.paragraph => return invalid("p is not allowed here"),
+            Scope::Sentence if !inherited.sentence => return invalid("s is not allowed here"),
+            Scope::Turn { .. } if !inherited.turn => return invalid("tts:turn is not allowed here"),
+            Scope::Paragraph => frame.blocks.sentence = true,
+            Scope::Turn { .. } => (frame.blocks.paragraph, frame.blocks.sentence) = (true, true),
+            Scope::Voice { .. } | Scope::Style(_) | Scope::Normalize(_) => frame.blocks = inherited,
+            Scope::Lookup { lexicon } if !self.lexicons.contains(lexicon) => return invalid("lookup ref must name an earlier lexicon"),
+            Scope::Prosody(Prosody { rate, duration, .. }) if timed && (rate.is_some() || duration.is_some()) => {
+                return invalid("rate and duration are not allowed inside a duration-controlled prosody");
+            }
+            Scope::Prosody(Prosody { duration: Some(_), .. }) => (frame.atomic, frame.timed) = (true, true),
+            Scope::SayAs { .. } | Scope::Sub { .. } | Scope::Phoneme { .. } | Scope::Native { .. } => {
+                (frame.kind, frame.atomic) = (Kind::Text, true);
+            }
+            _ => {}
+        }
+        if matches!(scope, Scope::Paragraph | Scope::Sentence | Scope::Turn { .. }) {
+            frame.kind = Kind::Block;
+            self.boundary();
+        }
+        self.emit(Item::Open { scope, source });
+        Ok(frame)
+    }
+
+    fn id(&mut self, attribute: Option<Resolved>) -> Result<Option<String>, SsmlError> {
+        let Some(attribute) = attribute else { return Ok(None) };
+        if !values::xml_id(&attribute.value) {
+            return Err(SsmlError::new(Code::InvalidArgument, attribute.offset, format!("invalid xml:id: {:?}", attribute.value)));
+        }
+        if !self.ids.insert(attribute.value.clone()) {
+            return Err(SsmlError::new(Code::InvalidArgument, attribute.offset, format!("duplicate xml:id: {}", attribute.value)));
+        }
+        Ok(Some(attribute.value))
+    }
+
+    fn resolve(&self, attribute: Attribute, declared: &[(String, String)]) -> Result<Resolved, SsmlError> {
+        let (prefix, local) = split(&attribute.name);
+        let name = match prefix {
+            "" => local.to_owned(),
+            prefix => match self.namespace(prefix, declared, attribute.offset)?.as_str() {
+                XML => format!("xml:{local}"),
+                TTS => format!("tts:{local}"),
+                namespace => format!("{{{namespace}}}{local}"),
+            },
+        };
+        Ok(Resolved { name, value: attribute.value, offset: attribute.offset })
     }
 
     fn namespace(&self, prefix: &str, declared: &[(String, String)], offset: usize) -> Result<String, SsmlError> {
@@ -118,136 +170,8 @@ impl Parser {
             .map(|(_, uri)| uri.clone())
             .ok_or_else(|| SsmlError::new(Code::InvalidArgument, offset, format!("undeclared namespace prefix: {prefix:?}")))
     }
-
-    fn element(&mut self, namespace: &str, local: &str, attributes: &[Resolved], empty: bool, offset: usize) -> Result<Element, SsmlError> {
-        let invalid = |message: String| Err(SsmlError::new(Code::InvalidArgument, offset, message));
-        let unsupported = |message: String| Err(SsmlError::new(Code::Unimplemented, offset, message));
-        match (namespace, local) {
-            (SSML, local) if UNSUPPORTED_SSML.contains(&local) => return unsupported(format!("SSML element is not supported: {local}")),
-            (TTS, local) if UNSUPPORTED_TTS.contains(&local) => return unsupported(format!("tts element is not supported: {local}")),
-            (SSML, "speak" | "p" | "s" | "voice" | "lang" | "break" | "mark") => {}
-            (namespace, local) => return invalid(format!("element is not in the profile: {{{namespace}}}{local}")),
-        }
-        let in_root = self.root == Root::Open;
-        let inside = |test: fn(&Element) -> bool| self.stack.iter().any(|frame| test(&frame.element));
-        let element = match local {
-            "speak" if in_root || self.root == Root::Closed => return invalid("one speak root per document".into()),
-            "speak" => {
-                self.check(attributes, &["version", "xml:lang", "xml:id"], &[])?;
-                if value(attributes, "", "version") != Some("1.1") {
-                    return invalid("speak requires version=\"1.1\"".into());
-                }
-                language(value(attributes, XML, "lang"), offset)?;
-                Element::Speak
-            }
-            _ if !in_root => return invalid("the root element must be speak".into()),
-            "p" | "s" if empty => return invalid(format!("{local} must wrap content")),
-            "p" if inside(|element| matches!(element, Element::Paragraph | Element::Sentence | Element::Lang)) => {
-                return invalid("p cannot appear inside p, s or lang".into());
-            }
-            "s" if inside(|element| matches!(element, Element::Sentence | Element::Lang)) => {
-                return invalid("s cannot appear inside s or lang".into());
-            }
-            "p" | "s" => {
-                self.check(attributes, &["xml:id"], &[])?;
-                if local == "p" { Element::Paragraph } else { Element::Sentence }
-            }
-            "voice" => {
-                self.check(attributes, &["name", "xml:id"], &["tts:stability"])?;
-                value(attributes, "", "name").filter(|name| !name.is_empty()).ok_or_else(|| missing("name", offset))?;
-                Element::Voice
-            }
-            "lang" => {
-                self.check(attributes, &["xml:lang", "xml:id"], &[])?;
-                language(value(attributes, XML, "lang"), offset)?;
-                Element::Lang
-            }
-            "break" => {
-                self.check(attributes, &["time", "xml:id"], &["strength"])?;
-                let time = value(attributes, "", "time").ok_or_else(|| {
-                    SsmlError::new(Code::Unimplemented, offset, "break without time requests a boundary strength, which is not supported")
-                })?;
-                Element::Break(
-                    duration(time).ok_or_else(|| SsmlError::new(Code::InvalidArgument, offset, format!("invalid break time: {time}")))?,
-                )
-            }
-            "mark" => {
-                self.check(attributes, &["name", "xml:id"], &[])?;
-                let name = value(attributes, "", "name").filter(|name| !name.is_empty()).ok_or_else(|| missing("name", offset))?;
-                if !self.marks.insert(name.to_owned()) {
-                    return invalid(format!("duplicate mark name: {name}"));
-                }
-                Element::Mark(name.to_owned())
-            }
-            _ => unreachable!("supported elements are matched above"),
-        };
-        Ok(element)
-    }
-
-    /// Rejects attributes outside `allowed`; `unsupported` ones are in the profile but not implemented.
-    fn check(&mut self, attributes: &[Resolved], allowed: &[&str], unsupported: &[&str]) -> Result<(), SsmlError> {
-        for attribute in attributes {
-            let name = match attribute.namespace.as_str() {
-                "" => attribute.local.clone(),
-                XML => format!("xml:{}", attribute.local),
-                TTS => format!("tts:{}", attribute.local),
-                namespace => format!("{{{namespace}}}{}", attribute.local),
-            };
-            if unsupported.contains(&name.as_str()) {
-                return Err(SsmlError::new(Code::Unimplemented, attribute.offset, format!("attribute is not supported: {name}")));
-            }
-            if !allowed.contains(&name.as_str()) {
-                return Err(SsmlError::new(Code::InvalidArgument, attribute.offset, format!("attribute is not allowed here: {name}")));
-            }
-            if name == "xml:id" && !self.ids.insert(attribute.value.clone()) {
-                return Err(SsmlError::new(Code::InvalidArgument, attribute.offset, format!("duplicate xml:id: {}", attribute.value)));
-            }
-        }
-        Ok(())
-    }
 }
 
 fn split(name: &str) -> (&str, &str) {
     name.split_once(':').unwrap_or(("", name))
-}
-
-fn value<'a>(attributes: &'a [Resolved], namespace: &str, local: &str) -> Option<&'a str> {
-    attributes
-        .iter()
-        .find(|attribute| attribute.namespace == namespace && attribute.local == local)
-        .map(|attribute| attribute.value.as_str())
-}
-
-fn missing(attribute: &str, offset: usize) -> SsmlError {
-    SsmlError::new(Code::InvalidArgument, offset, format!("missing required attribute: {attribute}"))
-}
-
-fn language(tag: Option<&str>, offset: usize) -> Result<(), SsmlError> {
-    let tag = tag.ok_or_else(|| missing("xml:lang", offset))?;
-    if tag == "und" {
-        return Err(SsmlError::new(Code::Unimplemented, offset, "language detection (xml:lang=\"und\") is not supported"));
-    }
-    let mut subtags = tag.split('-');
-    let primary = subtags.next().expect("split yields one item");
-    let valid = (2..=8).contains(&primary.len())
-        && primary.chars().all(|character| character.is_ascii_alphabetic())
-        && subtags.all(|subtag| (1..=8).contains(&subtag.len()) && subtag.chars().all(|character| character.is_ascii_alphanumeric()));
-    match valid {
-        true => Ok(()),
-        false => Err(SsmlError::new(Code::InvalidArgument, offset, format!("invalid language tag: {tag}"))),
-    }
-}
-
-/// A nonnegative decimal followed by `ms` or `s`.
-fn duration(time: &str) -> Option<Duration> {
-    let (number, scale) = match time.strip_suffix("ms") {
-        Some(number) => (number, 0.001),
-        None => (time.strip_suffix('s')?, 1.0),
-    };
-    let valid = !number.is_empty()
-        && number.chars().all(|character| character.is_ascii_digit() || character == '.')
-        && number.matches('.').count() <= 1
-        && !number.starts_with('.')
-        && !number.ends_with('.');
-    valid.then(|| number.parse::<f64>().ok()).flatten().map(|value| Duration::from_secs_f64(value * scale))
 }

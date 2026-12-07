@@ -5,6 +5,8 @@ use super::pb;
 use super::setup::{FEATURES, PROVIDER, Setup};
 use crate::GrpcSettings;
 
+const SSML: &str = "http://www.w3.org/2001/10/synthesis";
+const TTS: &str = "urn:speech:tts:1";
 const XML_ID: &str = "{http://www.w3.org/XML/1998/namespace}id";
 const XML_LANG: &str = "{http://www.w3.org/XML/1998/namespace}lang";
 
@@ -21,19 +23,24 @@ pub(super) fn capabilities(setup: &Setup, settings: &GrpcSettings) -> pb::Capabi
         detail: "character times are interpolated within predicted word durations".into(),
     });
     let voices = setup.speakers.keys().cloned().chain(setup.voices.iter().map(|voice| format!("{PROVIDER}{voice}"))).collect::<Vec<_>>();
+    let speakers = setup.speakers.keys().collect::<Vec<_>>();
+    let time = json!({"type": "string", "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s)$"});
     let constraints = json!({
         "schema_version": "urn:speech:capabilities:1",
         "unary": true,
         "server_stream": true,
         "incremental": true,
         "ssml": [
-            element("speak", json!({"version": {"const": "1.1"}, XML_LANG: {"type": "string"}}), &["version", XML_LANG], "mixed"),
-            element("p", json!({}), &[], "mixed"),
-            element("s", json!({}), &[], "mixed"),
-            element("voice", json!({"name": {"enum": voices}}), &["name"], "mixed"),
-            element("lang", json!({XML_LANG: {"type": "string"}}), &[XML_LANG], "mixed"),
-            element("break", json!({"time": {"type": "string", "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s)$"}}), &["time"], "empty"),
-            element("mark", json!({"name": {"type": "string", "minLength": 1}}), &["name"], "empty"),
+            ssml("speak", json!({"version": {"const": "1.1"}, XML_LANG: {"type": "string"}}), &["version", XML_LANG], "mixed"),
+            ssml("p", json!({}), &[], "mixed"),
+            ssml("s", json!({}), &[], "mixed"),
+            ssml("voice", json!({"name": {"enum": voices}}), &["name"], "mixed"),
+            ssml("lang", json!({XML_LANG: {"type": "string"}}), &[XML_LANG], "mixed"),
+            ssml("break", json!({"time": time}), &["time"], "empty"),
+            ssml("mark", json!({"name": {"type": "string", "minLength": 1}}), &["name"], "empty"),
+            element(SSML, "sub", json!({"alias": {"type": "string"}}), &["alias"], "text", "element", "ssml.sub"),
+            element(TTS, "turn", json!({"speaker": {"enum": speakers}}), &["speaker"], "mixed", "stream", "tts.turn"),
+            element(TTS, "pause", json!({"min": time, "max": time}), &["min", "max"], "empty", "stream", "tts.pause"),
         ],
         "limits": {
             "message_bytes": settings.max_message_bytes,
@@ -58,16 +65,21 @@ pub(super) fn capabilities(setup: &Setup, settings: &GrpcSettings) -> pb::Capabi
     pb::Capabilities { revision: "1".into(), features, constraints: Some(constraints) }
 }
 
-fn element(local: &str, mut attributes: Value, required: &[&str], content: &str) -> Value {
+/// A streamed standard element whose feature is named after it.
+fn ssml(local: &str, attributes: Value, required: &[&str], content: &str) -> Value {
+    element(SSML, local, attributes, required, content, "stream", &format!("ssml.{local}"))
+}
+
+fn element(namespace: &str, local: &str, mut attributes: Value, required: &[&str], content: &str, buffering: &str, feature: &str) -> Value {
     attributes[XML_ID] = json!({"type": "string"});
     json!({
-        "element": format!("{{http://www.w3.org/2001/10/synthesis}}{local}"),
+        "element": format!("{{{namespace}}}{local}"),
         "attributes": attributes,
         "required_attributes": required,
         "content": content,
-        "buffering": "stream",
+        "buffering": buffering,
         "when": true,
-        "feature": format!("ssml.{local}"),
+        "feature": feature,
     })
 }
 

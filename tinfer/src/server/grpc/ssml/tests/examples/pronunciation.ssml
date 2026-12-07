@@ -1,0 +1,6 @@
+<speak xmlns="http://www.w3.org/2001/10/synthesis" xmlns:tts="urn:speech:tts:1" version="1.1" xml:lang="en-US">
+  <p><s xml:id="reading">Pay <sub alias="one US dollar">1 USD</sub> for <phoneme alphabet="ipa" ph="təˈmeɪtoʊ">tomato</phoneme>.</s></p>
+  <say-as interpret-as="characters">API</say-as>
+  <tts:normalize mode="auto" locale="en-GB" date-order="dmy">01/05/2026</tts:normalize>
+  <prosody rate="80%" pitch="-2st" volume="-6dB">Slow &amp; quiet.</prosody>
+</speak>

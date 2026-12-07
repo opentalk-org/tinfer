@@ -10,7 +10,7 @@ use crate::{AlignmentType, AsyncEngine, ModelInfo};
 pub(super) const PROVIDER: &str = "tinfer/";
 
 /// Features this server implements natively; any other required feature is rejected.
-pub(super) const FEATURES: [&str; 15] = [
+pub(super) const FEATURES: [&str; 18] = [
     "stream.input",
     "stream.flush",
     "ssml.speak",
@@ -20,6 +20,9 @@ pub(super) const FEATURES: [&str; 15] = [
     "ssml.lang",
     "ssml.break",
     "ssml.mark",
+    "ssml.sub",
+    "tts.turn",
+    "tts.pause",
     "voice.id",
     "annotation.word",
     "annotation.phoneme",

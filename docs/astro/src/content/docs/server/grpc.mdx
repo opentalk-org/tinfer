@@ -23,26 +23,41 @@ than ignoring it, so anything outside the subset below fails with a gRPC error.
 
 `Ready.effective_config.output` reports the fully resolved format.
 
-## SSML subset
+## SSML
 
-Supported: `speak` (`version="1.1"`, `xml:lang`), `p`, `s`, `voice name`, `lang xml:lang`,
-`break time`, `mark name`, `xml:id`, comments, predefined entities, and numeric character
-references. Other profile elements and attributes (`prosody`, `emphasis`, `say-as`, `sub`,
-`phoneme`, `lexicon`, `lookup`, `audio`, every `tts:` element, `break strength`, a `break`
-without `time`, `voice tts:stability`) fail `UNIMPLEMENTED`; names outside the profile fail
-`INVALID_ARGUMENT`. `xml:lang="und"` fails `UNIMPLEMENTED` because no model detects language.
+The parser checks the whole revision 1 profile: every element, attribute value grammar
+(times, percentages, semitones, decibels, fractions, language tags, `xml:id`, asset and
+lexicon URIs, normalizer profiles, time zones, dates, strict JSON for `tts:options`),
+containment rule, lexicon position, and mark and `xml:id` uniqueness. A malformed or
+misplaced element fails `INVALID_ARGUMENT` even when its feature is unsupported; a valid
+element this server does not render fails `UNIMPLEMENTED` at its start tag, naming the feature.
 
-A language tag matches a model language case-insensitively; a model language without a region
-(`pl`) serves every region of it (`pl-PL`). Unmatched languages fail `UNIMPLEMENTED`. Voice and
-language changes, breaks, marks, and flushes are engine barriers: text is not packed across them
-and later text waits for the audio before them. Paragraph and sentence boundaries add a separator
-so adjacent sentences are not joined. Errors name the SSML byte offset where they were detected.
+| Rendered | Behavior |
+| --- | --- |
+| `speak`, `p`, `s` | Blocks are separate prosodic units; whitespace between them is not spoken |
+| `voice name` | A `Config.speakers` alias or `tinfer/<voice id>` |
+| `lang xml:lang` | Matched case-insensitively; a model language without a region (`pl`) serves every region of it (`pl-PL`) |
+| `break time` | Exact silence on the utterance clock |
+| `mark name` | Always reported as a `mark` annotation |
+| `sub alias` | The alias is spoken; its annotations map to the whole `sub` element; an empty alias is silent |
+| `tts:turn speaker` | Speaks with the speaker's voice and restores the previous voice after the turn |
+| `tts:pause min max` | Exact silence of the midpoint of the range, reported as a `break` annotation |
+
+Not rendered (`UNIMPLEMENTED`): `prosody`, `emphasis`, `say-as`, `phoneme`, `lexicon`,
+`lookup`, `audio`, `break strength` and a `break` without `time`, `voice tts:stability`,
+`voice` inside `tts:turn`, `tts:style`, `tts:normalize`, `tts:do`, `tts:options`,
+`tts:native`, and `xml:lang="und"`, because no model detects language.
+
+Voice and language changes, turns, breaks, marks, and flushes are engine barriers: text is not
+packed across them and later text waits for the audio before them. Errors name the SSML byte
+offset where they were detected.
 
 ## Incremental streams
 
 The first event is `config` with sequence 1; every later event increments the sequence.
 `ssml_chunk` may split tags and entities anywhere. `flush` is rejected with
-`FAILED_PRECONDITION` before the root opens, inside incomplete markup, or inside `break`/`mark`;
+`FAILED_PRECONDITION` before the root opens, inside incomplete markup, inside an empty element,
+or inside an atomic region (`sub`, `say-as`, `phoneme`, `tts:native`, or a `prosody duration` subtree);
 it is acknowledged with `flushed` after the audio before it. `finish` or client half-close requires
 a closed document. `cancel` ends with `End(cancelled=true)`. `update` and `clear_pending` fail
 `UNIMPLEMENTED`. An idle client fails `DEADLINE_EXCEEDED` after `idle_timeout_ms`.

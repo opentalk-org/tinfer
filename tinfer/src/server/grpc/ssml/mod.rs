@@ -1,20 +1,23 @@
-//! Incremental parser for the supported subset of the speech.v1 SSML profile. Elements the
-//! profile defines but this server does not implement fail as unimplemented; anything outside
-//! the profile is invalid.
+//! Incremental parser for revision 1 of the speech.v1 SSML profile. It checks every element,
+//! attribute value and containment rule of the profile; which features are rendered is
+//! decided by the caller.
 
+mod attributes;
 mod elements;
 mod lexer;
+mod profile;
+mod values;
 
 #[cfg(test)]
 mod tests;
 
 use std::collections::HashSet;
 use std::ops::Range;
-use std::time::Duration;
 
-use elements::{Element, Frame};
+use elements::{Frame, Kind};
 pub use lexer::{Decoded, Span};
 use lexer::{Token, next};
+pub use profile::{Event, Item, Language, Scope};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Code {
@@ -33,29 +36,9 @@ pub struct SsmlError {
 }
 
 impl SsmlError {
-    fn new(code: Code, offset: usize, message: impl Into<String>) -> Self {
+    pub fn new(code: Code, offset: usize, message: impl Into<String>) -> Self {
         Self { code, offset, message: message.into() }
     }
-}
-
-/// What the document asks to be spoken, in order.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Item {
-    Text(Decoded),
-    /// The voice (None for the configured default) and language for the text that follows.
-    Scope {
-        voice: Option<String>,
-        language: String,
-        offset: usize,
-    },
-    Break {
-        time: Duration,
-        source: Range<usize>,
-    },
-    Mark {
-        name: String,
-        source: Range<usize>,
-    },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -80,12 +63,16 @@ pub struct Parser {
     skip_lf: bool,
     root: Root,
     stack: Vec<Frame>,
-    voice: Option<String>,
-    language: String,
     ids: HashSet<String>,
     marks: HashSet<String>,
+    lexicons: HashSet<String>,
+    /// Renderable content has started, so lexicon declarations may no longer appear.
+    rendering: bool,
     /// Text was emitted since the last block boundary, so the next boundary needs a separator.
     pending_separator: bool,
+    /// Items for the caller, and items inside an atomic region waiting for it to close.
+    ready: Vec<Item>,
+    held: Vec<Item>,
 }
 
 impl Parser {
@@ -97,11 +84,13 @@ impl Parser {
             skip_lf: false,
             root: Root::Before,
             stack: Vec::new(),
-            voice: None,
-            language: String::new(),
             ids: HashSet::new(),
             marks: HashSet::new(),
+            lexicons: HashSet::new(),
+            rendering: false,
             pending_separator: false,
+            ready: Vec::new(),
+            held: Vec::new(),
         }
     }
 
@@ -112,33 +101,33 @@ impl Parser {
             return Err(SsmlError::new(Code::ResourceExhausted, end, "document exceeds the XML size limit"));
         }
         self.pending.push_str(chunk);
-        let mut items = Vec::new();
         while !self.pending.is_empty() {
             let Some((token, length)) = next(&self.pending, self.offset, self.offset == 0, &mut self.skip_lf)? else { break };
             let offset = self.offset;
             self.pending.drain(..length);
             self.offset += length;
-            self.token(token, offset..self.offset, &mut items)?;
+            self.token(token, offset..self.offset)?;
         }
         if self.pending.len() > self.limits.incomplete_markup_bytes {
             return Err(SsmlError::new(Code::ResourceExhausted, self.offset, "incomplete markup exceeds its limit"));
         }
-        Ok(items)
+        Ok(std::mem::take(&mut self.ready))
     }
 
     /// A flush must not wait for later input, so any position that needs it is rejected.
     pub fn check_flush(&self) -> Result<(), SsmlError> {
         let end = self.offset + self.pending.len();
-        if self.root == Root::Before {
-            return Err(SsmlError::new(Code::FailedPrecondition, end, "flush before the root element opens"));
+        let unsafe_position = match () {
+            _ if self.root == Root::Before => Some("flush before the root element opens"),
+            _ if !self.pending.is_empty() => Some("flush inside incomplete markup"),
+            _ if self.atomic() => Some("flush inside an element that renders only once complete"),
+            _ if matches!(self.stack.last().map(|frame| &frame.kind), Some(Kind::Empty(_))) => Some("flush inside an empty element"),
+            _ => None,
+        };
+        match unsafe_position {
+            Some(message) => Err(SsmlError::new(Code::FailedPrecondition, end, message)),
+            None => Ok(()),
         }
-        if !self.pending.is_empty() {
-            return Err(SsmlError::new(Code::FailedPrecondition, self.offset, "flush inside incomplete markup"));
-        }
-        if self.stack.last().is_some_and(|frame| frame.element.is_empty_element()) {
-            return Err(SsmlError::new(Code::FailedPrecondition, end, "flush inside an empty element"));
-        }
-        Ok(())
     }
 
     pub fn check_finish(&self) -> Result<(), SsmlError> {
@@ -149,30 +138,30 @@ impl Parser {
         Ok(())
     }
 
-    fn token(&mut self, token: Token, source: Range<usize>, items: &mut Vec<Item>) -> Result<(), SsmlError> {
+    fn token(&mut self, token: Token, source: Range<usize>) -> Result<(), SsmlError> {
         match token {
             Token::Ignored => Ok(()),
-            Token::Text(decoded) => self.text(decoded, source.start, items),
+            Token::Text(decoded) => self.text(decoded, source.start),
             Token::Start { name, attributes, empty } => {
-                if self.root != Root::Open && !(self.root == Root::Before && self.stack.is_empty()) {
+                if self.root == Root::Closed {
                     return Err(SsmlError::new(Code::InvalidArgument, source.start, "content outside the root element"));
                 }
                 if self.stack.len() >= self.limits.element_depth {
                     return Err(SsmlError::new(Code::ResourceExhausted, source.start, "element depth exceeds its limit"));
                 }
-                self.start(&name, attributes, empty, source, items)
+                self.start(&name, attributes, empty, source)
             }
             Token::End { name } => {
                 let frame = self.stack.pop().filter(|frame| frame.name == name);
                 let frame =
                     frame.ok_or_else(|| SsmlError::new(Code::InvalidArgument, source.start, format!("unexpected end tag: {name}")))?;
-                self.close(frame, source, items);
+                self.close(frame, source);
                 Ok(())
             }
         }
     }
 
-    fn text(&mut self, decoded: Decoded, offset: usize, items: &mut Vec<Item>) -> Result<(), SsmlError> {
+    fn text(&mut self, decoded: Decoded, offset: usize) -> Result<(), SsmlError> {
         let whitespace = decoded.text.chars().all(char::is_whitespace);
         if self.root != Root::Open {
             return match whitespace {
@@ -180,38 +169,50 @@ impl Parser {
                 false => Err(SsmlError::new(Code::InvalidArgument, offset, "text outside the root element")),
             };
         }
-        if self.stack.last().is_some_and(|frame| frame.element.is_empty_element()) {
+        if matches!(self.stack.last().map(|frame| &frame.kind), Some(Kind::Empty(_))) {
             return Err(SsmlError::new(Code::InvalidArgument, offset, "empty elements cannot contain text"));
         }
+        self.rendering |= !whitespace;
         self.pending_separator |= !whitespace;
-        items.push(Item::Text(decoded));
+        self.emit(Item::Text(decoded));
         Ok(())
     }
 
-    /// Paragraphs and sentences are separate prosodic units even when the document puts no
-    /// whitespace between them.
-    fn boundary(&mut self, items: &mut Vec<Item>) {
+    fn atomic(&self) -> bool {
+        self.stack.iter().any(|frame| frame.atomic)
+    }
+
+    fn emit(&mut self, item: Item) {
+        match self.atomic() {
+            true => self.held.push(item),
+            false => self.ready.push(item),
+        }
+    }
+
+    /// Paragraphs, sentences and turns are separate prosodic units even when the document
+    /// puts no whitespace between them.
+    fn boundary(&mut self) {
         if std::mem::take(&mut self.pending_separator) {
-            items.push(Item::Text(Decoded { text: " ".into(), spans: Vec::new() }));
+            self.emit(Item::Text(Decoded { text: " ".into(), spans: Vec::new() }));
         }
     }
 
-    fn scope(&self, offset: usize) -> Item {
-        Item::Scope { voice: self.voice.clone(), language: self.language.clone(), offset }
-    }
-
-    fn close(&mut self, frame: Frame, source: Range<usize>, items: &mut Vec<Item>) {
-        match frame.element {
-            Element::Speak => self.root = Root::Closed,
-            Element::Paragraph | Element::Sentence => self.boundary(items),
-            Element::Voice | Element::Lang => {}
-            Element::Break(time) => items.push(Item::Break { time, source: frame.start..source.end }),
-            Element::Mark(name) => items.push(Item::Mark { name, source: frame.start..source.end }),
+    fn close(&mut self, frame: Frame, source: Range<usize>) {
+        if frame.atomic && !self.atomic() {
+            let held = std::mem::take(&mut self.held);
+            self.ready.extend(held);
         }
-        if let Some((voice, language)) = frame.restore {
-            self.voice = voice;
-            self.language = language;
-            items.push(self.scope(source.start));
+        match frame.kind {
+            Kind::Empty(event) => self.emit(Item::Event { event, source: frame.start..source.end }),
+            Kind::Speak => {
+                self.root = Root::Closed;
+                self.emit(Item::Close { source });
+            }
+            Kind::Block => {
+                self.boundary();
+                self.emit(Item::Close { source });
+            }
+            Kind::Scope | Kind::Text => self.emit(Item::Close { source }),
         }
     }
 }

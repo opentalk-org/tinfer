@@ -1,0 +1,12 @@
+<speak xmlns="http://www.w3.org/2001/10/synthesis" xmlns:tts="urn:speech:tts:1" version="1.1" xml:lang="en-US">
+  <tts:turn speaker="alice" xml:id="question">
+    <tts:style name="curious" strength="0.6" prompt="Warm and interested">Hello!</tts:style>
+    <tts:pause min="300ms" max="500ms"/>
+    <mark name="question"/>
+    <lang xml:lang="pl-PL">Jak się masz?</lang>
+    <tts:do kind="laugh"/>
+  </tts:turn>
+  <tts:turn speaker="bob">
+    <prosody duration="2s" tts:tolerance="50ms">I'm doing well.</prosody>
+  </tts:turn>
+</speak>

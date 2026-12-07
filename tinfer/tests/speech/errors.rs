@@ -21,6 +21,13 @@ async fn unsupported_and_invalid_requests_fail_before_generation() {
         (pb::Config { annotations: vec!["word".into(), "phoneme".into()], ..config() }, hello.clone(), Code::Unimplemented),
         (pb::Config { required_features: vec!["tts.style".into()], ..config() }, hello.clone(), Code::Unimplemented),
         (config(), document("<prosody rate=\"80%\">x</prosody>"), Code::Unimplemented),
+        (config(), document("<prosody rate=\"fast\">x</prosody>"), Code::InvalidArgument),
+        (config(), document("<break strength=\"weak\"/>"), Code::Unimplemented),
+        (config(), document("<break strength=\"loud\"/>"), Code::InvalidArgument),
+        (config(), document("<tts:turn speaker=\"nobody\">x</tts:turn>"), Code::InvalidArgument),
+        (config(), document("<tts:turn speaker=\"quiet\"><voice name=\"quiet\">x</voice></tts:turn>"), Code::Unimplemented),
+        (config(), document("<lang xml:lang=\"und\">x</lang>"), Code::Unimplemented),
+        (config(), document("Fine.<tts:style name=\"calm\">x</tts:style>"), Code::Unimplemented),
         (config(), document("<voice name=\"nobody\">x</voice>"), Code::InvalidArgument),
         (config(), document("<lang xml:lang=\"de-DE\">x</lang>"), Code::Unimplemented),
         (config(), format!("{OPEN}unclosed"), Code::InvalidArgument),
@@ -36,6 +43,11 @@ async fn unsafe_flush_and_sequence_gaps_fail_the_stream() {
     let mut server = Server::start().await;
     let mut call = Incremental::open(&mut server, config()).await.unwrap();
     call.chunk(&format!("{OPEN}<voice na")).await;
+    call.send(Input::Flush(Empty {})).await;
+    assert_eq!(call.events().await.unwrap_err().code(), Code::FailedPrecondition);
+
+    let mut call = Incremental::open(&mut server, config()).await.unwrap();
+    call.chunk(&format!("{OPEN}Pay <sub alias=\"one dollar\">$")).await;
     call.send(Input::Flush(Empty {})).await;
     assert_eq!(call.events().await.unwrap_err().code(), Code::FailedPrecondition);
 
