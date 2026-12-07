@@ -8,15 +8,13 @@ A stream belongs to one model and voice. Its operations are:
 | Operation | Purpose |
 | --- | --- |
 | `add_text` | Append text |
-| `add_break` | Insert silence after the text so far |
-| `set_scope` | Render text added after it with another voice and language |
-| `add_mark` | Report a named mark on the utterance clock after the audio before it |
+| `push` | Append `markup::Input`: text, scoped controls such as voice, language, or substitution, and events such as breaks and marks; a batch is applied whole or rejected with `Unsupported` naming the input |
 | `flush` | Render the text so far and acknowledge a sequence number after its audio |
 | `force_generate` | Make buffered text ready |
 | `try_generate` | Wake the scheduler |
 | `finish` | Force remaining text and mark input finished |
 | `recv` | Wait for audio, an end marker, or an error |
-| `recv_event` | Wait for the next audio, mark, flush acknowledgement, or end, in timeline order |
+| `recv_event` | Wait for the next audio, mark, break, flush acknowledgement, or end, in timeline order |
 | `get_audio` | Drain available deliveries |
 | `collect_audio` | Collect through the next end marker |
 | `cancel` | Cancel generation |
@@ -24,7 +22,9 @@ A stream belongs to one model and voice. Its operations are:
 
 After current input is drained, the stream can accept more input until it is closed.
 
-Breaks, marks, and flushes are barriers: text is never packed across one, and text added
+Which inputs a stream renders, and whether the engine or the model renders them, is decided
+by the model's `markup::Resolution`; see `docs/development/features.md` in the repository.
+Voice and language changes, breaks, marks, and flushes are barriers: text is never packed across one, and text added
 after one is not delivered to the model before the audio preceding it is complete.
 `force_generate` only renders pending text sooner and holds nothing back. Streams that
 use barriers must be read with `recv_event`.

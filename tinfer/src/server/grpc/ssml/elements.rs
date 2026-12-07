@@ -2,8 +2,9 @@ use std::ops::Range;
 
 use super::attributes::{Attributes, Element, Resolved, TTS, XML, element};
 use super::lexer::Attribute;
-use super::profile::{Event, Item, Prosody, Scope};
+use super::profile::{Item, Scope};
 use super::{Code, Parser, Root, SsmlError, values};
+use crate::markup::{Control, Event, Prosody};
 
 /// Which structural elements may appear inside an open element.
 #[derive(Clone, Copy, Debug, Default)]
@@ -116,13 +117,15 @@ impl Parser {
             Scope::Turn { .. } if !inherited.turn => return invalid("tts:turn is not allowed here"),
             Scope::Paragraph => frame.blocks.sentence = true,
             Scope::Turn { .. } => (frame.blocks.paragraph, frame.blocks.sentence) = (true, true),
-            Scope::Voice { .. } | Scope::Style(_) | Scope::Normalize(_) => frame.blocks = inherited,
-            Scope::Lookup { lexicon } if !self.lexicons.contains(lexicon) => return invalid("lookup ref must name an earlier lexicon"),
-            Scope::Prosody(Prosody { rate, duration, .. }) if timed && (rate.is_some() || duration.is_some()) => {
+            Scope::Voice { .. } | Scope::Control(Control::Style(_) | Control::Normalize(_)) => frame.blocks = inherited,
+            Scope::Control(Control::Lookup(lexicon)) if !self.lexicons.contains(lexicon) => {
+                return invalid("lookup ref must name an earlier lexicon");
+            }
+            Scope::Control(Control::Prosody(Prosody { rate, duration, .. })) if timed && (rate.is_some() || duration.is_some()) => {
                 return invalid("rate and duration are not allowed inside a duration-controlled prosody");
             }
-            Scope::Prosody(Prosody { duration: Some(_), .. }) => (frame.atomic, frame.timed) = (true, true),
-            Scope::SayAs { .. } | Scope::Sub { .. } | Scope::Phoneme { .. } | Scope::Native { .. } => {
+            Scope::Control(Control::Prosody(Prosody { duration: Some(_), .. })) => (frame.atomic, frame.timed) = (true, true),
+            Scope::Control(Control::SayAs { .. } | Control::Substitute(_) | Control::Phoneme { .. } | Control::Native(_)) => {
                 (frame.kind, frame.atomic) = (Kind::Text, true);
             }
             _ => {}

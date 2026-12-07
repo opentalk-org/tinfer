@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use tinfer::markup::{Event, Input};
 use tinfer::{AlignmentType, AudioChunk, Engine, Stream, StreamEvent, StreamParams};
 
 use crate::common;
@@ -45,13 +46,14 @@ fn breaks_insert_silence_on_the_utterance_clock() {
     let engine = engine();
     let stream = engine.create_stream("stub", "default", engine.stream_params()).unwrap();
     stream.add_text("ab").unwrap();
-    stream.add_break(Duration::from_millis(250)).unwrap();
+    stream.push(vec![Input::Event(Event::Break { time: Some(Duration::from_millis(250)), strength: None })]).unwrap();
     stream.add_text("cd").unwrap();
     stream.finish().unwrap();
 
     let events = events(&stream);
-    assert_eq!(events.len(), 4);
-    let (first, silence, second) = (audio(&events[0]), audio(&events[1]), audio(&events[2]));
+    assert_eq!(events.len(), 5);
+    let (first, silence, second) = (audio(&events[0]), audio(&events[2]), audio(&events[3]));
+    assert_eq!(events[1], StreamEvent::Break { at_us: micros(first.audio.len()), duration: Duration::from_millis(250) });
     assert_eq!((first.source.clone(), silence.source.clone(), second.source.clone()), (0..2, 2..2, 2..4));
     assert_eq!(silence.audio, vec![0.0; 6_000]);
     assert_eq!(silence.start_us, micros(first.audio.len()));
@@ -64,7 +66,7 @@ fn marks_report_the_clock_after_the_audio_before_them() {
     let engine = engine();
     let stream = engine.create_stream("stub", "default", engine.stream_params()).unwrap();
     stream.add_text("hello").unwrap();
-    stream.add_mark("middle").unwrap();
+    stream.push(vec![Input::Event(Event::Mark("middle".into()))]).unwrap();
     stream.add_text("world").unwrap();
     stream.finish().unwrap();
 
@@ -165,24 +167,5 @@ fn incremental_models_receive_committed_text_without_sentence_splitting() {
 
     let spans = stream.collect_audio().unwrap().into_iter().map(|chunk| chunk.source).collect::<Vec<_>>();
     assert_eq!(spans, vec![0..46]);
-    engine.stop().unwrap();
-}
-
-#[test]
-fn scope_switches_apply_to_text_after_them() {
-    let engine = engine();
-    let stream = engine.create_stream("stub", "default", engine.stream_params()).unwrap();
-    stream.add_text("ab").unwrap();
-    stream.set_scope("quiet", "pl").unwrap();
-    stream.add_text("ab").unwrap();
-    assert!(stream.set_scope("missing", "pl").is_err());
-    assert!(stream.set_scope("quiet", "de").is_err());
-    stream.finish().unwrap();
-
-    let chunks = stream.collect_audio().unwrap();
-    assert_eq!(chunks.len(), 2);
-    assert_eq!((chunks[0].source.clone(), chunks[1].source.clone()), (0..2, 2..4));
-    let halved = chunks[0].audio.iter().map(|sample| sample * 0.5).collect::<Vec<_>>();
-    assert_eq!(chunks[1].audio, halved);
     engine.stop().unwrap();
 }

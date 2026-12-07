@@ -9,7 +9,7 @@ use crate::{Alignment, AudioChunk};
 
 /// A point in the input that text never crosses: everything before it is rendered and
 /// delivered before it takes effect.
-pub(crate) enum Event {
+pub(crate) enum Barrier {
     Break(Duration),
     Mark(String),
     /// Acknowledged with `Flushed` once the audio before it is delivered.
@@ -19,9 +19,9 @@ pub(crate) enum Event {
 }
 
 impl Request {
-    /// Anchors an event at the current end of the input.
-    pub fn insert(&mut self, event: Event) {
-        self.events.push_back((self.text.len(), event));
+    /// Anchors a barrier at the current end of the rendered text.
+    pub fn insert(&mut self, barrier: Barrier) {
+        self.events.push_back((self.text.len(), barrier));
     }
 
     /// End of the text run that may be committed now; later text waits for the next event.
@@ -37,19 +37,20 @@ impl Request {
             self.committed = at;
             emitted = true;
             match event {
-                Event::Break(duration) => {
+                Barrier::Break(duration) => {
+                    let _ = self.output.send(Delivery::Break { at_us: self.clock_us(), duration });
                     let samples = (duration.as_secs_f64() * f64::from(self.sample_rate)).round() as usize;
                     if samples > 0 {
                         self.emit_audio(vec![0.0; samples], at..at, None);
                     }
                 }
-                Event::Mark(name) => {
+                Barrier::Mark(name) => {
                     let _ = self.output.send(Delivery::Mark { name, at_us: self.clock_us() });
                 }
-                Event::Flush(sequence) => {
+                Barrier::Flush(sequence) => {
                     let _ = self.output.send(Delivery::Flushed(sequence));
                 }
-                Event::Scope(scope, chunker) => {
+                Barrier::Scope(scope, chunker) => {
                     self.scope = scope;
                     self.chunker = chunker;
                 }
@@ -60,8 +61,16 @@ impl Request {
         }
     }
 
-    /// Sends audio positioned on the utterance clock and advances the clock past it.
+    /// Sends audio positioned on the utterance clock and advances the clock past it. `source`
+    /// and alignment spans are ranges of rendered text, reported as ranges of the input.
     pub fn emit_audio(&mut self, audio: Vec<f32>, source: Range<usize>, alignment: Option<Alignment>) {
+        let source = self.map.input(&source);
+        let alignment = alignment.map(|mut alignment| {
+            for item in &mut alignment.items {
+                item.span = self.map.input(&item.span);
+            }
+            alignment
+        });
         let samples = audio.len() as u64;
         self.collected_time += Duration::from_secs_f64(samples as f64 / f64::from(self.sample_rate));
         let _ = self.output.send(Delivery::Chunk(AudioChunk {

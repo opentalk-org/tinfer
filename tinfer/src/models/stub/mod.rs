@@ -67,6 +67,7 @@ pub fn load(config: &ModelConfig, text_input: TextInput) -> Result<Arc<dyn Model
             supported_languages: manifest.languages.into_iter().map(|language| language.id).collect(),
             default_language: manifest.language,
             sample_rate: manifest.sample_rate,
+            features: Vec::new(),
         },
         voices: manifest.voices.into_iter().map(|voice| voice.id).collect(),
         sample_rate: manifest.sample_rate,

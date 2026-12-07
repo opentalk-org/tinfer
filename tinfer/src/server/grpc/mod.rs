@@ -28,6 +28,7 @@ fn status(error: Error) -> Status {
         Error::Catalog(message) => Status::not_found(message),
         Error::Cancelled => Status::cancelled("cancelled"),
         Error::Inference(message) => Status::internal(message),
+        Error::Unsupported { message, .. } => Status::unimplemented(message),
         Error::Shutdown => Status::unavailable("engine is shutting down"),
     }
 }

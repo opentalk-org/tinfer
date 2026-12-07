@@ -1,3 +1,4 @@
+use std::ops::Range;
 use std::sync::{Arc, Mutex};
 
 use tonic::Status;
@@ -5,7 +6,7 @@ use tonic::Status;
 use super::pb;
 use super::pb::output_event::Event;
 use super::setup::{Setup, Timing};
-use super::sources::{Book, Marker, source_range};
+use super::sources::{Book, source_range};
 use crate::audio::{AudioEncoder, AudioFormat};
 use crate::{AlignmentItem, AudioChunk, StreamEvent};
 
@@ -17,6 +18,8 @@ pub(super) struct Writer {
     /// A word or phoneme that ended its audio window may continue in the next one.
     held: Option<pb::Annotation>,
     end_us: u64,
+    /// Breaks reported so far, which index the book's breaks.
+    breaks: usize,
 }
 
 impl Writer {
@@ -27,7 +30,7 @@ impl Writer {
         };
         let format: AudioFormat = format!("{container}_{}", setup.info.sample_rate).parse().map_err(audio_status)?;
         let encoder = AudioEncoder::new(format, setup.info.sample_rate).map_err(audio_status)?;
-        Ok(Self { setup, book, encoder, held: None, end_us: 0 })
+        Ok(Self { setup, book, encoder, held: None, end_us: 0, breaks: 0 })
     }
 
     /// Output for one engine event; returns whether the utterance ended.
@@ -44,8 +47,18 @@ impl Writer {
                 annotate(output, annotations);
             }
             StreamEvent::Mark { name, at_us } => {
-                let annotation = self.marker(&name, at_us);
-                annotate(output, annotation.into_iter().collect());
+                let book = self.book.lock().expect("source book lock poisoned");
+                let (mark, source) = &book.marks[name.parse::<usize>().expect("engine marks are named by book index")];
+                annotate(output, vec![point("mark", mark.clone(), at_us, None, source)]);
+            }
+            StreamEvent::Break { at_us, duration } => {
+                let book = self.book.lock().expect("source book lock poisoned");
+                let source = &book.breaks[self.breaks];
+                self.breaks += 1;
+                if self.setup.breaks {
+                    let value = format!("{}ms", duration.as_millis());
+                    annotate(output, vec![point("break", value, at_us, Some(at_us + duration.as_micros() as u64), source)]);
+                }
             }
             StreamEvent::Flushed(sequence) => output.push(Event::Flushed(sequence)),
             StreamEvent::End { finished: false } => {}
@@ -87,26 +100,6 @@ impl Writer {
         ready.extend(annotations);
         ready
     }
-
-    fn marker(&self, name: &str, at_us: u64) -> Option<pb::Annotation> {
-        let book = self.book.lock().expect("source book lock poisoned");
-        let (marker, source) = &book.markers[name.parse::<usize>().expect("engine marks are named by marker index")];
-        let (kind, value, end_us) = match marker {
-            Marker::Mark(name) => ("mark", name.clone(), None),
-            Marker::Break(_) if !self.setup.breaks => return None,
-            Marker::Break(time) => ("break", format!("{}ms", time.as_millis()), Some(at_us + time.as_micros() as u64)),
-        };
-        Some(pb::Annotation {
-            kind: kind.into(),
-            value,
-            start_us: Some(at_us),
-            end_us,
-            sources: vec![source_range(source)],
-            provenance: "compiler".into(),
-            time_origin: "utterance".into(),
-            ..Default::default()
-        })
-    }
 }
 
 const FRAME_US: u64 = 25_000;
@@ -133,6 +126,20 @@ fn timed(timing: Timing, item: &AlignmentItem, chunk: &AudioChunk, book: &Book) 
         end_us: Some(chunk.start_us + item.end_ms * 1_000),
         sources: book.ranges(item.span.clone()),
         provenance: timing.provenance.into(),
+        time_origin: "utterance".into(),
+        ..Default::default()
+    }
+}
+
+/// An element placed on the utterance clock by the engine.
+fn point(kind: &str, value: String, start_us: u64, end_us: Option<u64>, source: &Range<usize>) -> pb::Annotation {
+    pb::Annotation {
+        kind: kind.into(),
+        value,
+        start_us: Some(start_us),
+        end_us,
+        sources: vec![source_range(source)],
+        provenance: "compiler".into(),
         time_origin: "utterance".into(),
         ..Default::default()
     }

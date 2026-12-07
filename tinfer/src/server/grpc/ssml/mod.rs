@@ -17,7 +17,7 @@ use std::ops::Range;
 use elements::{Frame, Kind};
 pub use lexer::{Decoded, Span};
 use lexer::{Token, next};
-pub use profile::{Event, Item, Language, Scope};
+pub use profile::{Item, Scope};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Code {

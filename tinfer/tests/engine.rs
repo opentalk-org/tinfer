@@ -5,6 +5,8 @@ mod async_engine;
 mod common;
 #[path = "engine/lifecycle.rs"]
 mod lifecycle;
+#[path = "engine/markup.rs"]
+mod markup;
 #[path = "engine/streams.rs"]
 mod streams;
 #[path = "engine/timeline.rs"]

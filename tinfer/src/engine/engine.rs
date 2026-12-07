@@ -5,13 +5,14 @@ use std::time::Duration;
 use crossbeam_channel::{Receiver, Sender, bounded};
 
 use super::caller::Call;
-use super::timeline::Event;
-use crate::models::{Model, Scope};
+use crate::markup::Input;
+use crate::models::Model;
 use crate::{AudioChunk, Config, Error, ModelConfig, ModelInfo, Result, StreamParams};
 
 pub(crate) enum Delivery {
     Chunk(AudioChunk),
     Mark { name: String, at_us: u64 },
+    Break { at_us: u64, duration: Duration },
     Flushed(u64),
     End(bool),
     Error(Error),
@@ -25,6 +26,11 @@ pub enum StreamEvent {
     Mark {
         name: String,
         at_us: u64,
+    },
+    /// A pause starts; its silence follows as audio.
+    Break {
+        at_us: u64,
+        duration: Duration,
     },
     /// Everything before the flush with this sequence number is delivered.
     Flushed(u64),
@@ -42,9 +48,8 @@ pub(crate) enum Message {
     Models(Sender<Result<Vec<ModelInfo>>>),
     Voices(String, Sender<Result<Vec<String>>>),
     Create(String, String, StreamParams, Option<String>, Sender<Result<(u64, Receiver<Delivery>)>>),
-    Append(u64, String, Sender<Result<()>>),
-    Insert(u64, Event, Sender<Result<()>>),
-    Scope(u64, Scope, Sender<Result<()>>),
+    Push(u64, Vec<Input>, Sender<Result<()>>),
+    Flush(u64, u64, Sender<Result<()>>),
     Wake(u64, Sender<Result<()>>),
     Force(u64, Sender<Result<()>>),
     Finish(u64, Sender<Result<()>>),
@@ -76,7 +81,12 @@ pub(crate) struct Instance {
 impl Instance {
     fn load(config: ModelConfig) -> Result<Self> {
         config.validate()?;
-        Ok(Self { model: crate::models::load(&config)?, config })
+        let model = crate::models::load(&config)?;
+        // Units do not carry inline markup yet, so a model cannot be handed the features it declares.
+        if !model.info().features.is_empty() {
+            return Err(Error::Validation(format!("model {} declares native features, which the engine cannot pass yet", config.id)));
+        }
+        Ok(Self { model, config })
     }
 }
 
@@ -175,29 +185,18 @@ impl Engine {
 
 impl Stream {
     pub fn add_text(&self, text: &str) -> Result<()> {
-        request(&self.tx, |reply| Message::Append(self.id, text.into(), reply))
+        self.push(vec![Input::Text(text.into())])
     }
 
-    /// Inserts silence after the text added so far.
-    pub fn add_break(&self, duration: Duration) -> Result<()> {
-        request(&self.tx, |reply| Message::Insert(self.id, Event::Break(duration), reply))
+    /// Appends inputs, all of them or, if the stream cannot render one, none.
+    pub fn push(&self, inputs: Vec<Input>) -> Result<()> {
+        request(&self.tx, |reply| Message::Push(self.id, inputs, reply))
     }
 
-    /// Renders text added after this with another voice and language.
-    pub fn set_scope(&self, voice: &str, language: &str) -> Result<()> {
-        let scope = Scope { voice: voice.into(), language: language.into() };
-        request(&self.tx, |reply| Message::Scope(self.id, scope, reply))
-    }
-
-    /// Reports `name` once the audio for the text added so far is delivered.
-    pub fn add_mark(&self, name: &str) -> Result<()> {
-        request(&self.tx, |reply| Message::Insert(self.id, Event::Mark(name.into()), reply))
-    }
-
-    /// Renders the text added so far without waiting for more and acknowledges `sequence`
-    /// after its audio; text added later is held until then.
+    /// Renders the input so far without waiting for more and acknowledges `sequence` after
+    /// its audio; later input is held until then.
     pub fn flush(&self, sequence: u64) -> Result<()> {
-        request(&self.tx, |reply| Message::Insert(self.id, Event::Flush(sequence), reply))
+        request(&self.tx, |reply| Message::Flush(self.id, sequence, reply))
     }
 
     pub fn force_generate(&self) -> Result<()> {
@@ -234,6 +233,7 @@ impl Stream {
         match self.rx.recv().map_err(|_| Error::Shutdown)? {
             Delivery::Chunk(chunk) => Ok(StreamEvent::Audio(chunk)),
             Delivery::Mark { name, at_us } => Ok(StreamEvent::Mark { name, at_us }),
+            Delivery::Break { at_us, duration } => Ok(StreamEvent::Break { at_us, duration }),
             Delivery::Flushed(sequence) => Ok(StreamEvent::Flushed(sequence)),
             Delivery::End(finished) => Ok(StreamEvent::End { finished }),
             Delivery::Error(error) => Err(error),
@@ -246,7 +246,7 @@ impl Stream {
             Delivery::Chunk(chunk) => Ok(Some(chunk)),
             Delivery::End(_) => Ok(None),
             Delivery::Error(error) => Err(error),
-            Delivery::Mark { .. } | Delivery::Flushed(_) => {
+            Delivery::Mark { .. } | Delivery::Break { .. } | Delivery::Flushed(_) => {
                 Err(Error::Validation("stream has timeline events; read it with recv_event".into()))
             }
         }

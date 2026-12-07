@@ -17,7 +17,7 @@ async fn substitutions_turns_and_pause_ranges_render_natively() {
     let items = result.annotations.unwrap().items;
     let words = items.iter().filter(|item| item.kind == "word").collect::<Vec<_>>();
     assert_eq!(words.iter().map(|item| item.value.as_str()).collect::<String>(), "HiPayonedollarnow");
-    let substituted = words.iter().filter(|item| source(&ssml, &item.sources[0]) == "<sub alias=\"one dollar\">$1</sub>");
+    let substituted = words.iter().filter(|item| source(&ssml, &item.sources[0]) == "$1");
     assert_eq!(substituted.map(|item| item.value.as_str()).collect::<String>(), "onedollar");
     let pause = items.iter().find(|item| item.kind == "break").unwrap();
     assert_eq!(pause.end_us.unwrap() - pause.start_us.unwrap(), 200_000);

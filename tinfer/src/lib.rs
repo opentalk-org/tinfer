@@ -1,6 +1,7 @@
 pub mod audio;
 mod config;
 mod engine;
+pub mod markup;
 mod models;
 pub mod server;
 mod text;

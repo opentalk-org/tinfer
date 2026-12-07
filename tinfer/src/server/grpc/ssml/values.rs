@@ -6,7 +6,7 @@ use std::time::Duration;
 use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Number, Value};
 
-use super::profile::{Language, Setting, Volume};
+use crate::markup::{Language, Setting, Volume};
 
 /// Largest integer every JSON consumer represents exactly.
 const SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;

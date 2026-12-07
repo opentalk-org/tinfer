@@ -5,8 +5,11 @@ use std::time::{Duration, Instant};
 use crossbeam_channel::Sender;
 
 use super::engine::Delivery;
+use super::input::Opened;
 use super::registry::EntryId;
-use super::timeline::Event;
+use super::text_map::TextMap;
+use super::timeline::Barrier;
+use crate::markup::Resolution;
 use crate::models::{Scope, StepInput, TextInput, Unit};
 use crate::text::{Chunker, PreparedChunk};
 use crate::{Result, StreamParams};
@@ -22,14 +25,22 @@ pub(crate) struct Request {
     pub id: u64,
     pub entry: EntryId,
     pub text_input: TextInput,
+    pub resolution: Resolution,
+    /// The scope text renders with now; it changes when a scope barrier is reached.
     pub scope: Scope,
+    /// The scope of text pushed next, after every queued barrier.
+    pub input_scope: Scope,
+    pub opened: Vec<Opened>,
     pub sample_rate: u32,
     pub params: StreamParams,
-    /// The original input; source ranges and event positions are byte offsets into it.
+    /// The text to render; barrier positions are byte offsets into it.
     pub text: String,
+    /// Bytes of text input received; the input that `map` maps rendered text back to.
+    pub input_length: usize,
+    pub map: TextMap,
     /// Bytes of `text` already handed to the model.
     pub committed: usize,
-    pub events: VecDeque<(usize, Event)>,
+    pub events: VecDeque<(usize, Barrier)>,
     /// Units handed to the model; also the next unit id and the chunk length schedule index.
     pub text_index: u64,
     pub output_index: u64,
@@ -64,6 +75,7 @@ impl Request {
         id: u64,
         entry: EntryId,
         text_input: TextInput,
+        resolution: Resolution,
         scope: Scope,
         sample_rate: u32,
         params: StreamParams,
@@ -74,10 +86,15 @@ impl Request {
             entry,
             text_input,
             chunker: Chunker::new(&scope.language)?,
+            resolution,
+            input_scope: scope.clone(),
+            opened: Vec::new(),
             scope,
             sample_rate,
             params,
             text: String::new(),
+            input_length: 0,
+            map: TextMap::default(),
             committed: 0,
             events: VecDeque::new(),
             text_index: 0,
@@ -102,7 +119,8 @@ impl Request {
         })
     }
 
-    /// Whitespace is kept because streaming clients send separators as their own appends.
+    /// Adds text to render. Whitespace is kept because streaming clients send separators as
+    /// their own appends.
     pub fn append(&mut self, text: String) {
         if !text.trim().is_empty() {
             if self.drained() {

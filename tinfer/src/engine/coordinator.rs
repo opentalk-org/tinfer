@@ -8,9 +8,9 @@ use super::lifecycle::{self, Drain};
 use super::registry::{EntryId, Registry};
 use super::request::Request;
 use super::scheduler::{close_session, dispatch, find_request, next_wait};
-use super::timeline::Event;
-use crate::models::{Model, Scope, SessionSpec};
-use crate::text::Chunker;
+use super::timeline::Barrier;
+use crate::markup::{Input, Resolution};
+use crate::models::{Scope, SessionSpec};
 use crate::{Error, Result, StreamParams};
 
 /// Everything the coordinator thread owns.
@@ -102,30 +102,22 @@ fn process(message: Message, state: &mut State) -> bool {
         Message::Create(model, voice, params, text, reply) => {
             let id = *next_id;
             *next_id += 1;
-            let result = create(registry, requests, id, &model, &voice, params).map(|(mut request, rx)| {
+            let result = create(registry, requests, id, &model, &voice, params).and_then(|(mut request, rx)| {
                 if let Some(text) = text {
-                    request.append(text);
+                    request.push(vec![Input::Text(text)])?;
                     request.forced = true;
                 }
                 requests.push(request);
-                (id, rx)
+                Ok((id, rx))
             });
             let _ = reply.send(result);
         }
-        Message::Append(id, text, reply) => {
-            let result = find_request(requests, id).map(|request| request.append(text));
+        Message::Push(id, inputs, reply) => {
+            let result = find_request(requests, id).and_then(|request| request.push(inputs));
             let _ = reply.send(result);
         }
-        Message::Insert(id, event, reply) => {
-            let result = find_request(requests, id).map(|request| request.insert(event));
-            let _ = reply.send(result);
-        }
-        Message::Scope(id, scope, reply) => {
-            let result = find_request(requests, id).and_then(|request| {
-                let chunker = check_scope(registry.entry(request.entry).model.as_ref(), &scope)?;
-                request.insert(Event::Scope(scope, chunker));
-                Ok(())
-            });
+        Message::Flush(id, sequence, reply) => {
+            let result = find_request(requests, id).map(|request| request.insert(Barrier::Flush(sequence)));
             let _ = reply.send(result);
         }
         Message::Wake(id, reply) => {
@@ -189,29 +181,25 @@ fn create(
     let overrides = params.model.as_object().ok_or_else(|| Error::Validation("model request settings must be an object".into()))?;
     let mut settings = entry.settings.clone();
     settings.extend(overrides.clone());
-    let language =
-        params.language.clone().filter(|language| !language.is_empty()).unwrap_or_else(|| entry.model.info().default_language.clone());
+    let resolution = Resolution::new(entry.model.info(), entry.model.voices());
+    let language = match params.language.as_deref().filter(|language| !language.is_empty()) {
+        Some(tag) => resolution
+            .language(tag)
+            .ok_or_else(|| Error::Validation(format!("model {} does not support language: {tag}", entry.model.info().model_id)))?,
+        None => entry.model.info().default_language.clone(),
+    };
+    if !entry.model.voices().iter().any(|known| known == voice) {
+        return Err(Error::Catalog(format!("voice not found: {voice}")));
+    }
     let scope = Scope { voice: voice.to_owned(), language };
-    check_scope(entry.model.as_ref(), &scope)?;
     entry.model.open(id, &SessionSpec { alignment: params.alignment_type, settings: &settings })?;
     // A stalled consumer must not block control messages for every stream.
     let (tx, rx) = unbounded();
-    match Request::new(id, entry.id, entry.model.text_input(), scope, entry.model.sample_rate(), params, tx) {
+    match Request::new(id, entry.id, entry.model.text_input(), resolution, scope, entry.model.sample_rate(), params, tx) {
         Ok(request) => Ok((request, rx)),
         Err(error) => {
             let _ = entry.model.close(id);
             Err(error)
         }
     }
-}
-
-/// Every voice and language a stream renders with is checked before its text is accepted.
-fn check_scope(model: &dyn Model, scope: &Scope) -> Result<Chunker> {
-    if !model.voices().contains(&scope.voice) {
-        return Err(Error::Catalog(format!("voice not found: {}", scope.voice)));
-    }
-    if !model.info().supported_languages.contains(&scope.language) {
-        return Err(Error::Validation(format!("model {} does not support language: {}", model.info().model_id, scope.language)));
-    }
-    Chunker::new(&scope.language)
 }

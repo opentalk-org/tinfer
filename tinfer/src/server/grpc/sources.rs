@@ -1,23 +1,19 @@
 use std::ops::Range;
-use std::time::Duration;
 
 use super::pb;
 use super::ssml::{Decoded, Span};
 
-/// A timeline point the engine reports by index, so its element can be annotated.
-pub(super) enum Marker {
-    Mark(String),
-    Break(Duration),
-}
-
-/// What the input side records for the output side: where engine text came from and
-/// which element each engine mark stands for.
+/// What the input side records for the output side: where engine text came from and which
+/// element each engine mark and break stands for.
 #[derive(Default)]
 pub(super) struct Book {
     /// Spans of decoded text, positioned at their byte offset in the engine input.
     pieces: Vec<(usize, Span)>,
     length: usize,
-    pub markers: Vec<(Marker, Range<usize>)>,
+    /// Mark names and elements; the engine reports each mark by its index here.
+    pub marks: Vec<(String, Range<usize>)>,
+    /// Elements of breaks and pauses, in the order the engine reports them.
+    pub breaks: Vec<Range<usize>>,
 }
 
 impl Book {
@@ -26,10 +22,10 @@ impl Book {
         self.length += decoded.text.len();
     }
 
-    /// Engine marks are named by their index here.
-    pub fn marker(&mut self, marker: Marker, source: Range<usize>) -> String {
-        self.markers.push((marker, source));
-        (self.markers.len() - 1).to_string()
+    /// The engine mark name for a mark element.
+    pub fn mark(&mut self, name: String, source: Range<usize>) -> String {
+        self.marks.push((name, source));
+        (self.marks.len() - 1).to_string()
     }
 
     /// SSML byte ranges an engine input range came from; separators map to nothing.

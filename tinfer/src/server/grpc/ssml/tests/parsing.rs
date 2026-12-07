@@ -1,7 +1,8 @@
 use std::time::Duration;
 
-use super::super::{Code, Decoded, Event, Item, Language, Limits, Parser, Scope, Span};
+use super::super::{Code, Decoded, Item, Limits, Parser, Scope, Span};
 use super::{LIMITS, OPEN, assert_split_invariant, document, error, parse, texts};
+use crate::markup::{Control, Event, Language};
 
 #[test]
 fn text_maps_to_its_original_bytes() {
@@ -39,7 +40,7 @@ fn every_split_point_parses_like_the_whole_document() {
 fn atomic_content_is_released_when_its_element_closes() {
     let mut parser = Parser::new(LIMITS);
     let opened = parser.push(&format!("{OPEN}Pay <sub alias=\"one dollar\">1 U")).unwrap();
-    assert!(matches!(opened.last(), Some(Item::Open { scope: Scope::Sub { .. }, .. })));
+    assert!(matches!(opened.last(), Some(Item::Open { scope: Scope::Control(Control::Substitute(_)), .. })));
     assert_eq!(parser.check_flush().unwrap_err().code, Code::FailedPrecondition);
 
     let closed = parser.push("SD</sub> now").unwrap();

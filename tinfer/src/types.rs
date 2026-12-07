@@ -4,6 +4,8 @@ use std::time::Duration;
 use serde::Deserialize;
 use thiserror::Error;
 
+use crate::markup::Feature;
+
 #[derive(Clone, Debug, Eq, Error, PartialEq)]
 pub enum Error {
     #[error("{0}")]
@@ -14,6 +16,10 @@ pub enum Error {
     Cancelled,
     #[error("{0}")]
     Inference(String),
+    /// An input uses a feature or value the stream's model cannot render; `input` is its
+    /// index in the batch that was pushed.
+    #[error("{message}")]
+    Unsupported { input: usize, message: String },
     #[error("engine stopped")]
     Shutdown,
 }
@@ -76,6 +82,8 @@ pub struct ModelInfo {
     pub supported_languages: Vec<String>,
     pub default_language: String,
     pub sample_rate: u32,
+    /// Features the model renders itself; see `markup::Resolution`.
+    pub features: Vec<Feature>,
 }
 
 #[derive(Clone, Debug)]

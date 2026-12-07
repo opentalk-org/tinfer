@@ -24,6 +24,8 @@ async fn unsupported_and_invalid_requests_fail_before_generation() {
         (config(), document("<prosody rate=\"fast\">x</prosody>"), Code::InvalidArgument),
         (config(), document("<break strength=\"weak\"/>"), Code::Unimplemented),
         (config(), document("<break strength=\"loud\"/>"), Code::InvalidArgument),
+        (config(), document("<break time=\"31s\"/>"), Code::Unimplemented),
+        (config(), document("<tts:pause min=\"1s\" max=\"30001ms\"/>"), Code::Unimplemented),
         (config(), document("<tts:turn speaker=\"nobody\">x</tts:turn>"), Code::InvalidArgument),
         (config(), document("<tts:turn speaker=\"quiet\"><voice name=\"quiet\">x</voice></tts:turn>"), Code::Unimplemented),
         (config(), document("<lang xml:lang=\"und\">x</lang>"), Code::Unimplemented),

@@ -25,6 +25,7 @@ use self::wire::{
 use super::health::HealthState;
 use super::http::{Speech, Transport, parse_query, parse_speech, speech_stream, timing_stream};
 use crate::audio::AudioEncoding;
+use crate::markup::match_language;
 use crate::{Alignment, AlignmentType, AsyncEngine, AudioChunk, Error};
 
 #[derive(Clone)]
@@ -195,8 +196,5 @@ pub(super) async fn resolve_language(engine: &AsyncEngine, model: &str, requeste
         .into_iter()
         .find(|info| info.model_id == model)
         .ok_or_else(|| Error::Catalog(format!("unknown model: {model}")))?;
-    Ok(requested
-        .filter(|language| info.supported_languages.iter().any(|supported| supported == language))
-        .unwrap_or(&info.default_language)
-        .to_owned())
+    Ok(requested.and_then(|tag| match_language(&info.supported_languages, tag)).unwrap_or(info.default_language))
 }

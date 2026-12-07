@@ -2,6 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::engine::StreamEvent;
+use crate::markup::Input;
 use crate::{AudioChunk, Engine, InstanceInfo, ModelConfig, ModelInfo, Result, Stream, StreamParams};
 
 #[derive(Clone)]
@@ -87,18 +88,8 @@ impl AsyncStream {
         self.call(move |stream| stream.add_text(&text)).await
     }
 
-    pub async fn add_break(&self, duration: Duration) -> Result<()> {
-        self.call(move |stream| stream.add_break(duration)).await
-    }
-
-    pub async fn set_scope(&self, voice: &str, language: &str) -> Result<()> {
-        let (voice, language) = (voice.to_owned(), language.to_owned());
-        self.call(move |stream| stream.set_scope(&voice, &language)).await
-    }
-
-    pub async fn add_mark(&self, name: &str) -> Result<()> {
-        let name = name.to_owned();
-        self.call(move |stream| stream.add_mark(&name)).await
+    pub async fn push(&self, inputs: Vec<Input>) -> Result<()> {
+        self.call(move |stream| stream.push(inputs)).await
     }
 
     pub async fn flush(&self, sequence: u64) -> Result<()> {

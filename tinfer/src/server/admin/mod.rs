@@ -44,7 +44,7 @@ struct AdminError(StatusCode, String);
 impl From<Error> for AdminError {
     fn from(error: Error) -> Self {
         let status = match error {
-            Error::Validation(_) => StatusCode::UNPROCESSABLE_ENTITY,
+            Error::Validation(_) | Error::Unsupported { .. } => StatusCode::UNPROCESSABLE_ENTITY,
             Error::Catalog(_) => StatusCode::NOT_FOUND,
             Error::Cancelled | Error::Inference(_) => StatusCode::INTERNAL_SERVER_ERROR,
             Error::Shutdown => StatusCode::SERVICE_UNAVAILABLE,

@@ -64,6 +64,7 @@ pub fn load(config: &ModelConfig) -> Result<Arc<dyn Model>> {
             supported_languages: manifest.supported_languages.clone(),
             default_language: manifest.default_language.clone(),
             sample_rate: manifest.sample_rate,
+            features: Vec::new(),
         },
         voices,
         manifest,

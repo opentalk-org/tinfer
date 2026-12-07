@@ -5,10 +5,12 @@ mod caller;
 mod completion;
 mod coordinator;
 mod engine;
+mod input;
 mod lifecycle;
 mod registry;
 mod request;
 mod scheduler;
+mod text_map;
 mod timeline;
 
 pub use async_engine::{AsyncEngine, AsyncStream};

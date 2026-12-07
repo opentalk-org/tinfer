@@ -1,7 +1,8 @@
 //! The protocol's own example documents, which together use every element of the profile.
 
-use super::super::{Event, Item, Language, Scope};
+use super::super::{Item, Scope};
 use super::assert_split_invariant;
+use crate::markup::{Control, Event, Language};
 
 const SIMPLE: &str = include_str!("examples/simple.ssml");
 const ADVANCED: &str = include_str!("examples/advanced.ssml");
@@ -27,10 +28,12 @@ fn examples_yield_their_elements() {
     let advanced = assert_split_invariant(ADVANCED);
     assert!(matches!(scopes(&advanced)[0], Scope::Speak { language: Language::Detect }));
     assert!(scopes(&advanced).iter().any(
-        |scope| matches!(scope, Scope::Options { schema, value } if schema == "urn:speech:provider:vocu:1" && value["randomSeed"] == -1)
+        |scope| matches!(scope, Scope::Control(Control::Options { schema, value }) if schema == "urn:speech:provider:vocu:1" && value["randomSeed"] == -1)
     ));
     assert!(
-        advanced.iter().any(|item| matches!(item, Item::Event { event: Event::Do(action), .. } if action.text.as_deref() == Some("hmm")))
+        advanced
+            .iter()
+            .any(|item| matches!(item, Item::Event { event: Event::Action(action), .. } if action.text.as_deref() == Some("hmm")))
     );
 
     let expressive = assert_split_invariant(EXPRESSIVE);
@@ -40,5 +43,7 @@ fn examples_yield_their_elements() {
     assert!(expressive.iter().any(|item| matches!(item, Item::Event { event: Event::Pause { .. }, .. })));
 
     let pronunciation = assert_split_invariant(PRONUNCIATION);
-    assert!(scopes(&pronunciation).iter().any(|scope| matches!(scope, Scope::Sub { alias } if alias == "one US dollar")));
+    assert!(
+        scopes(&pronunciation).iter().any(|scope| matches!(scope, Scope::Control(Control::Substitute(alias)) if alias == "one US dollar"))
+    );
 }

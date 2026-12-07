@@ -7,18 +7,23 @@ use super::pb::output_event::Event;
 use super::setup::{Container, Setup, Timing};
 use super::sources::Book;
 use super::ssml::{Decoded, Span};
+use crate::markup::Resolution;
 use crate::{Alignment, AlignmentItem, AlignmentType, AudioChunk, ModelInfo, StreamEvent};
 
 fn writer(kind: &'static str, alignment: AlignmentType) -> (Writer, Arc<Mutex<Book>>) {
+    let info = ModelInfo {
+        model_id: "stub".into(),
+        supported_languages: vec!["en-us".into()],
+        default_language: "en-us".into(),
+        sample_rate: 24_000,
+        features: Vec::new(),
+    };
+    let voices = vec!["default".to_owned()];
     let setup = Setup {
         model: "stub".into(),
-        info: ModelInfo {
-            model_id: "stub".into(),
-            supported_languages: vec!["en-us".into()],
-            default_language: "en-us".into(),
-            sample_rate: 24_000,
-        },
-        voices: vec!["default".into()],
+        resolution: Resolution::new(&info, &voices),
+        info,
+        voices,
         speakers: HashMap::new(),
         default_voice: "default".into(),
         timing: Some(Timing { alignment, kind, provenance: "native" }),

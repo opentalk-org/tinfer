@@ -2,8 +2,9 @@ use prost_types::value::Kind;
 use serde_json::{Value, json};
 
 use super::pb;
-use super::setup::{FEATURES, PROVIDER, Setup};
+use super::setup::{PROVIDER, Setup, native};
 use crate::GrpcSettings;
+use crate::markup::Feature;
 
 const SSML: &str = "http://www.w3.org/2001/10/synthesis";
 const TTS: &str = "urn:speech:tts:1";
@@ -13,9 +14,9 @@ const XML_LANG: &str = "{http://www.w3.org/XML/1998/namespace}lang";
 /// Describes what this server does for the proposed configuration, in the protocol's
 /// capability manifest format.
 pub(super) fn capabilities(setup: &Setup, settings: &GrpcSettings) -> pb::Capabilities {
-    let mut features = FEATURES
-        .iter()
-        .map(|id| pb::Feature { id: (*id).into(), implementation: "native".into(), detail: String::new() })
+    let mut features = native(&setup.resolution)
+        .into_iter()
+        .map(|id| pb::Feature { id: id.into(), implementation: "native".into(), detail: String::new() })
         .collect::<Vec<_>>();
     features.push(pb::Feature {
         id: "annotation.character".into(),
@@ -24,25 +25,38 @@ pub(super) fn capabilities(setup: &Setup, settings: &GrpcSettings) -> pb::Capabi
     });
     let voices = setup.speakers.keys().cloned().chain(setup.voices.iter().map(|voice| format!("{PROVIDER}{voice}"))).collect::<Vec<_>>();
     let speakers = setup.speakers.keys().collect::<Vec<_>>();
-    let language = json!({"type": "string", "not": {"const": "und"}});
+    let language = match setup.resolution.handling(Feature::LanguageDetection) {
+        Some(_) => json!({"type": "string"}),
+        None => json!({"type": "string", "not": {"const": "und"}}),
+    };
     let time = json!({"type": "string", "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s)$"});
+    // Document structure always parses; other elements appear only when their feature renders.
+    let elements = [
+        (None, ssml("speak", json!({"version": {"const": "1.1"}, XML_LANG: language.clone()}), &["version", XML_LANG], "mixed")),
+        (None, ssml("p", json!({}), &[], "mixed")),
+        (None, ssml("s", json!({}), &[], "mixed")),
+        (Some(Feature::Voice), ssml("voice", json!({"name": {"enum": voices}}), &["name"], "mixed")),
+        (Some(Feature::Voice), element(TTS, "turn", json!({"speaker": {"enum": speakers}}), &["speaker"], "mixed", "stream", "tts.turn")),
+        (Some(Feature::Language), ssml("lang", json!({XML_LANG: language}), &[XML_LANG], "mixed")),
+        (Some(Feature::Break), ssml("break", json!({"time": time}), &["time"], "empty")),
+        (Some(Feature::Pause), element(TTS, "pause", json!({"min": time, "max": time}), &["min", "max"], "empty", "stream", "tts.pause")),
+        (Some(Feature::Mark), ssml("mark", json!({"name": {"type": "string", "minLength": 1}}), &["name"], "empty")),
+        (
+            Some(Feature::Substitution),
+            element(SSML, "sub", json!({"alias": {"type": "string"}}), &["alias"], "text", "element", "ssml.sub"),
+        ),
+    ];
+    let elements = elements
+        .into_iter()
+        .filter(|(feature, _)| feature.is_none_or(|feature| setup.resolution.handling(feature).is_some()))
+        .map(|(_, element)| element)
+        .collect::<Vec<_>>();
     let constraints = json!({
         "schema_version": "urn:speech:capabilities:1",
         "unary": true,
         "server_stream": true,
         "incremental": true,
-        "ssml": [
-            ssml("speak", json!({"version": {"const": "1.1"}, XML_LANG: language.clone()}), &["version", XML_LANG], "mixed"),
-            ssml("p", json!({}), &[], "mixed"),
-            ssml("s", json!({}), &[], "mixed"),
-            ssml("voice", json!({"name": {"enum": voices}}), &["name"], "mixed"),
-            ssml("lang", json!({XML_LANG: language}), &[XML_LANG], "mixed"),
-            ssml("break", json!({"time": time}), &["time"], "empty"),
-            ssml("mark", json!({"name": {"type": "string", "minLength": 1}}), &["name"], "empty"),
-            element(SSML, "sub", json!({"alias": {"type": "string"}}), &["alias"], "text", "element", "ssml.sub"),
-            element(TTS, "turn", json!({"speaker": {"enum": speakers}}), &["speaker"], "mixed", "stream", "tts.turn"),
-            element(TTS, "pause", json!({"min": time, "max": time}), &["min", "max"], "empty", "stream", "tts.pause"),
-        ],
+        "ssml": elements,
         "limits": {
             "message_bytes": settings.max_message_bytes,
             "xml_bytes": settings.max_xml_bytes,

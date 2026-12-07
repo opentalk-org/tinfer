@@ -4,25 +4,20 @@ use tonic::Status;
 
 use super::pb;
 use super::pb::voice::Source;
+use crate::markup::{Feature, Resolution};
 use crate::{AlignmentType, AsyncEngine, ModelInfo};
 
 /// Prefix of qualified model and saved-voice identifiers served here.
 pub(super) const PROVIDER: &str = "tinfer/";
 
-/// Features this server implements natively; any other required feature is rejected.
-pub(super) const FEATURES: [&str; 18] = [
+/// Features of the protocol frontend itself; rendering features come from the model's `Resolution`.
+const FRONTEND: [&str; 12] = [
     "stream.input",
     "stream.flush",
     "ssml.speak",
     "ssml.p",
     "ssml.s",
-    "ssml.voice",
-    "ssml.lang",
-    "ssml.break",
-    "ssml.mark",
-    "ssml.sub",
     "tts.turn",
-    "tts.pause",
     "voice.id",
     "annotation.word",
     "annotation.phoneme",
@@ -30,6 +25,11 @@ pub(super) const FEATURES: [&str; 18] = [
     "annotation.break",
     "completion.generated",
 ];
+
+/// Every feature implemented natively for a model.
+pub(super) fn native(resolution: &Resolution) -> Vec<&'static str> {
+    FRONTEND.into_iter().chain(resolution.supported().map(Feature::id)).collect()
+}
 
 #[derive(Clone, Copy)]
 pub(super) struct Timing {
@@ -49,6 +49,7 @@ pub(super) enum Container {
 pub(super) struct Setup {
     pub model: String,
     pub info: ModelInfo,
+    pub resolution: Resolution,
     pub voices: Vec<String>,
     pub speakers: HashMap<String, String>,
     pub default_voice: String,
@@ -110,7 +111,8 @@ pub(super) async fn resolve(engine: &AsyncEngine, config: pb::Config, unary: boo
     if config.extensions.as_ref().is_some_and(|extensions| !extensions.fields.is_empty()) || !config.lexicons.is_empty() {
         return Err(unsupported("config.extensions/lexicons are not supported"));
     }
-    if let Some(feature) = config.required_features.iter().find(|feature| !FEATURES.contains(&feature.as_str())) {
+    let resolution = Resolution::new(&info, &voices);
+    if let Some(feature) = config.required_features.iter().find(|feature| !native(&resolution).contains(&feature.as_str())) {
         return Err(unsupported(format!("config.required_features: {feature} is not supported")));
     }
     let (timing, breaks) = annotations(&config.annotations, config.allow_approximation)?;
@@ -119,6 +121,7 @@ pub(super) async fn resolve(engine: &AsyncEngine, config: pb::Config, unary: boo
     Ok(Setup {
         model: model.to_owned(),
         info,
+        resolution,
         voices,
         speakers,
         default_voice,
@@ -137,18 +140,6 @@ impl Setup {
             Some(voice) => Some(voice.clone()),
             None => name.strip_prefix(PROVIDER).filter(|voice| self.voices.iter().any(|known| known == voice)).map(str::to_owned),
         }
-    }
-
-    /// Model languages are matched case-insensitively; a model language without a region
-    /// serves every region of that language, as it does not distinguish them.
-    pub fn language(&self, tag: &str) -> Option<String> {
-        let languages = &self.info.supported_languages;
-        let primary = tag.split('-').next().expect("split yields one item");
-        languages
-            .iter()
-            .find(|language| language.eq_ignore_ascii_case(tag))
-            .or_else(|| languages.iter().find(|language| language.eq_ignore_ascii_case(primary)))
-            .cloned()
     }
 }
 
