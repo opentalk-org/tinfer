@@ -58,7 +58,7 @@ export function Studio() {
   const drag = (event: PointerEvent) => {
     if (event.buttons !== 1) return;
     const box = centre.current!.getBoundingClientRect();
-    const next = Math.max(0.18, Math.min(0.7, (event.clientY - box.top) / box.height));
+    const next = Math.max(0.12, Math.min(0.7, (event.clientY - box.top) / box.height));
     setShare(next);
     save("composer-share", next);
   };

@@ -1,5 +1,5 @@
 import { paintAudio, paintChunks, paintRuler } from "./paint-audio";
-import { paintEvents, paintGuides, paintPlayhead, paintUnits } from "./paint-lanes";
+import { paintEvents, paintGuides, paintPlayhead, paintUnits, paintWords } from "./paint-lanes";
 import type { Scene } from "./scene";
 
 /** Draws one frame of the timeline. */
@@ -15,6 +15,7 @@ export function paint(scene: Scene, height: number): void {
     else if (lane.kind === "audio") paintAudio(scene, lane);
     else if (lane.kind === "chunks") paintChunks(scene, lane);
     else if (lane.kind === "events") paintEvents(scene, lane);
+    else if (lane.kind === "word") paintWords(scene, lane);
     else paintUnits(scene, lane);
   }
   paintGuides(scene, lanes);
