@@ -35,4 +35,4 @@ def test_convert_voices_rejects_duplicate_output_names_before_model_loading(tmp_
     second.touch()
 
     with pytest.raises(ValueError, match="duplicate voice name"):
-        convert_voices(tmp_path / "model", (first, second), tmp_path / "voices")
+        convert_voices(tmp_path / "model.pth", tmp_path / "config.yml", tmp_path / "plbert.yml", (first, second), tmp_path / "voices")

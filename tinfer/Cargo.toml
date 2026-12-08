@@ -10,19 +10,13 @@ exclude = ["espeak_align/espeak_align_core"]
 
 [features]
 default = []
-onnx = []
-native-cuda = []
-onnx-cuda = ["onnx", "native-cuda"]
-tensorrt = ["native-cuda"]
-native-test-double = []
-native-hardware-tests = []
+cuda = ["dep:cudarc", "dep:memmap2", "dep:safetensors"]
 
 [dependencies]
 axum = { version = "0.8.9", features = ["ws"] }
 base64 = "0.22"
 bytes = "1.10"
 crossbeam-channel = "0.5"
-cxx = "1.0"
 rubato = "0.16"
 rayon = "1.11"
 serde = { version = "1.0", features = ["derive", "rc"] }
@@ -42,10 +36,11 @@ tokio-stream = { version = "0.1", features = ["net"] }
 thiserror = "2"
 espeak-align-core = { path = "espeak_align/espeak_align_core" }
 toml = "0.9"
+cudarc = { version = "0.17", optional = true, default-features = false, features = ["std", "cuda-12080", "driver", "cublaslt", "dynamic-loading"] }
+memmap2 = { version = "0.9", optional = true }
+safetensors = { version = "0.6", optional = true }
 
 [build-dependencies]
-cc = "1.2"
-cxx-build = "1.0"
 tonic-build = "0.12"
 protoc-bin-vendored = "3.2"
 

@@ -9,7 +9,7 @@ from torch.nn.utils import remove_weight_norm, weight_norm
 
 from .decoder import AdaINResBlock1, DecoderBackbone, SourceModuleHnNSF
 from .utils import init_weights
-from styletts2_conversion.fourier import onnx_istft20_inverse
+from styletts2_conversion.fourier import istft20_inverse
 
 LRELU_SLOPE = 0.1
 
@@ -37,7 +37,7 @@ class TorchSTFT(torch.nn.Module):
             and self.hop_length == 5
             and self.win_length == 20
         ):
-            return onnx_istft20_inverse(magnitude, phase, self.window)
+            return istft20_inverse(magnitude, phase, self.window)
 
         inverse_transform = torch.istft(
             magnitude * (torch.cos(phase) + 1j * torch.sin(phase)),

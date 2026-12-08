@@ -4,8 +4,8 @@ use std::sync::{Arc, Mutex};
 
 use serde::Deserialize;
 
-use super::base::native::{Handle, ffi, tensor};
-use super::base::{Model, Progress, SessionSpec, StepInput, StepOutput, TextInput, Unit};
+use super::base::{Model, Progress, SessionSpec, StepInput, StepOutput, TextInput, Token, TokenizeInput, Unit};
+use crate::text::boundary_before;
 use crate::{Alignment, AlignmentItem, AlignmentType, Error, ModelConfig, ModelInfo, Result};
 
 #[derive(Deserialize)]
@@ -19,6 +19,8 @@ struct Manifest {
     language: String,
     languages: Vec<Id>,
     voices: Vec<Id>,
+    /// Characters per unit, so tests can make the engine cut text.
+    max_tokens: usize,
 }
 
 /// Per-stream settings; unknown keys are accepted because frontends forward their own fields.
@@ -46,21 +48,21 @@ struct Stub {
     voices: Vec<String>,
     sample_rate: u32,
     text_input: TextInput,
+    max_tokens: usize,
     sessions: Mutex<HashMap<u64, Session>>,
-    native: Handle,
 }
 
 pub fn load(config: &ModelConfig, text_input: TextInput) -> Result<Arc<dyn Model>> {
     let source = fs::read_to_string(config.path.join("manifest.toml")).map_err(|error| Error::Validation(error.to_string()))?;
     let manifest: Manifest = toml::from_str(&source).map_err(|error| Error::Validation(format!("invalid stub manifest: {error}")))?;
     if manifest.sample_rate == 0
+        || manifest.max_tokens == 0
         || !manifest.languages.iter().any(|language| language.id == manifest.language)
         || manifest.voices.is_empty()
     {
         return Err(Error::Validation("invalid stub manifest".into()));
     }
     let model_id = config.id.clone();
-    let native = Handle::stub()?;
     Ok(Arc::new(Stub {
         info: ModelInfo {
             model_id: model_id.clone(),
@@ -72,8 +74,8 @@ pub fn load(config: &ModelConfig, text_input: TextInput) -> Result<Arc<dyn Model
         voices: manifest.voices.into_iter().map(|voice| voice.id).collect(),
         sample_rate: manifest.sample_rate,
         text_input,
+        max_tokens: manifest.max_tokens,
         sessions: Mutex::new(HashMap::new()),
-        native,
     }))
 }
 
@@ -107,10 +109,35 @@ impl Model for Stub {
         Ok(())
     }
 
+    /// One token per character.
+    fn tokenize(&self, inputs: &[TokenizeInput]) -> Vec<Result<Vec<Token>>> {
+        inputs
+            .iter()
+            .map(|input| {
+                Ok(input
+                    .text
+                    .char_indices()
+                    .map(|(at, character)| Token {
+                        id: u32::from(character),
+                        source: at..at + character.len_utf8(),
+                        boundary: boundary_before(input.text, at),
+                    })
+                    .collect())
+            })
+            .collect()
+    }
+
+    fn max_tokens(&self) -> usize {
+        self.max_tokens
+    }
+
+    fn capacity(&self) -> usize {
+        usize::MAX
+    }
+
     fn step(&self, batch: &[StepInput]) -> Result<Vec<StepOutput>> {
         let mut sessions = self.sessions.lock().expect("stub session lock poisoned");
-        let mut values = Vec::new();
-        let mut offsets = vec![0];
+        let mut audio = Vec::with_capacity(batch.len());
         let mut ranges = Vec::with_capacity(batch.len());
         for input in batch {
             let session = sessions.get_mut(&input.stream).ok_or_else(|| Error::Inference("stub stream is not open".into()))?;
@@ -121,16 +148,14 @@ impl Model for Stub {
             let front = session.pending.front().ok_or_else(|| Error::Inference("stub step has no unfinished unit".into()))?;
             let characters = front.unit.text.chars().skip(front.rendered).take(limit).collect::<Vec<_>>();
             let end = front.rendered + characters.len();
-            values.extend(characters.into_iter().map(|character| i64::from(u32::from(character))));
-            offsets.push(u32::try_from(values.len()).map_err(|_| Error::Validation("native batch contains too many characters".into()))?);
+            audio.push(render(&characters));
             ranges.push((front.rendered, end, reads_ahead));
         }
-        let (offsets, audio) = self.render(&values, &offsets)?;
         batch
             .iter()
             .zip(ranges)
-            .enumerate()
-            .map(|(index, (input, (start, end, reads_ahead)))| {
+            .zip(audio)
+            .map(|((input, (start, end, reads_ahead)), audio)| {
                 let session = sessions.get_mut(&input.stream).expect("stream was found above");
                 let front = session.pending.front_mut().expect("stream has an unfinished unit");
                 front.rendered = end;
@@ -143,7 +168,7 @@ impl Model for Stub {
                 let voice = self.voices.iter().position(|voice| *voice == front.unit.scope.voice).expect("engine validates voices");
                 let gain = 1.0 / (voice + 1) as f32;
                 let output = StepOutput {
-                    audio: audio[offsets[index] as usize..offsets[index + 1] as usize].iter().map(|sample| sample * gain).collect(),
+                    audio: audio.iter().map(|sample| sample * gain).collect(),
                     alignment: (!reads_ahead).then(|| alignment(session.alignment, &front.unit.text, start, end)).flatten(),
                     unit: front.unit.id,
                     progress,
@@ -162,25 +187,13 @@ impl Model for Stub {
     }
 }
 
-impl Stub {
-    /// Returns per-item sample offsets and the concatenated native audio.
-    fn render(&self, values: &[i64], offsets: &[u32]) -> Result<(Vec<u32>, Vec<f32>)> {
-        let value_bytes = values.iter().flat_map(|value| value.to_ne_bytes()).collect();
-        let offset_bytes = offsets.iter().flat_map(|offset| offset.to_ne_bytes()).collect();
-        let mut native = self.native.generate(vec![
-            tensor("tokens", ffi::DType::I64, vec![values.len() as i64], value_bytes),
-            tensor("offsets", ffi::DType::I32, vec![offsets.len() as i64], offset_bytes),
-        ])?;
-        let offsets =
-            native.pop().filter(|value| value.name == "offsets").ok_or_else(|| Error::Inference("native stub omitted offsets".into()))?;
-        let audio =
-            native.pop().filter(|value| value.name == "audio").ok_or_else(|| Error::Inference("native stub omitted audio".into()))?;
-        let offsets =
-            offsets.data.chunks_exact(4).map(|bytes| u32::from_ne_bytes(bytes.try_into().expect("four-byte chunk"))).collect::<Vec<_>>();
-        let audio =
-            audio.data.chunks_exact(4).map(|bytes| f32::from_ne_bytes(bytes.try_into().expect("four-byte chunk"))).collect::<Vec<_>>();
-        Ok((offsets, audio))
-    }
+/// A deterministic tone per character, a few samples long, so tests can check what was rendered.
+fn render(characters: &[char]) -> Vec<f32> {
+    characters
+        .iter()
+        .enumerate()
+        .flat_map(|(index, character)| std::iter::repeat_n((u32::from(*character) % 200) as f32 / 200.0, 40 + index % 3))
+        .collect()
 }
 
 fn alignment(kind: AlignmentType, text: &str, start: usize, end: usize) -> Option<Alignment> {

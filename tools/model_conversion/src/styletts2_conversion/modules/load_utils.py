@@ -94,11 +94,19 @@ def build_model(model_config: ModelConfig, build_style_encoder: bool = True):
 
     return nets
 
-def load_original_styletts2_config(config_path: str) -> TrainingArgs:
+# Buffers the model computes from its config rather than learns; older checkpoints do not store them.
+DERIVED_BUFFERS = {"embeddings.position_ids", "generator.stft.window"}
+
+
+def load_original_styletts2_config(config_path: str, plbert_config_path: str) -> TrainingArgs:
+    """The training config names its PLBERT folder relative to the training repository, so the
+    PLBERT architecture config is given on its own."""
     with open(config_path, 'r') as f:
         config = yaml.safe_load(f)
+    with open(plbert_config_path, 'r') as f:
+        plbert_config = yaml.safe_load(f)['model_params']
 
-    return convert_style_tts2_config(config)
+    return convert_style_tts2_config(config, plbert_config)
 
 def _strip_module_prefix(state_dict):
     new_state_dict = OrderedDict()
@@ -110,10 +118,10 @@ def _strip_module_prefix(state_dict):
         new_state_dict[name] = v
     return new_state_dict
 
-def load_original_styletts2_model(model_path: str, config_path: str):
+def load_original_styletts2_model(model_path: str, config_path: str, plbert_config_path: str):
     model_saved = torch.load(model_path, map_location='cpu', weights_only=True)
 
-    config = load_original_styletts2_config(config_path)
+    config = load_original_styletts2_config(config_path, plbert_config_path)
 
     model_config = config.model_params
     model_state_dict = model_saved['net']
@@ -121,12 +129,12 @@ def load_original_styletts2_model(model_path: str, config_path: str):
     model = build_model(model_config, True)
 
     for key in model.keys():
-        if key in model_state_dict:
-            state_dict = model_state_dict[key]
-            state_dict = _strip_module_prefix(state_dict)
-            model[key].load_state_dict(state_dict, strict=False)
-        else:
-            raise ValueError(f"Key {key} not found in model state dict")
+        if key not in model_state_dict:
+            raise ValueError(f"checkpoint lacks the {key} component")
+        result = model[key].load_state_dict(_strip_module_prefix(model_state_dict[key]), strict=False)
+        missing = sorted(set(result.missing_keys) - DERIVED_BUFFERS)
+        if missing or result.unexpected_keys:
+            raise ValueError(f"checkpoint {key} does not match the config: missing {missing[:8]}, unexpected {result.unexpected_keys[:8]}")
 
     _ = [model[key].eval() for key in model]
 

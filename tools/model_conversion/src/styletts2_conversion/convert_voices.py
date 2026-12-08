@@ -2,17 +2,14 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 import numpy as np
 import soundfile as sf
 import torch
-import yaml
 
 from styletts2_conversion.modules.load_utils import load_original_styletts2_model
 from styletts2_conversion.voice.encoder import StyleTTS2VoiceEncoder
 from styletts2_conversion.artifacts import write_tinf
-from styletts2_conversion.convert_model import find_model_files, resolve_config_paths
 
 
 def mono_waveform(waveform: np.ndarray) -> np.ndarray:
@@ -36,7 +33,7 @@ def validate_voice_vector(vector: torch.Tensor) -> np.ndarray:
     return value
 
 
-def convert_voices(model_folder: Path, wav_files: tuple[Path, ...], output: Path) -> None:
+def convert_voices(checkpoint: Path, config: Path, plbert_config: Path, wav_files: tuple[Path, ...], output: Path) -> None:
     names = [wav.stem for wav in wav_files]
     if not wav_files:
         raise ValueError("at least one WAV file is required")
@@ -46,16 +43,7 @@ def convert_voices(model_folder: Path, wav_files: tuple[Path, ...], output: Path
         if not wav.is_file() or wav.suffix.lower() != ".wav":
             raise FileNotFoundError(f"WAV file does not exist: {wav}")
 
-    checkpoint, config_path = find_model_files(model_folder)
-    source_config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
-    if not isinstance(source_config, dict):
-        raise ValueError("StyleTTS2 YAML config must contain a mapping")
-    resolved = resolve_config_paths(source_config, model_folder)
-    with TemporaryDirectory(prefix="tinfer-styletts2-voice-") as temporary:
-        resolved_path = Path(temporary) / "config.yml"
-        resolved_path.write_text(yaml.safe_dump(resolved, sort_keys=False), encoding="utf-8")
-        model, model_config = load_original_styletts2_model(str(checkpoint), str(resolved_path))
-
+    model, model_config = load_original_styletts2_model(str(checkpoint), str(config), str(plbert_config))
     device = "cuda" if torch.cuda.is_available() else "cpu"
     for component in model.values():
         component.to(device).eval()
@@ -69,11 +57,13 @@ def convert_voices(model_folder: Path, wav_files: tuple[Path, ...], output: Path
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Export WAV voice embeddings for a StyleTTS2 model")
-    parser.add_argument("model_folder", type=Path)
+    parser.add_argument("checkpoint", type=Path, help="training checkpoint (.pth)")
+    parser.add_argument("config", type=Path, help="the checkpoint's training config (.yml)")
+    parser.add_argument("--plbert-config", type=Path, required=True, help="PLBERT config.yml (tools/model_conversion/plbert/config.yml)")
     parser.add_argument("wav", type=Path, nargs="+")
     parser.add_argument("-o", "--output", type=Path, required=True)
     arguments = parser.parse_args()
-    convert_voices(arguments.model_folder, tuple(arguments.wav), arguments.output)
+    convert_voices(arguments.checkpoint, arguments.config, arguments.plbert_config, tuple(arguments.wav), arguments.output)
 
 
 if __name__ == "__main__":

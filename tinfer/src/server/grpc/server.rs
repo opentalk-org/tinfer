@@ -3,7 +3,9 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 use std::time::Duration;
 
+use tokio::net::TcpStream;
 use tokio::sync::{Mutex, watch};
+use tokio_stream::StreamExt;
 use tokio_stream::wrappers::TcpListenerStream;
 use tonic_health::ServingStatus;
 use tonic_health::server::HealthReporter;
@@ -54,7 +56,7 @@ impl GrpcServer {
             let result = tonic::transport::Server::builder()
                 .add_service(health_service)
                 .add_service(service)
-                .serve_with_incoming_shutdown(TcpListenerStream::new(listener), async move {
+                .serve_with_incoming_shutdown(TcpListenerStream::new(listener).map(nodelay), async move {
                     let _ = stop.wait_for(|stop| *stop).await;
                 })
                 .await;
@@ -85,4 +87,12 @@ impl GrpcServer {
         self.health.set(ServingState::Stopped);
         Ok(())
     }
+}
+
+/// Audio goes out in small messages as it renders: Nagle's algorithm would hold each one for
+/// the client's delayed ACK, up to 40 ms.
+fn nodelay(stream: std::io::Result<TcpStream>) -> std::io::Result<TcpStream> {
+    let stream = stream?;
+    stream.set_nodelay(true)?;
+    Ok(stream)
 }

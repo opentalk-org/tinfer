@@ -1,28 +1,6 @@
-use crate::models::base::native::ffi;
-use crate::{Alignment, AlignmentItem, AlignmentType, Error, Result};
+use crate::{Alignment, AlignmentItem, AlignmentType};
 
 use super::text::{MappedItem, PreparedText};
-
-pub(super) fn find<'a>(tensors: &'a [ffi::Tensor], name: &str, dtype: ffi::DType) -> Result<&'a ffi::Tensor> {
-    tensors
-        .iter()
-        .find(|tensor| tensor.name == name && tensor.dtype == dtype)
-        .ok_or_else(|| Error::Inference(format!("native StyleTTS2 omitted {name}")))
-}
-
-pub(super) fn f32_values(tensor: &ffi::Tensor) -> Result<Vec<f32>> {
-    if !tensor.data.len().is_multiple_of(4) {
-        return Err(Error::Inference(format!("native tensor {} has invalid byte length", tensor.name)));
-    }
-    Ok(tensor.data.chunks_exact(4).map(|bytes| f32::from_ne_bytes(bytes.try_into().expect("four-byte chunk"))).collect())
-}
-
-pub(super) fn i32_values(tensor: &ffi::Tensor) -> Result<Vec<i32>> {
-    if !tensor.data.len().is_multiple_of(4) {
-        return Err(Error::Inference(format!("native tensor {} has invalid byte length", tensor.name)));
-    }
-    Ok(tensor.data.chunks_exact(4).map(|bytes| i32::from_ne_bytes(bytes.try_into().expect("four-byte chunk"))).collect())
-}
 
 pub(super) fn alignment(kind: AlignmentType, original: &str, text: &PreparedText, durations: &[i32]) -> Option<Alignment> {
     if kind == AlignmentType::None {

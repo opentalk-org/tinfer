@@ -7,7 +7,7 @@ The binary loads a YAML `Config`, creates an `Engine` and `AsyncEngine`, and sta
 configured gRPC, web, and admin servers. All use the same scheduler and loaded models.
 
 ```bash
-cargo run --manifest-path tinfer/Cargo.toml --features onnx -- tinfer/config.yaml
+cargo run --release --manifest-path tinfer/Cargo.toml --features cuda -- tinfer/config.yaml
 ```
 
 The `grpc` section controls the SSML gRPC server's address and limits. The `web` section controls HTTP, WebSocket access, output format, alignment, and

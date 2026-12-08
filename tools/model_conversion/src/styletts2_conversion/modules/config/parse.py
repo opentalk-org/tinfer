@@ -1,4 +1,3 @@
-import os
 import yaml
 from .schema import DataConfig, DecoderConfig, DiffusionConfig, DiffusionDistributionConfig, DiffusionTransformerConfig, LossConfig, ModelConfig, OptimizerConfig, PreprocessConfig, SLMAdvConfig, SLMConfig, TrainingArgs
 
@@ -10,7 +9,7 @@ def require_key(d: dict, key: str, path: str = ""):
     return d[key]
 
 
-def convert_style_tts2_config(style_tts2_config: dict) -> TrainingArgs:
+def convert_style_tts2_config(style_tts2_config: dict, plbert_config: dict) -> TrainingArgs:
     converted = {}
 
     converted['log_dir'] = require_key(style_tts2_config, 'log_dir')
@@ -22,19 +21,7 @@ def convert_style_tts2_config(style_tts2_config: dict) -> TrainingArgs:
     converted['F0_path'] = require_key(style_tts2_config, 'F0_path')
     converted['ASR_config'] = require_key(style_tts2_config, 'ASR_config')
     converted['ASR_path'] = require_key(style_tts2_config, 'ASR_path')
-    plbert_dir = require_key(style_tts2_config, 'PLBERT_dir')
-    converted['BERT_path'] = plbert_dir
-
-    plbert_config = {}
-    if plbert_dir:
-        plbert_config_path = os.path.join(plbert_dir, 'config.yml')
-        if not os.path.exists(plbert_config_path):
-            raise FileNotFoundError(f"PLBERT config file not found: {plbert_config_path}")
-        with open(plbert_config_path, 'r') as f:
-            plbert_config_data = yaml.safe_load(f)
-            if 'model_params' not in plbert_config_data:
-                raise KeyError(f"Required key 'model_params' not found in PLBERT config: {plbert_config_path}")
-            plbert_config = plbert_config_data['model_params']
+    converted['BERT_path'] = require_key(style_tts2_config, 'PLBERT_dir')
 
     data_dict = require_key(style_tts2_config, 'data_params')
     converted['data_params'] = DataConfig(

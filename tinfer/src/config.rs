@@ -9,13 +9,6 @@ use crate::StreamParams;
 use crate::audio::AudioFormat;
 use crate::{AlignmentType, Error, Result};
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Backend {
-    Onnx,
-    Tensorrt,
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Device {
     Auto,
@@ -55,9 +48,11 @@ pub struct ModelConfig {
     pub id: String,
     pub model: String,
     pub path: PathBuf,
-    pub backend: Backend,
     pub device: Device,
     pub max_batch: usize,
+    /// Streams the model serves at once; beyond it, a new stream is refused as busy rather
+    /// than queued, so a client can retry elsewhere.
+    pub max_streams: usize,
     pub settings: serde_json::Value,
 }
 
@@ -67,6 +62,7 @@ impl ModelConfig {
             || self.model.is_empty()
             || self.path.as_os_str().is_empty()
             || self.max_batch == 0
+            || self.max_streams == 0
             || !self.settings.is_object()
         {
             return Err(Error::Validation(format!("invalid model configuration: {}", self.id)));

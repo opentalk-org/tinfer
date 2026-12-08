@@ -38,17 +38,17 @@ third option that clients must allow; no feature uses it yet.
 | Normalization | `tts.normalize` | text | — (needs a normalizer) | espeak normalizes some |
 | Lexicon and lookup | `ssml.lexicon` | text | — | as phonemes |
 | Phoneme | `ssml.phoneme` | control | — | IPA, bypassing espeak |
-| Rate | `ssml.prosody.rate` | control | — | scale predicted durations |
-| Pitch | `ssml.prosody.pitch` | control | — (DSP would be emulated) | no |
-| Volume | `ssml.prosody.volume` | audio | — (gain is planned) | |
-| Duration | `ssml.prosody.duration` | control | — (fitting would be emulated) | scale predicted durations |
+| Rate | `ssml.prosody.rate` | control | — | **renders**: predicted durations divided by the rate; nested rates multiply |
+| Pitch | `ssml.prosody.pitch` | control | — (DSP would be emulated) | **renders**: predicted F0 times 2^(st/12); nested shifts add |
+| Volume | `ssml.prosody.volume` | audio | gain on the unit's audio; nested dB add, `silent` keeps timing | |
+| Duration | `ssml.prosody.duration` | control | — (fitting would be emulated) | **renders**: the span as one unit, durations fitted to whole 25 ms frames |
 | Emphasis | `ssml.emphasis` | control | — | no |
 | Style | `tts.style` | control | — | no |
-| Voice stability | `ssml.voice.stability` | control | — | alpha/beta, approximately |
+| Voice stability | `ssml.voice.stability` | control | — | **renders**: as the style interpolation factor, as ElevenLabs `stability` does |
 | Provider options | `tts.options` | control | — | no |
 | Native input | `tts.native` | control | — | no |
 | Break | `ssml.break` | event | split units, insert exact silence, at most 30 s | a duration slot |
-| Break strength | `ssml.break.strength` | event | — | no |
+| Break strength | `ssml.break.strength` | event | split units, insert x-weak 100, weak 200, medium 400, strong 700, x-strong 1000 ms; `none` adds nothing; a bare break is strong; `time` wins | no |
 | Pause range | `tts.pause` | event | split units, insert the range midpoint; max at most 30 s | a duration slot |
 | Mark | `ssml.mark` | event | split units, report the clock | from predicted durations |
 | Action | `tts.do` | event | — | no |
@@ -65,12 +65,19 @@ finished, and inserted silence is digital. A model that renders an event inline 
 prosody, but must report where the event landed in its audio; without that, the event's time
 is unknown and its annotation cannot be given.
 
-## Not built yet: the model-inline path
+## Model controls travel in the unit's scope
 
-No model declares a feature, and the engine rejects a model that does, because units do not
-yet carry inline markup and step outputs do not report event positions. That transport is
-built with its first user (StyleTTS2 breaks as a duration slot, `rate`, or `phoneme`), so a
-real model shapes it.
+A control a model declares reaches it as part of the unit's `Scope` (`Controls`): the engine
+opens a new scope for it, so units split where its value changes, like voice and language, and
+every unit carries one value. Volume travels the same way as a gain the engine applies.
+
+A duration fits a whole span, so the engine holds the span's text until it closes and commits
+it as one chunk; the span fails if it needs more than one unit, and it may hold only text and
+substitutions, since anything else would split it. A tolerance the model cannot meet fails the
+span when it is tokenized.
+
+Events still split units: no model renders a break or mark inline yet, because step outputs do
+not report event positions.
 
 ## Frontend-only rules
 

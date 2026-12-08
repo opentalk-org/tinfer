@@ -1,10 +1,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
-use std::thread::JoinHandle;
 
-use crossbeam_channel::Sender;
-
-use super::caller::Call;
+use super::caller::Workers;
 
 use crate::models::Model;
 use crate::{Error, ModelConfig, ModelInfo, Result};
@@ -19,10 +16,9 @@ pub(crate) struct Loaded {
     pub model: Arc<dyn Model>,
     pub config: ModelConfig,
     pub settings: serde_json::Map<String, serde_json::Value>,
+    /// A step runs; the step loop takes one call at a time.
     pub busy: bool,
-    /// The instance's own step loop; one call at a time, guarded by `busy`.
-    pub work: Sender<Call>,
-    pub caller: JoinHandle<()>,
+    pub workers: Workers,
     /// Accepts no new streams; removed once its streams end or its drain deadline passes.
     pub draining: bool,
 }
@@ -39,11 +35,11 @@ impl Default for Registry {
 }
 
 impl Registry {
-    pub fn add(&mut self, model: Arc<dyn Model>, config: ModelConfig, work: Sender<Call>, caller: JoinHandle<()>) -> EntryId {
+    pub fn add(&mut self, model: Arc<dyn Model>, config: ModelConfig, workers: Workers) -> EntryId {
         let id = EntryId(self.next_id);
         self.next_id += 1;
         let settings = config.settings.as_object().expect("validated model settings are an object").clone();
-        self.entries.push(Loaded { id, model, config, settings, busy: false, work, caller, draining: false });
+        self.entries.push(Loaded { id, model, config, settings, busy: false, workers, draining: false });
         id
     }
 
@@ -63,7 +59,7 @@ impl Registry {
             .collect()
     }
 
-    /// Dropping an entry closes its work channel, so its step loop ends after any in-flight step.
+    /// Dropping an entry closes its queues, so its loops end after any work in flight.
     pub fn remove(&mut self, ids: &[EntryId]) {
         self.entries.retain(|entry| !ids.contains(&entry.id));
     }
@@ -71,8 +67,7 @@ impl Registry {
     /// Ends every step loop and waits for them; used at shutdown.
     pub fn shutdown(self) {
         for entry in self.entries {
-            drop(entry.work);
-            entry.caller.join().expect("caller thread must not panic");
+            entry.workers.join();
         }
     }
 

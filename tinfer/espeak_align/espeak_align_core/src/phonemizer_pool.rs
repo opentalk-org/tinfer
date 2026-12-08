@@ -2,18 +2,23 @@ use crate::espeak::EspeakPhonemizer;
 use crate::{AlignrustError, EngineConfig};
 use libc::{c_int, pid_t};
 use std::fs::File;
-use std::io::{Read, Write};
+use std::io::{BufReader, BufWriter, Read, Write};
 use std::os::fd::FromRawFd;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
 pub trait Phonemizer: Send + Sync {
-    fn text_to_phonemes(&self, text: &str) -> Result<String, AlignrustError>;
+    /// Phonemes of each text, each phonemized on its own.
+    fn texts_to_phonemes(&self, texts: &[String]) -> Result<Vec<String>, AlignrustError>;
+
+    fn text_to_phonemes(&self, text: &str) -> Result<String, AlignrustError> {
+        Ok(self.texts_to_phonemes(&[text.to_owned()])?.remove(0))
+    }
 }
 
 impl Phonemizer for EspeakPhonemizer {
-    fn text_to_phonemes(&self, text: &str) -> Result<String, AlignrustError> {
-        EspeakPhonemizer::text_to_phonemes(self, text)
+    fn texts_to_phonemes(&self, texts: &[String]) -> Result<Vec<String>, AlignrustError> {
+        texts.iter().map(|text| EspeakPhonemizer::text_to_phonemes(self, text)).collect()
     }
 }
 
@@ -42,6 +47,12 @@ impl ForkedEspeakPool {
         for _ in 0..workers {
             out.push(spawn_worker(cfg)?);
         }
+        // A worker loads its voice and dictionary on its first text; that happens here, all
+        // workers at once, so no caller's text pays for it.
+        std::thread::scope(|scope| {
+            let warmed = out.iter().map(|worker| scope.spawn(|| exchange(&mut worker.io.lock().expect("fresh worker io"), &["warm up.".to_owned()]))).collect::<Vec<_>>();
+            warmed.into_iter().try_for_each(|warm| warm.join().expect("warming a worker does not panic").map(drop))
+        })?;
 
         Ok(Self { workers: out, rr: AtomicUsize::new(0) })
     }
@@ -59,22 +70,44 @@ impl ForkedEspeakPool {
 }
 
 impl Phonemizer for ForkedEspeakPool {
-    fn text_to_phonemes(&self, text: &str) -> Result<String, AlignrustError> {
-        let mut io = self.acquire()?;
-
-        let bytes = text.as_bytes();
-        let len: u32 = bytes.len().try_into().map_err(|_| AlignrustError::Message("input too large".to_owned()))?;
-        io.write.write_all(&len.to_le_bytes()).map_err(|e| AlignrustError::Message(format!("worker write failed: {e}")))?;
-        io.write.write_all(bytes).map_err(|e| AlignrustError::Message(format!("worker write failed: {e}")))?;
-        io.write.flush().map_err(|e| AlignrustError::Message(format!("worker flush failed: {e}")))?;
-
-        let mut len_buf = [0u8; 4];
-        io.read.read_exact(&mut len_buf).map_err(|e| AlignrustError::Message(format!("worker read failed: {e}")))?;
-        let out_len = u32::from_le_bytes(len_buf) as usize;
-        let mut out = vec![0u8; out_len];
-        io.read.read_exact(&mut out).map_err(|e| AlignrustError::Message(format!("worker read failed: {e}")))?;
-        String::from_utf8(out).map_err(|_| AlignrustError::Message("worker returned non-utf8".to_owned()))
+    /// All texts go to one worker in one round trip: alignment asks for many short texts at
+    /// once, and a round trip per text would cost more than phonemizing it.
+    fn texts_to_phonemes(&self, texts: &[String]) -> Result<Vec<String>, AlignrustError> {
+        exchange(&mut *self.acquire()?, texts)
     }
+}
+
+/// Writes a count, then each text as length and bytes.
+fn write_texts(write: impl Write, texts: &[String]) -> std::io::Result<()> {
+    let mut write = BufWriter::new(write);
+    write.write_all(&(texts.len() as u32).to_le_bytes())?;
+    for text in texts {
+        write.write_all(&(text.len() as u32).to_le_bytes())?;
+        write.write_all(text.as_bytes())?;
+    }
+    write.flush()
+}
+
+/// Reads what `write_texts` wrote.
+fn read_texts(mut read: impl Read) -> std::io::Result<Vec<String>> {
+    let mut word = [0u8; 4];
+    read.read_exact(&mut word)?;
+    (0..u32::from_le_bytes(word))
+        .map(|_| {
+            read.read_exact(&mut word)?;
+            let mut bytes = vec![0u8; u32::from_le_bytes(word) as usize];
+            read.read_exact(&mut bytes)?;
+            String::from_utf8(bytes).map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "text is not UTF-8"))
+        })
+        .collect()
+}
+
+/// Sends `texts` to a worker and reads their phonemes back.
+fn exchange(io: &mut WorkerIo, texts: &[String]) -> Result<Vec<String>, AlignrustError> {
+    write_texts(&mut io.write, texts).map_err(|e| AlignrustError::Message(format!("worker write failed: {e}")))?;
+    let phonemes = read_texts(BufReader::new(&mut io.read)).map_err(|e| AlignrustError::Message(format!("worker read failed: {e}")))?;
+    assert_eq!(phonemes.len(), texts.len(), "a worker answers every text");
+    Ok(phonemes)
 }
 
 impl Drop for ForkedEspeakPool {
@@ -130,42 +163,19 @@ fn spawn_worker(cfg: &EngineConfig) -> Result<Worker, AlignrustError> {
             Err(_) => unsafe { libc::_exit(1) },
         };
 
-        let mut r = unsafe { File::from_raw_fd(p2c[0]) };
+        let mut r = BufReader::new(unsafe { File::from_raw_fd(p2c[0]) });
         let mut w = unsafe { File::from_raw_fd(c2p[1]) };
-
-        let mut len_buf = [0u8; 4];
-        loop {
-            if r.read_exact(&mut len_buf).is_err() {
-                break;
-            }
-            let n = u32::from_le_bytes(len_buf) as usize;
-            let mut buf = vec![0u8; n];
-            if r.read_exact(&mut buf).is_err() {
-                break;
-            }
-            let text = match std::str::from_utf8(&buf) {
-                Ok(s) => s,
-                Err(_) => "",
-            };
-            let out = match phon.text_to_phonemes(text) {
-                Ok(value) => value,
-                Err(err) => {
-                    eprintln!("ERROR espeak_worker_phonemize_failed text={text:?} error={err}");
-                    String::new()
-                }
-            };
-            let out_bytes = out.as_bytes();
-            let out_len: u32 = match out_bytes.len().try_into() {
-                Ok(v) => v,
-                Err(_) => 0,
-            };
-            if w.write_all(&out_len.to_le_bytes()).is_err() {
-                break;
-            }
-            if w.write_all(out_bytes).is_err() {
-                break;
-            }
-            if w.flush().is_err() {
+        while let Ok(texts) = read_texts(&mut r) {
+            let phonemes = texts
+                .iter()
+                .map(|text| {
+                    phon.text_to_phonemes(text).unwrap_or_else(|err| {
+                        eprintln!("ERROR espeak_worker_phonemize_failed text={text:?} error={err}");
+                        String::new()
+                    })
+                })
+                .collect::<Vec<_>>();
+            if write_texts(&mut w, &phonemes).is_err() {
                 break;
             }
         }

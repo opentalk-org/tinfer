@@ -29,6 +29,7 @@ fn status(error: Error) -> Status {
         Error::Cancelled => Status::cancelled("cancelled"),
         Error::Inference(message) => Status::internal(message),
         Error::Unsupported { message, .. } => Status::unimplemented(message),
+        Error::Busy(message) => Status::resource_exhausted(message),
         Error::Shutdown => Status::unavailable("engine is shutting down"),
     }
 }

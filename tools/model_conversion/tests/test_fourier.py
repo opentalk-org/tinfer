@@ -1,6 +1,6 @@
 import torch
 
-from styletts2_conversion.fourier import onnx_istft20_inverse
+from styletts2_conversion.fourier import istft20_inverse
 from styletts2_conversion.fourier import stft20
 
 
@@ -30,7 +30,7 @@ def test_fixed_istft20_matches_torch() -> None:
     phase = torch.randn(2, 11, 257)
     window = torch.hann_window(20)
 
-    audio = onnx_istft20_inverse(magnitude, phase, window).squeeze(1)
+    audio = istft20_inverse(magnitude, phase, window).squeeze(1)
     expected = torch.istft(
         torch.polar(magnitude, phase),
         n_fft=20,

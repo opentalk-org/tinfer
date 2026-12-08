@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use crossbeam_channel::{Receiver, Sender, bounded};
 
-use super::caller::Call;
+use super::caller::{Call, Tokenized};
 use crate::markup::Input;
 use crate::models::Model;
 use crate::{AudioChunk, Config, Error, ModelConfig, ModelInfo, Result, StreamParams};
@@ -56,6 +56,7 @@ pub(crate) enum Message {
     Cancel(u64, Sender<Result<()>>),
     Close(u64, Sender<Result<()>>),
     Complete(Call, Result<Vec<crate::models::StepOutput>>),
+    Tokens(Vec<Tokenized>),
     Stop(Sender<Result<()>>),
 }
 
@@ -82,10 +83,6 @@ impl Instance {
     fn load(config: ModelConfig) -> Result<Self> {
         config.validate()?;
         let model = crate::models::load(&config)?;
-        // Units do not carry inline markup yet, so a model cannot be handed the features it declares.
-        if !model.info().features.is_empty() {
-            return Err(Error::Validation(format!("model {} declares native features, which the engine cannot pass yet", config.id)));
-        }
         Ok(Self { model, config })
     }
 }

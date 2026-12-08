@@ -1,0 +1,666 @@
+## en schedule 0 text 0 index 0
+7..20|"Hello there. "
+20..61|"This is a test of the streaming chunker, "
+61..109|"which splits text; carefully! Does it work? Yes."
+## en schedule 0 text 0 index 2
+7..20|"Hello there. "
+20..61|"This is a test of the streaming chunker, "
+61..109|"which splits text; carefully! Does it work? Yes."
+## en schedule 0 text 1 index 0
+7..49|"Dr. Smith went to Washington D.C. on Jan. "
+49..99|"5th, 2024 at 10:30 a.m. and paid $1,234.56 for it."
+## en schedule 0 text 1 index 2
+7..49|"Dr. Smith went to Washington D.C. on Jan. "
+49..99|"5th, 2024 at 10:30 a.m. and paid $1,234.56 for it."
+## en schedule 0 text 2 index 0
+7..33|"First paragraph line one.\n"
+33..75|"Line two continues here without a period\n\n"
+75..114|"Second paragraph starts here. And ends."
+## en schedule 0 text 2 index 2
+7..33|"First paragraph line one.\n"
+33..75|"Line two continues here without a period\n\n"
+75..114|"Second paragraph starts here. And ends."
+## en schedule 0 text 3 index 0
+7..57|"Supercalifragilisticexpialidocious_is_a_very_long_"
+57..105|"token_without_spaces_that_must_be_cut_somewhere."
+## en schedule 0 text 3 index 2
+7..57|"Supercalifragilisticexpialidocious_is_a_very_long_"
+57..105|"token_without_spaces_that_must_be_cut_somewhere."
+## en schedule 0 text 4 index 0
+7..40|"Numbers 12345678901234567890 and "
+40..77|"https://example.com/a/very/long/path?"
+77..108|"query=value&other=thing expand."
+## en schedule 0 text 4 index 2
+7..40|"Numbers 12345678901234567890 and "
+40..77|"https://example.com/a/very/long/path?"
+77..108|"query=value&other=thing expand."
+## en schedule 0 text 5 index 0
+7..35|"Zażółć gęślą jaźń. "
+35..86|"Pchnąć w tę łódź jeża lub ośm skrzyń fig, "
+86..114|"a potem iść dalej; koniec!"
+## en schedule 0 text 5 index 2
+7..35|"Zażółć gęślą jaźń. "
+35..86|"Pchnąć w tę łódź jeża lub ośm skrzyń fig, "
+86..114|"a potem iść dalej; koniec!"
+## en schedule 0 text 6 index 0
+7..55|"No punctuation at all just words flowing on and "
+55..98|"on and on without any stops whatsoever here"
+## en schedule 0 text 6 index 2
+7..55|"No punctuation at all just words flowing on and "
+55..98|"on and on without any stops whatsoever here"
+## en schedule 0 text 7 index 0
+7..62|"Short. Short. Short. Short. Short. Short. Short. Short."
+## en schedule 0 text 7 index 2
+7..62|"Short. Short. Short. Short. Short. Short. Short. Short."
+## en schedule 0 text 8 index 0
+7..31|"Wait... what?! Really?? "
+31..93|"Yes — truly — it is: \"quoted text\" (with parens) and more."
+## en schedule 0 text 8 index 2
+7..31|"Wait... what?! Really?? "
+31..93|"Yes — truly — it is: \"quoted text\" (with parens) and more."
+## en schedule 0 text 9 index 0
+7..40|"   leading and trailing spaces   "
+## en schedule 0 text 9 index 2
+7..40|"   leading and trailing spaces   "
+## en schedule 1 text 0 index 0
+7..20|"Hello there. "
+20..52|"This is a test of the streaming "
+52..109|"chunker, which splits text; carefully! Does it work? Yes."
+## en schedule 1 text 0 index 2
+7..20|"Hello there. "
+20..52|"This is a test of the streaming "
+52..109|"chunker, which splits text; carefully! Does it work? Yes."
+## en schedule 1 text 1 index 0
+7..11|"Dr. "
+11..49|"Smith went to Washington D.C. on Jan. "
+49..99|"5th, 2024 at 10:30 a.m. and paid $1,234.56 for it."
+## en schedule 1 text 1 index 2
+7..44|"Dr. Smith went to Washington D.C. on "
+44..99|"Jan. 5th, 2024 at 10:30 a.m. and paid $1,234.56 for it."
+## en schedule 1 text 2 index 0
+7..33|"First paragraph line one.\n"
+33..75|"Line two continues here without a period\n\n"
+75..114|"Second paragraph starts here. And ends."
+## en schedule 1 text 2 index 2
+7..33|"First paragraph line one.\n"
+33..75|"Line two continues here without a period\n\n"
+75..114|"Second paragraph starts here. And ends."
+## en schedule 1 text 3 index 0
+7..27|"Supercalifragilistic"
+27..67|"expialidocious_is_a_very_long_token_with"
+67..105|"out_spaces_that_must_be_cut_somewhere."
+## en schedule 1 text 3 index 2
+7..47|"Supercalifragilisticexpialidocious_is_a_"
+47..105|"very_long_token_without_spaces_that_must_be_cut_somewhere."
+## en schedule 1 text 4 index 0
+7..15|"Numbers "
+15..40|"12345678901234567890 and "
+40..77|"https://example.com/a/very/long/path?"
+77..108|"query=value&other=thing expand."
+## en schedule 1 text 4 index 2
+7..40|"Numbers 12345678901234567890 and "
+40..77|"https://example.com/a/very/long/path?"
+77..108|"query=value&other=thing expand."
+## en schedule 1 text 5 index 0
+7..35|"Zażółć gęślą jaźń. "
+35..81|"Pchnąć w tę łódź jeża lub ośm skrzyń "
+81..114|"fig, a potem iść dalej; koniec!"
+## en schedule 1 text 5 index 2
+7..35|"Zażółć gęślą jaźń. "
+35..81|"Pchnąć w tę łódź jeża lub ośm skrzyń "
+81..114|"fig, a potem iść dalej; koniec!"
+## en schedule 1 text 6 index 0
+7..25|"No punctuation at "
+25..65|"all just words flowing on and on and on "
+65..98|"without any stops whatsoever here"
+## en schedule 1 text 6 index 2
+7..40|"No punctuation at all just words "
+40..98|"flowing on and on and on without any stops whatsoever here"
+## en schedule 1 text 7 index 0
+7..21|"Short. Short. "
+21..62|"Short. Short. Short. Short. Short. Short."
+## en schedule 1 text 7 index 2
+7..62|"Short. Short. Short. Short. Short. Short. Short. Short."
+## en schedule 1 text 8 index 0
+7..22|"Wait... what?! "
+22..31|"Really?? "
+31..93|"Yes — truly — it is: \"quoted text\" (with parens) and more."
+## en schedule 1 text 8 index 2
+7..31|"Wait... what?! Really?? "
+31..93|"Yes — truly — it is: \"quoted text\" (with parens) and more."
+## en schedule 1 text 9 index 0
+7..40|"   leading and trailing spaces   "
+## en schedule 1 text 9 index 2
+7..40|"   leading and trailing spaces   "
+## en schedule 2 text 0 index 0
+7..109|"Hello there. This is a test of the streaming chunker, which splits text; carefully! Does it work? Yes."
+## en schedule 2 text 0 index 2
+7..109|"Hello there. This is a test of the streaming chunker, which splits text; carefully! Does it work? Yes."
+## en schedule 2 text 1 index 0
+7..99|"Dr. Smith went to Washington D.C. on Jan. 5th, 2024 at 10:30 a.m. and paid $1,234.56 for it."
+## en schedule 2 text 1 index 2
+7..99|"Dr. Smith went to Washington D.C. on Jan. 5th, 2024 at 10:30 a.m. and paid $1,234.56 for it."
+## en schedule 2 text 2 index 0
+7..114|"First paragraph line one.\nLine two continues here without a period\n\nSecond paragraph starts here. And ends."
+## en schedule 2 text 2 index 2
+7..114|"First paragraph line one.\nLine two continues here without a period\n\nSecond paragraph starts here. And ends."
+## en schedule 2 text 3 index 0
+7..105|"Supercalifragilisticexpialidocious_is_a_very_long_token_without_spaces_that_must_be_cut_somewhere."
+## en schedule 2 text 3 index 2
+7..105|"Supercalifragilisticexpialidocious_is_a_very_long_token_without_spaces_that_must_be_cut_somewhere."
+## en schedule 2 text 4 index 0
+7..108|"Numbers 12345678901234567890 and https://example.com/a/very/long/path?query=value&other=thing expand."
+## en schedule 2 text 4 index 2
+7..108|"Numbers 12345678901234567890 and https://example.com/a/very/long/path?query=value&other=thing expand."
+## en schedule 2 text 5 index 0
+7..114|"Zażółć gęślą jaźń. Pchnąć w tę łódź jeża lub ośm skrzyń fig, a potem iść dalej; koniec!"
+## en schedule 2 text 5 index 2
+7..114|"Zażółć gęślą jaźń. Pchnąć w tę łódź jeża lub ośm skrzyń fig, a potem iść dalej; koniec!"
+## en schedule 2 text 6 index 0
+7..98|"No punctuation at all just words flowing on and on and on without any stops whatsoever here"
+## en schedule 2 text 6 index 2
+7..98|"No punctuation at all just words flowing on and on and on without any stops whatsoever here"
+## en schedule 2 text 7 index 0
+7..62|"Short. Short. Short. Short. Short. Short. Short. Short."
+## en schedule 2 text 7 index 2
+7..62|"Short. Short. Short. Short. Short. Short. Short. Short."
+## en schedule 2 text 8 index 0
+7..93|"Wait... what?! Really?? Yes — truly — it is: \"quoted text\" (with parens) and more."
+## en schedule 2 text 8 index 2
+7..93|"Wait... what?! Really?? Yes — truly — it is: \"quoted text\" (with parens) and more."
+## en schedule 2 text 9 index 0
+7..40|"   leading and trailing spaces   "
+## en schedule 2 text 9 index 2
+7..40|"   leading and trailing spaces   "
+## en schedule 3 text 0 index 0
+7..13|"Hello "
+13..20|"there. "
+20..35|"This is a test "
+35..42|"of the "
+42..52|"streaming "
+52..67|"chunker, which "
+67..80|"splits text; "
+80..91|"carefully! "
+91..109|"Does it work? Yes."
+## en schedule 3 text 0 index 2
+7..20|"Hello there. "
+20..35|"This is a test "
+35..42|"of the "
+42..52|"streaming "
+52..67|"chunker, which "
+67..80|"splits text; "
+80..91|"carefully! "
+91..109|"Does it work? Yes."
+## en schedule 3 text 1 index 0
+7..11|"Dr. "
+11..17|"Smith "
+17..25|"went to "
+25..36|"Washington "
+36..41|"D.C. "
+41..54|"on Jan. 5th, "
+54..68|"2024 at 10:30 "
+68..82|"a.m. and paid "
+82..99|"$1,234.56 for it."
+## en schedule 3 text 1 index 2
+7..22|"Dr. Smith went "
+22..36|"to Washington "
+36..41|"D.C. "
+41..54|"on Jan. 5th, "
+54..68|"2024 at 10:30 "
+68..82|"a.m. and paid "
+82..99|"$1,234.56 for it."
+## en schedule 3 text 2 index 0
+7..13|"First "
+13..23|"paragraph "
+23..33|"line one.\n"
+33..42|"Line two "
+42..57|"continues here "
+57..75|"without a period\n"
+75..82|"Second "
+82..92|"paragraph "
+92..105|"starts here. "
+105..114|"And ends."
+## en schedule 3 text 2 index 2
+7..13|"First "
+13..33|"paragraph line one.\n"
+33..42|"Line two "
+42..57|"continues here "
+57..75|"without a period\n"
+75..82|"Second "
+82..92|"paragraph "
+92..105|"starts here. "
+105..114|"And ends."
+## en schedule 3 text 3 index 0
+7..12|"Super"
+12..22|"califragil"
+22..37|"isticexpialidoc"
+37..52|"ious_is_a_very_"
+52..67|"long_token_with"
+67..82|"out_spaces_that"
+82..97|"_must_be_cut_so"
+97..105|"mewhere."
+## en schedule 3 text 3 index 2
+7..22|"Supercalifragil"
+22..37|"isticexpialidoc"
+37..52|"ious_is_a_very_"
+52..67|"long_token_with"
+67..82|"out_spaces_that"
+82..97|"_must_be_cut_so"
+97..105|"mewhere."
+## en schedule 3 text 4 index 0
+7..15|"Numbers "
+15..25|"1234567890"
+25..40|"1234567890 and "
+40..55|"https://example"
+55..70|".com/a/very/lon"
+70..77|"g/path?"
+77..92|"query=value&oth"
+92..108|"er=thing expand."
+## en schedule 3 text 4 index 2
+7..15|"Numbers "
+15..30|"123456789012345"
+30..40|"67890 and "
+40..55|"https://example"
+55..70|".com/a/very/lon"
+70..77|"g/path?"
+77..92|"query=value&oth"
+92..108|"er=thing expand."
+## en schedule 3 text 5 index 0
+7..18|"Zażółć "
+18..35|"gęślą jaźń. "
+35..50|"Pchnąć w tę "
+50..68|"łódź jeża lub "
+68..81|"ośm skrzyń "
+81..94|"fig, a potem "
+94..114|"iść dalej; koniec!"
+## en schedule 3 text 5 index 2
+7..35|"Zażółć gęślą jaźń. "
+35..50|"Pchnąć w tę "
+50..68|"łódź jeża lub "
+68..81|"ośm skrzyń "
+81..94|"fig, a potem "
+94..114|"iść dalej; koniec!"
+## en schedule 3 text 6 index 0
+7..10|"No "
+10..22|"punctuation "
+22..34|"at all just "
+34..48|"words flowing "
+48..62|"on and on and "
+62..77|"on without any "
+77..83|"stops "
+83..98|"whatsoever here"
+## en schedule 3 text 6 index 2
+7..22|"No punctuation "
+22..34|"at all just "
+34..48|"words flowing "
+48..62|"on and on and "
+62..77|"on without any "
+77..83|"stops "
+83..98|"whatsoever here"
+## en schedule 3 text 7 index 0
+7..14|"Short. "
+14..21|"Short. "
+21..35|"Short. Short. "
+35..49|"Short. Short. "
+49..62|"Short. Short."
+## en schedule 3 text 7 index 2
+7..21|"Short. Short. "
+21..35|"Short. Short. "
+35..49|"Short. Short. "
+49..62|"Short. Short."
+## en schedule 3 text 8 index 0
+7..15|"Wait... "
+15..22|"what?! "
+22..31|"Really?? "
+31..49|"Yes — truly — "
+49..64|"it is: \"quoted "
+64..76|"text\" (with "
+76..93|"parens) and more."
+## en schedule 3 text 8 index 2
+7..22|"Wait... what?! "
+22..31|"Really?? "
+31..49|"Yes — truly — "
+49..64|"it is: \"quoted "
+64..76|"text\" (with "
+76..93|"parens) and more."
+## en schedule 3 text 9 index 0
+10..18|"leading "
+18..31|"and trailing "
+31..40|"spaces   "
+## en schedule 3 text 9 index 2
+7..22|"   leading and "
+22..40|"trailing spaces   "
+## pl schedule 0 text 0 index 0
+7..20|"Hello there. "
+20..61|"This is a test of the streaming chunker, "
+61..109|"which splits text; carefully! Does it work? Yes."
+## pl schedule 0 text 0 index 2
+7..20|"Hello there. "
+20..61|"This is a test of the streaming chunker, "
+61..109|"which splits text; carefully! Does it work? Yes."
+## pl schedule 0 text 1 index 0
+7..49|"Dr. Smith went to Washington D.C. on Jan. "
+49..99|"5th, 2024 at 10:30 a.m. and paid $1,234.56 for it."
+## pl schedule 0 text 1 index 2
+7..49|"Dr. Smith went to Washington D.C. on Jan. "
+49..99|"5th, 2024 at 10:30 a.m. and paid $1,234.56 for it."
+## pl schedule 0 text 2 index 0
+7..33|"First paragraph line one.\n"
+33..75|"Line two continues here without a period\n\n"
+75..114|"Second paragraph starts here. And ends."
+## pl schedule 0 text 2 index 2
+7..33|"First paragraph line one.\n"
+33..75|"Line two continues here without a period\n\n"
+75..114|"Second paragraph starts here. And ends."
+## pl schedule 0 text 3 index 0
+7..57|"Supercalifragilisticexpialidocious_is_a_very_long_"
+57..105|"token_without_spaces_that_must_be_cut_somewhere."
+## pl schedule 0 text 3 index 2
+7..57|"Supercalifragilisticexpialidocious_is_a_very_long_"
+57..105|"token_without_spaces_that_must_be_cut_somewhere."
+## pl schedule 0 text 4 index 0
+7..40|"Numbers 12345678901234567890 and "
+40..77|"https://example.com/a/very/long/path?"
+77..108|"query=value&other=thing expand."
+## pl schedule 0 text 4 index 2
+7..40|"Numbers 12345678901234567890 and "
+40..77|"https://example.com/a/very/long/path?"
+77..108|"query=value&other=thing expand."
+## pl schedule 0 text 5 index 0
+7..35|"Zażółć gęślą jaźń. "
+35..86|"Pchnąć w tę łódź jeża lub ośm skrzyń fig, "
+86..114|"a potem iść dalej; koniec!"
+## pl schedule 0 text 5 index 2
+7..35|"Zażółć gęślą jaźń. "
+35..86|"Pchnąć w tę łódź jeża lub ośm skrzyń fig, "
+86..114|"a potem iść dalej; koniec!"
+## pl schedule 0 text 6 index 0
+7..55|"No punctuation at all just words flowing on and "
+55..98|"on and on without any stops whatsoever here"
+## pl schedule 0 text 6 index 2
+7..55|"No punctuation at all just words flowing on and "
+55..98|"on and on without any stops whatsoever here"
+## pl schedule 0 text 7 index 0
+7..62|"Short. Short. Short. Short. Short. Short. Short. Short."
+## pl schedule 0 text 7 index 2
+7..62|"Short. Short. Short. Short. Short. Short. Short. Short."
+## pl schedule 0 text 8 index 0
+7..31|"Wait... what?! Really?? "
+31..93|"Yes — truly — it is: \"quoted text\" (with parens) and more."
+## pl schedule 0 text 8 index 2
+7..31|"Wait... what?! Really?? "
+31..93|"Yes — truly — it is: \"quoted text\" (with parens) and more."
+## pl schedule 0 text 9 index 0
+7..40|"   leading and trailing spaces   "
+## pl schedule 0 text 9 index 2
+7..40|"   leading and trailing spaces   "
+## pl schedule 1 text 0 index 0
+7..20|"Hello there. "
+20..52|"This is a test of the streaming "
+52..109|"chunker, which splits text; carefully! Does it work? Yes."
+## pl schedule 1 text 0 index 2
+7..20|"Hello there. "
+20..52|"This is a test of the streaming "
+52..109|"chunker, which splits text; carefully! Does it work? Yes."
+## pl schedule 1 text 1 index 0
+7..11|"Dr. "
+11..49|"Smith went to Washington D.C. on Jan. "
+49..99|"5th, 2024 at 10:30 a.m. and paid $1,234.56 for it."
+## pl schedule 1 text 1 index 2
+7..11|"Dr. "
+11..49|"Smith went to Washington D.C. on Jan. "
+49..99|"5th, 2024 at 10:30 a.m. and paid $1,234.56 for it."
+## pl schedule 1 text 2 index 0
+7..33|"First paragraph line one.\n"
+33..75|"Line two continues here without a period\n\n"
+75..114|"Second paragraph starts here. And ends."
+## pl schedule 1 text 2 index 2
+7..33|"First paragraph line one.\n"
+33..75|"Line two continues here without a period\n\n"
+75..114|"Second paragraph starts here. And ends."
+## pl schedule 1 text 3 index 0
+7..27|"Supercalifragilistic"
+27..67|"expialidocious_is_a_very_long_token_with"
+67..105|"out_spaces_that_must_be_cut_somewhere."
+## pl schedule 1 text 3 index 2
+7..47|"Supercalifragilisticexpialidocious_is_a_"
+47..105|"very_long_token_without_spaces_that_must_be_cut_somewhere."
+## pl schedule 1 text 4 index 0
+7..15|"Numbers "
+15..40|"12345678901234567890 and "
+40..77|"https://example.com/a/very/long/path?"
+77..108|"query=value&other=thing expand."
+## pl schedule 1 text 4 index 2
+7..40|"Numbers 12345678901234567890 and "
+40..77|"https://example.com/a/very/long/path?"
+77..108|"query=value&other=thing expand."
+## pl schedule 1 text 5 index 0
+7..35|"Zażółć gęślą jaźń. "
+35..81|"Pchnąć w tę łódź jeża lub ośm skrzyń "
+81..114|"fig, a potem iść dalej; koniec!"
+## pl schedule 1 text 5 index 2
+7..35|"Zażółć gęślą jaźń. "
+35..81|"Pchnąć w tę łódź jeża lub ośm skrzyń "
+81..114|"fig, a potem iść dalej; koniec!"
+## pl schedule 1 text 6 index 0
+7..25|"No punctuation at "
+25..65|"all just words flowing on and on and on "
+65..98|"without any stops whatsoever here"
+## pl schedule 1 text 6 index 2
+7..40|"No punctuation at all just words "
+40..98|"flowing on and on and on without any stops whatsoever here"
+## pl schedule 1 text 7 index 0
+7..21|"Short. Short. "
+21..62|"Short. Short. Short. Short. Short. Short."
+## pl schedule 1 text 7 index 2
+7..62|"Short. Short. Short. Short. Short. Short. Short. Short."
+## pl schedule 1 text 8 index 0
+7..22|"Wait... what?! "
+22..31|"Really?? "
+31..93|"Yes — truly — it is: \"quoted text\" (with parens) and more."
+## pl schedule 1 text 8 index 2
+7..31|"Wait... what?! Really?? "
+31..93|"Yes — truly — it is: \"quoted text\" (with parens) and more."
+## pl schedule 1 text 9 index 0
+7..40|"   leading and trailing spaces   "
+## pl schedule 1 text 9 index 2
+7..40|"   leading and trailing spaces   "
+## pl schedule 2 text 0 index 0
+7..109|"Hello there. This is a test of the streaming chunker, which splits text; carefully! Does it work? Yes."
+## pl schedule 2 text 0 index 2
+7..109|"Hello there. This is a test of the streaming chunker, which splits text; carefully! Does it work? Yes."
+## pl schedule 2 text 1 index 0
+7..99|"Dr. Smith went to Washington D.C. on Jan. 5th, 2024 at 10:30 a.m. and paid $1,234.56 for it."
+## pl schedule 2 text 1 index 2
+7..99|"Dr. Smith went to Washington D.C. on Jan. 5th, 2024 at 10:30 a.m. and paid $1,234.56 for it."
+## pl schedule 2 text 2 index 0
+7..114|"First paragraph line one.\nLine two continues here without a period\n\nSecond paragraph starts here. And ends."
+## pl schedule 2 text 2 index 2
+7..114|"First paragraph line one.\nLine two continues here without a period\n\nSecond paragraph starts here. And ends."
+## pl schedule 2 text 3 index 0
+7..105|"Supercalifragilisticexpialidocious_is_a_very_long_token_without_spaces_that_must_be_cut_somewhere."
+## pl schedule 2 text 3 index 2
+7..105|"Supercalifragilisticexpialidocious_is_a_very_long_token_without_spaces_that_must_be_cut_somewhere."
+## pl schedule 2 text 4 index 0
+7..108|"Numbers 12345678901234567890 and https://example.com/a/very/long/path?query=value&other=thing expand."
+## pl schedule 2 text 4 index 2
+7..108|"Numbers 12345678901234567890 and https://example.com/a/very/long/path?query=value&other=thing expand."
+## pl schedule 2 text 5 index 0
+7..114|"Zażółć gęślą jaźń. Pchnąć w tę łódź jeża lub ośm skrzyń fig, a potem iść dalej; koniec!"
+## pl schedule 2 text 5 index 2
+7..114|"Zażółć gęślą jaźń. Pchnąć w tę łódź jeża lub ośm skrzyń fig, a potem iść dalej; koniec!"
+## pl schedule 2 text 6 index 0
+7..98|"No punctuation at all just words flowing on and on and on without any stops whatsoever here"
+## pl schedule 2 text 6 index 2
+7..98|"No punctuation at all just words flowing on and on and on without any stops whatsoever here"
+## pl schedule 2 text 7 index 0
+7..62|"Short. Short. Short. Short. Short. Short. Short. Short."
+## pl schedule 2 text 7 index 2
+7..62|"Short. Short. Short. Short. Short. Short. Short. Short."
+## pl schedule 2 text 8 index 0
+7..93|"Wait... what?! Really?? Yes — truly — it is: \"quoted text\" (with parens) and more."
+## pl schedule 2 text 8 index 2
+7..93|"Wait... what?! Really?? Yes — truly — it is: \"quoted text\" (with parens) and more."
+## pl schedule 2 text 9 index 0
+7..40|"   leading and trailing spaces   "
+## pl schedule 2 text 9 index 2
+7..40|"   leading and trailing spaces   "
+## pl schedule 3 text 0 index 0
+7..13|"Hello "
+13..20|"there. "
+20..35|"This is a test "
+35..42|"of the "
+42..52|"streaming "
+52..67|"chunker, which "
+67..80|"splits text; "
+80..91|"carefully! "
+91..109|"Does it work? Yes."
+## pl schedule 3 text 0 index 2
+7..20|"Hello there. "
+20..35|"This is a test "
+35..42|"of the "
+42..52|"streaming "
+52..67|"chunker, which "
+67..80|"splits text; "
+80..91|"carefully! "
+91..109|"Does it work? Yes."
+## pl schedule 3 text 1 index 0
+7..11|"Dr. "
+11..17|"Smith "
+17..25|"went to "
+25..36|"Washington "
+36..49|"D.C. on Jan. "
+49..62|"5th, 2024 at "
+62..77|"10:30 a.m. and "
+77..92|"paid $1,234.56 "
+92..99|"for it."
+## pl schedule 3 text 1 index 2
+7..11|"Dr. "
+11..25|"Smith went to "
+25..36|"Washington "
+36..49|"D.C. on Jan. "
+49..62|"5th, 2024 at "
+62..77|"10:30 a.m. and "
+77..92|"paid $1,234.56 "
+92..99|"for it."
+## pl schedule 3 text 2 index 0
+7..13|"First "
+13..23|"paragraph "
+23..33|"line one.\n"
+33..42|"Line two "
+42..57|"continues here "
+57..75|"without a period\n"
+75..82|"Second "
+82..92|"paragraph "
+92..105|"starts here. "
+105..114|"And ends."
+## pl schedule 3 text 2 index 2
+7..13|"First "
+13..33|"paragraph line one.\n"
+33..42|"Line two "
+42..57|"continues here "
+57..75|"without a period\n"
+75..82|"Second "
+82..92|"paragraph "
+92..105|"starts here. "
+105..114|"And ends."
+## pl schedule 3 text 3 index 0
+7..12|"Super"
+12..22|"califragil"
+22..37|"isticexpialidoc"
+37..52|"ious_is_a_very_"
+52..67|"long_token_with"
+67..82|"out_spaces_that"
+82..97|"_must_be_cut_so"
+97..105|"mewhere."
+## pl schedule 3 text 3 index 2
+7..22|"Supercalifragil"
+22..37|"isticexpialidoc"
+37..52|"ious_is_a_very_"
+52..67|"long_token_with"
+67..82|"out_spaces_that"
+82..97|"_must_be_cut_so"
+97..105|"mewhere."
+## pl schedule 3 text 4 index 0
+7..15|"Numbers "
+15..25|"1234567890"
+25..40|"1234567890 and "
+40..55|"https://example"
+55..70|".com/a/very/lon"
+70..77|"g/path?"
+77..92|"query=value&oth"
+92..108|"er=thing expand."
+## pl schedule 3 text 4 index 2
+7..15|"Numbers "
+15..30|"123456789012345"
+30..40|"67890 and "
+40..55|"https://example"
+55..70|".com/a/very/lon"
+70..77|"g/path?"
+77..92|"query=value&oth"
+92..108|"er=thing expand."
+## pl schedule 3 text 5 index 0
+7..18|"Zażółć "
+18..35|"gęślą jaźń. "
+35..50|"Pchnąć w tę "
+50..68|"łódź jeża lub "
+68..81|"ośm skrzyń "
+81..94|"fig, a potem "
+94..114|"iść dalej; koniec!"
+## pl schedule 3 text 5 index 2
+7..35|"Zażółć gęślą jaźń. "
+35..50|"Pchnąć w tę "
+50..68|"łódź jeża lub "
+68..81|"ośm skrzyń "
+81..94|"fig, a potem "
+94..114|"iść dalej; koniec!"
+## pl schedule 3 text 6 index 0
+7..10|"No "
+10..22|"punctuation "
+22..34|"at all just "
+34..48|"words flowing "
+48..62|"on and on and "
+62..77|"on without any "
+77..83|"stops "
+83..98|"whatsoever here"
+## pl schedule 3 text 6 index 2
+7..22|"No punctuation "
+22..34|"at all just "
+34..48|"words flowing "
+48..62|"on and on and "
+62..77|"on without any "
+77..83|"stops "
+83..98|"whatsoever here"
+## pl schedule 3 text 7 index 0
+7..14|"Short. "
+14..21|"Short. "
+21..35|"Short. Short. "
+35..49|"Short. Short. "
+49..62|"Short. Short."
+## pl schedule 3 text 7 index 2
+7..21|"Short. Short. "
+21..35|"Short. Short. "
+35..49|"Short. Short. "
+49..62|"Short. Short."
+## pl schedule 3 text 8 index 0
+7..15|"Wait... "
+15..22|"what?! "
+22..31|"Really?? "
+31..49|"Yes — truly — "
+49..64|"it is: \"quoted "
+64..76|"text\" (with "
+76..93|"parens) and more."
+## pl schedule 3 text 8 index 2
+7..22|"Wait... what?! "
+22..31|"Really?? "
+31..49|"Yes — truly — "
+49..64|"it is: \"quoted "
+64..76|"text\" (with "
+76..93|"parens) and more."
+## pl schedule 3 text 9 index 0
+10..18|"leading "
+18..31|"and trailing "
+31..40|"spaces   "
+## pl schedule 3 text 9 index 2
+7..22|"   leading and "
+22..40|"trailing spaces   "

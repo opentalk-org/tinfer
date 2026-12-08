@@ -1,14 +1,12 @@
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator, Mapping
-from contextlib import contextmanager
+from collections.abc import Iterable, Mapping
 from dataclasses import asdict, is_dataclass
 from enum import Enum
 from hashlib import sha256
 import json
 import os
 from pathlib import Path
-import shutil
 import struct
 from typing import Any
 from uuid import uuid4
@@ -93,23 +91,6 @@ def write_manifest(
     temporary = root / f".model.toml.{uuid4().hex}"
     temporary.write_text(content, encoding="utf-8")
     os.replace(temporary, destination)
-
-
-@contextmanager
-def stage_output(destination: Path, force: bool) -> Iterator[Path]:
-    if destination.exists() and not force:
-        raise FileExistsError(f"target already exists: {destination}")
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    staging = destination.parent / f".{destination.name}.{uuid4().hex}.staging"
-    staging.mkdir()
-    try:
-        yield staging
-        if destination.exists():
-            shutil.rmtree(destination)
-        os.replace(staging, destination)
-    finally:
-        if staging.exists():
-            shutil.rmtree(staging)
 
 
 def _canonical(value: Any) -> Any:

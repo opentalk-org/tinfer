@@ -38,6 +38,12 @@ element this server does not render fails `UNIMPLEMENTED` at its start tag, nami
 | `voice name` | A `Config.speakers` alias or `tinfer/<voice id>` |
 | `lang xml:lang` | Matched case-insensitively; a model language without a region (`pl`) serves every region of it (`pl-PL`) |
 | `break time` | Exact silence on the utterance clock, at most 30 s (longer fails `UNIMPLEMENTED`) |
+| `break strength` | Silence of x-weak 100, weak 200, medium 400, strong 700, x-strong 1000 ms; `none` adds no pause; a `break` with neither is strong; `time` wins |
+| `prosody rate` | Scales the predicted durations; nested rates multiply |
+| `prosody pitch` | Shifts the predicted F0 by semitones; nested shifts add |
+| `prosody volume` | Gain in dB on the audio; `silent` keeps the timing |
+| `prosody duration` | The span renders as one unit fitted to the duration in whole 25 ms frames; a `tolerance` it cannot meet fails |
+| `voice tts:stability` | Blends each unit's style with the previous unit's, as the HTTP `stability` setting does |
 | `mark name` | Always reported as a `mark` annotation |
 | `sub alias` | The alias is spoken; its annotations map to the replaced text; an empty alias is silent |
 | `tts:turn speaker` | Speaks with the speaker's voice and restores the previous voice after the turn |
@@ -46,8 +52,7 @@ element this server does not render fails `UNIMPLEMENTED` at its start tag, nami
 This frontend only translates SSML into engine input; the engine decides what renders, from
 the features the model declares and those the engine renders for any model, and
 `GetCapabilities` lists the result. With the current models, these are not rendered
-(`UNIMPLEMENTED`): `prosody`, `emphasis`, `say-as`, `phoneme`, `lexicon`,
-`lookup`, `audio`, `break strength` and a `break` without `time`, `voice tts:stability`,
+(`UNIMPLEMENTED`): `emphasis`, `say-as`, `phoneme`, `lexicon`, `lookup`, `audio`,
 `voice` inside `tts:turn`, `tts:style`, `tts:normalize`, `tts:do`, `tts:options`,
 `tts:native`, and `xml:lang="und"`, because no model detects language.
 

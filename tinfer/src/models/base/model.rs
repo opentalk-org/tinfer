@@ -1,3 +1,7 @@
+use std::ops::Range;
+use std::time::Duration;
+
+use crate::text::Boundary;
 use crate::{Alignment, AlignmentType, ModelInfo, Result};
 
 /// How the engine hands committed text to a model.
@@ -18,18 +22,62 @@ pub struct SessionSpec<'a> {
 }
 
 /// Resolved delivery for a unit. The engine validates voice and language before delivery.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Scope {
     pub voice: String,
     pub language: String,
+    pub controls: Controls,
+    /// Linear gain the engine applies to the unit's audio; zero is silent with unchanged timing.
+    pub gain: f64,
 }
 
-/// Committed text for one stream. Ids increase per stream; alignment byte spans are relative to `text`.
+/// How a unit is said, from the markup enclosing it. A control the model does not declare is
+/// rejected before it reaches a unit, so it stays at its neutral value.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Controls {
+    /// Speaking rate as a multiple of the model's own.
+    pub rate: f64,
+    /// Pitch shift in semitones.
+    pub pitch: f64,
+    /// The length the unit's audio is fitted to.
+    pub duration: Option<Duration>,
+    /// How far the fitted length may miss `duration`; absent makes it a soft target.
+    pub tolerance: Option<Duration>,
+    /// Delivery consistency in [0, 1]; absent leaves the model's setting.
+    pub stability: Option<f64>,
+}
+
+impl Controls {
+    pub const NEUTRAL: Self = Self { rate: 1.0, pitch: 0.0, duration: None, tolerance: None, stability: None };
+}
+
+/// One of a model's own symbols in a unit, as its `tokenize` produced it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Token {
+    /// The model's symbol id.
+    pub id: u32,
+    /// The byte span of the text this token renders; the tokens of one word share its span.
+    pub source: Range<usize>,
+    /// The break before this token, where the engine prefers to cut text that does not fit.
+    pub boundary: Boundary,
+}
+
+/// Committed text of one stream, to convert into the model's tokens.
+pub struct TokenizeInput<'a> {
+    pub stream: u64,
+    pub text: &'a str,
+    pub scope: &'a Scope,
+}
+
+/// Committed text for one stream, already in the model's tokens and within `max_tokens`.
+/// Ids increase per stream; token sources and alignment byte spans are relative to `text`.
 #[derive(Clone, Debug)]
 pub struct Unit {
     pub id: u64,
     pub text: String,
     pub scope: Scope,
+    /// Never empty: text without tokens renders nothing and never reaches the model.
+    pub tokens: Vec<Token>,
 }
 
 pub struct StepInput {
@@ -68,6 +116,14 @@ pub trait Model: Send + Sync {
     fn sample_rate(&self) -> u32;
     fn text_input(&self) -> TextInput;
     fn open(&self, stream: u64, spec: &SessionSpec) -> Result<()>;
+    /// Converts committed text to the model's tokens, once per text, with the open stream's
+    /// settings; one result per input, in order. Called beside `step`, never inside it.
+    fn tokenize(&self, inputs: &[TokenizeInput]) -> Vec<Result<Vec<Token>>>;
+    /// The most tokens one unit may hold: the engine cuts longer text into several units.
+    fn max_tokens(&self) -> usize;
+    /// How many more units the model can start now. The engine starts no more per step, so a
+    /// step never runs out of model resources.
+    fn capacity(&self) -> usize;
     /// Renders the next part of each stream. Every stream in `batch` has a unit that is
     /// unfinished, either received earlier or in this input. With `end_of_input` set, a
     /// model must not answer `NeedsInput`.

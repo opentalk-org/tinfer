@@ -586,14 +586,21 @@ fn align_chunk(phonemizer: &dyn Phonemizer, chunk: &str) -> (Vec<String>, Vec<St
         return (vec![chunk.to_owned()], vec![String::new()]);
     }
 
-    let chunk_phon = match phonemizer.text_to_phonemes(chunk) {
-        Ok(value) => value,
-        Err(err) => {
-            eprintln!("ERROR espeak_align_chunk_phonemize_failed text={chunk:?} error={err}");
-            String::new()
+    // The chunk and every word n-gram the transitions need, phonemized each on its own in one
+    // round trip.
+    let mut texts = vec![chunk.to_owned()];
+    for i in 0..words.len() {
+        for gram_len in 1..=3.min(words.len() - i) {
+            texts.push(join_words(&words, i, gram_len));
         }
-    };
-    let mut phoneme_cache: HashMap<String, String> = HashMap::new();
+    }
+    let phonemes = phonemizer.texts_to_phonemes(&texts).unwrap_or_else(|err| {
+        eprintln!("ERROR espeak_align_chunk_phonemize_failed text={chunk:?} error={err}");
+        vec![String::new(); texts.len()]
+    });
+    let mut phonemes = texts.into_iter().zip(phonemes);
+    let chunk_phon = phonemes.next().expect("the chunk is first").1;
+    let mut phoneme_cache: HashMap<String, String> = phonemes.collect();
     let trans = build_transitions(&words, phonemizer, &mut phoneme_cache);
     let path = beam_search_chunk(&words, &chunk_phon, &trans, BEAM_WIDTH);
 
@@ -674,15 +681,6 @@ fn assemble_tokens_and_phonemes(
     }
 
     (tokens_out, phonemes_out)
-}
-
-pub fn align_text(
-    phonemizer: &dyn Phonemizer,
-    text: &str,
-    punctuation: &str,
-    split_by_punctuation: impl Fn(&str, &str) -> (Vec<String>, Vec<(i32, String)>),
-) -> (Vec<String>, Vec<String>) {
-    align_text_with_threads(phonemizer, text, punctuation, split_by_punctuation, 1)
 }
 
 pub fn align_text_with_threads(

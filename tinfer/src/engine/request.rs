@@ -5,8 +5,9 @@ use std::time::{Duration, Instant};
 use crossbeam_channel::Sender;
 
 use super::engine::Delivery;
-use super::input::Opened;
+use super::input::{Opened, Timed};
 use super::registry::EntryId;
+use super::segment::PreparedUnit;
 use super::text_map::TextMap;
 use super::timeline::Barrier;
 use crate::markup::Resolution;
@@ -18,6 +19,8 @@ use crate::{Result, StreamParams};
 pub(crate) struct Rendering {
     pub id: u64,
     pub source: Range<usize>,
+    /// The scope's gain, applied to the unit's audio.
+    pub gain: f64,
 }
 
 /// One stream's input and delivery state, owned by the coordinator thread.
@@ -31,6 +34,8 @@ pub(crate) struct Request {
     /// The scope of text pushed next, after every queued barrier.
     pub input_scope: Scope,
     pub opened: Vec<Opened>,
+    /// The open duration-controlled span, whose text commits only once it closes.
+    pub timed: Option<Timed>,
     pub sample_rate: u32,
     pub params: StreamParams,
     /// The text to render; barrier positions are byte offsets into it.
@@ -41,8 +46,10 @@ pub(crate) struct Request {
     /// Bytes of `text` already handed to the model.
     pub committed: usize,
     pub events: VecDeque<(usize, Barrier)>,
-    /// Units handed to the model; also the next unit id and the chunk length schedule index.
+    /// Units handed to the model; also the next unit id.
     pub text_index: u64,
+    /// Chunks committed so far: the chunk length schedule index of the next chunk.
+    pub chunk_index: usize,
     pub output_index: u64,
     /// Utterance clock in model samples, including inserted silence.
     pub samples: u64,
@@ -61,7 +68,12 @@ pub(crate) struct Request {
     pub cancelled: bool,
     pub deadline: Option<Instant>,
     pub batch_at: Option<Instant>,
-    pub prepared: VecDeque<PreparedChunk>,
+    /// Committed chunks waiting for the model's tokens; empty between dispatches.
+    pub chunks: Vec<PreparedChunk>,
+    /// `chunks` are with the tokenizer; nothing more commits until their tokens return.
+    pub tokenizing: bool,
+    /// Tokenized units waiting for delivery, each within the model's token limit.
+    pub prepared: VecDeque<PreparedUnit>,
     pub rendering: VecDeque<Rendering>,
     pub created_at: Instant,
     pub start_time: Option<Instant>,
@@ -89,6 +101,7 @@ impl Request {
             resolution,
             input_scope: scope.clone(),
             opened: Vec::new(),
+            timed: None,
             scope,
             sample_rate,
             params,
@@ -98,6 +111,7 @@ impl Request {
             committed: 0,
             events: VecDeque::new(),
             text_index: 0,
+            chunk_index: 0,
             output_index: 0,
             samples: 0,
             in_flight: false,
@@ -110,6 +124,8 @@ impl Request {
             cancelled: false,
             deadline: None,
             batch_at: None,
+            chunks: Vec::new(),
+            tokenizing: false,
             prepared: VecDeque::new(),
             rendering: VecDeque::new(),
             created_at: Instant::now(),
@@ -163,24 +179,31 @@ impl Request {
         self.prepared.is_empty() && self.run_drained() && (self.input_ended || !self.events.is_empty())
     }
 
-    /// Emits reached events, commits pending text when its trigger fires and reports whether
-    /// the stream has work for the model.
-    pub fn plan(&mut self, now: Instant, batch_wait: Duration) -> Result<bool> {
+    /// Emits reached events and commits pending text into `chunks` when its trigger fires.
+    pub fn plan(&mut self, now: Instant) -> Result<()> {
         if self.cancelled || self.in_flight {
-            return Ok(false);
+            return Ok(());
         }
+        self.pass_silent();
         self.emit_events();
         let can_commit = match self.text_input {
             TextInput::Sentences => self.prepared.is_empty() && self.rendering.is_empty(),
             TextInput::Incremental => self.prepared.is_empty(),
-        };
+        } && !self.tokenizing;
         if can_commit {
-            self.commit(now, batch_wait)?;
+            self.commit(now)?;
         }
-        Ok(self.deliverable() || (!self.rendering.is_empty() && (!self.waiting || self.end_of_input())))
+        Ok(())
     }
 
-    fn commit(&mut self, now: Instant, batch_wait: Duration) -> Result<()> {
+    /// Whether the stream has work for the model, once its committed chunks are tokenized.
+    pub fn ready(&self) -> bool {
+        !self.cancelled
+            && !self.in_flight
+            && (self.deliverable() || (!self.rendering.is_empty() && (!self.waiting || self.end_of_input())))
+    }
+
+    fn commit(&mut self, now: Instant) -> Result<()> {
         let expired = self.deadline.is_some_and(|deadline| deadline <= now);
         if self.run_drained() {
             if self.forced || expired {
@@ -195,7 +218,7 @@ impl Request {
         let limit = self.limit();
         let pending = &self.text[self.committed..limit];
         let schedule = &self.params.chunk_length_schedule;
-        let index = self.text_index as usize;
+        let index = self.chunk_index;
         let trigger = schedule[index.min(schedule.len() - 1)];
         // Text before an event is complete: the event cannot take effect until it renders.
         let ended = self.forced || expired || !self.events.is_empty();
@@ -204,12 +227,24 @@ impl Request {
         }
         self.forced = false;
         self.input_ended = ended;
-        self.prepared = match self.text_input {
-            TextInput::Sentences => self.chunker.prepare(pending, self.committed, index, schedule)?.into(),
-            TextInput::Incremental => VecDeque::from([PreparedChunk { text: pending.to_owned(), source: self.committed..limit }]),
+        self.chunks = match (self.text_input, self.scope.controls.duration) {
+            (TextInput::Sentences, None) => self.chunker.prepare(pending, self.committed, index, schedule)?,
+            // A duration is fitted to the whole span, so its text stays one chunk.
+            (TextInput::Sentences, Some(_)) | (TextInput::Incremental, _) => {
+                vec![PreparedChunk { text: pending.to_owned(), source: self.committed..limit }]
+            }
         };
-        self.batch_at = Some(now + batch_wait);
+        self.chunk_index += self.chunks.len();
         Ok(())
+    }
+
+    /// Units the stream's next step hands the model: a sentence model takes one at a time.
+    pub fn starting_units(&self) -> usize {
+        match (self.deliverable(), self.text_input) {
+            (false, _) => 0,
+            (true, TextInput::Sentences) => 1,
+            (true, TextInput::Incremental) => self.prepared.iter().filter(|unit| !unit.tokens.is_empty()).count(),
+        }
     }
 
     fn deliverable(&self) -> bool {
@@ -223,12 +258,15 @@ impl Request {
     pub fn step(&mut self, now: Instant) -> StepInput {
         let mut units = Vec::new();
         while self.deliverable() {
-            let chunk = self.prepared.pop_front().expect("deliverable request has prepared text");
-            self.committed = chunk.source.end;
+            let unit = self.prepared.pop_front().expect("deliverable request has prepared text");
+            self.committed = unit.source.end;
+            if unit.tokens.is_empty() {
+                continue;
+            }
             let id = self.text_index;
             self.text_index += 1;
-            self.rendering.push_back(Rendering { id, source: chunk.source });
-            units.push(Unit { id, text: chunk.text, scope: self.scope.clone() });
+            self.rendering.push_back(Rendering { id, source: unit.source, gain: self.scope.gain });
+            units.push(Unit { id, text: unit.text, scope: self.scope.clone(), tokens: unit.tokens });
         }
         if !units.is_empty() {
             self.start_time = Some(now);

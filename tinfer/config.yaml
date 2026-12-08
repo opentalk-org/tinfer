@@ -34,10 +34,10 @@ admin:
 models:
   - id: magda
     model: styletts2
-    path: artifacts/models/magda_rust
-    backend: onnx
-    device: cpu
-    max_batch: 4
+    path: artifacts/models/magda
+    device: cuda:0
+    max_batch: 16
+    max_streams: 256
     settings:
       use_diffusion: true
       diffusion_steps: 5

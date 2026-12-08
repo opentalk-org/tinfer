@@ -22,7 +22,7 @@ async fn unsupported_and_invalid_requests_fail_before_generation() {
         (pb::Config { required_features: vec!["tts.style".into()], ..config() }, hello.clone(), Code::Unimplemented),
         (config(), document("<prosody rate=\"80%\">x</prosody>"), Code::Unimplemented),
         (config(), document("<prosody rate=\"fast\">x</prosody>"), Code::InvalidArgument),
-        (config(), document("<break strength=\"weak\"/>"), Code::Unimplemented),
+        (config(), document("<emphasis>x</emphasis>"), Code::Unimplemented),
         (config(), document("<break strength=\"loud\"/>"), Code::InvalidArgument),
         (config(), document("<break time=\"31s\"/>"), Code::Unimplemented),
         (config(), document("<tts:pause min=\"1s\" max=\"30001ms\"/>"), Code::Unimplemented),

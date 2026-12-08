@@ -3,16 +3,17 @@ title: Quickstart
 description: Run the Rust server with an exported StyleTTS2 model.
 ---
 
-Enter the development environment and run the CPU backend:
+StyleTTS2 needs an NVIDIA GPU (Ampere or newer) and its driver. Enter the CUDA development
+environment and run the server:
 
 ```bash
-nix develop
-cargo run --manifest-path tinfer/Cargo.toml --features onnx -- tinfer/config.yaml
+nix develop .#cuda
+cargo run --release --manifest-path tinfer/Cargo.toml --features cuda -- tinfer/config.yaml
 ```
 
-Set the model path in the YAML file to an exported model directory, its backend to `onnx`,
-and its device to `cpu`. Configure its model ID and explicit synthesis settings.
-An export contains `model.toml`, `voices/*.tinf`, and `onnx/cpu/{A,BC}.{onnx,tinf}`.
+Set the model path in the YAML file to an exported model directory and its device to `cuda:N`
+or `auto`. Configure its model ID and explicit synthesis settings.
+An export contains `model.toml`, `voices/*.tinf`, and `native/weights.safetensors`.
 
 ```bash
 curl -H 'Content-Type: application/json' \

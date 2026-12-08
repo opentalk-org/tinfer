@@ -7,8 +7,8 @@ The YAML maps to Rust `Config` and includes `engine`, `defaults`, `grpc`, `web`,
 
 `engine` defines queue capacity and batch wait. `defaults` defines text chunk schedules,
 text timeout, and alignment. Server sections define addresses and transport settings.
-Each model supplies ID, model type, export path, backend, device, maximum batch size,
-and explicit model settings.
+Each model supplies ID, model type, export path, device, maximum batch size, maximum
+concurrent streams, and explicit model settings.
 
 `admin` serves model lifecycle endpoints on a separate address: `GET /admin/models`,
 `POST /admin/models` with a model configuration body, `GET` and `DELETE /admin/models/{id}`,
@@ -18,6 +18,6 @@ stop new streams on the old instance and wait up to `drain_timeout_ms` (overrida
 the new instance first, so it briefly needs memory for both. The endpoints have no
 authentication; bind them to a private address.
 
-Backend choices are `onnx` and `tensorrt`; devices are `cpu`, `cuda:N`, and `auto`.
-TensorRT requires CUDA. Build features are `onnx`, `onnx-cuda`, and `tensorrt`.
+Devices are `cpu`, `cuda:N`, and `auto`; StyleTTS2 runs only on CUDA and needs the `cuda`
+build feature.
 Use `tinfer/config.yaml` as the configuration example.

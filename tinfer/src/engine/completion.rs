@@ -40,11 +40,11 @@ fn settle<'a>(requests: &'a mut [Request], call: &Call, stream: u64) -> Option<&
 
 fn apply(request: &mut Request, output: StepOutput) -> Result<()> {
     if !output.audio.is_empty() {
-        let source = request
+        let (source, gain) = request
             .rendering
             .iter()
             .find(|rendering| rendering.id == output.unit)
-            .map(|rendering| rendering.source.clone())
+            .map(|rendering| (rendering.source.clone(), rendering.gain as f32))
             .ok_or_else(|| Error::Inference(format!("model rendered unknown unit {}", output.unit)))?;
         let alignment = output.alignment.map(|mut alignment| {
             for item in &mut alignment.items {
@@ -52,7 +52,8 @@ fn apply(request: &mut Request, output: StepOutput) -> Result<()> {
             }
             alignment
         });
-        request.emit_audio(output.audio, source, alignment);
+        let audio = output.audio.into_iter().map(|sample| sample * gain).collect();
+        request.emit_audio(audio, source, alignment);
     }
     match output.progress {
         Progress::Rendering => {}

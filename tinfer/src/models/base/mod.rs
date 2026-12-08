@@ -1,4 +1,3 @@
 mod model;
-pub(crate) mod native;
 
-pub use model::{Model, Progress, Scope, SessionSpec, StepInput, StepOutput, TextInput, Unit};
+pub use model::{Controls, Model, Progress, Scope, SessionSpec, StepInput, StepOutput, TextInput, Token, TokenizeInput, Unit};

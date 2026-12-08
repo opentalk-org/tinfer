@@ -19,7 +19,10 @@ def stft20(source: torch.Tensor, window: torch.Tensor) -> tuple[torch.Tensor, to
     filters = torch.cat((torch.cos(angle) * window, -torch.sin(angle) * window))
     transformed = F.conv1d(samples, filters.unsqueeze(1), stride=5)
     real = transformed[:, :11]
-    imaginary = transformed[:, 11:]
+    # The DC and Nyquist bins of a real signal are real. torch.stft, which the model was trained
+    # on, gives them an exact zero imaginary part, so their phase is 0 or +π. The filters' sine
+    # rounding would otherwise leave noise whose sign flips the Nyquist phase between ±π.
+    imaginary = transformed[:, 11:] * torch.tensor([0.0] + [1.0] * 9 + [0.0], device=device, dtype=dtype).view(1, 11, 1)
     magnitude = torch.sqrt(real.square() + imaginary.square())
     return magnitude, torch.atan2(imaginary, real)
 
@@ -36,7 +39,7 @@ def _irfft20_basis(device: torch.device, dtype: torch.dtype) -> tuple[torch.Tens
     return cos_basis, sin_basis
 
 
-def onnx_istft20_inverse(
+def istft20_inverse(
     magnitude: torch.Tensor,
     phase: torch.Tensor,
     window: torch.Tensor,
@@ -44,7 +47,7 @@ def onnx_istft20_inverse(
     hop_length: int = 5,
 ) -> torch.Tensor:
     if magnitude.shape[1] != 11 or phase.shape[1] != 11:
-        raise ValueError("onnx_istft20_inverse expects 11 frequency bins for n_fft=20")
+        raise ValueError("istft20_inverse expects 11 frequency bins for n_fft=20")
 
     dtype = magnitude.dtype
     device = magnitude.device

@@ -2,6 +2,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
+use axum::serve::ListenerExt;
 use tokio::sync::{Mutex, watch};
 
 use super::super::health::{HealthState, ServingState};
@@ -44,6 +45,11 @@ impl WebServer {
         let (finished, done) = watch::channel(false);
         let app = super::router(self.engine.clone(), self.health.clone(), self.config.settings.clone());
         let task = tokio::spawn(async move {
+            // Audio goes out in small frames as it renders: Nagle's algorithm would hold each one
+            // for the client's delayed ACK, up to 40 ms. Without the option a socket still works.
+            let listener = listener.tap_io(|stream| {
+                let _ = stream.set_nodelay(true);
+            });
             let result = axum::serve(listener, app)
                 .with_graceful_shutdown(async move { while !*stop.borrow() && stop.changed().await.is_ok() {} })
                 .await;

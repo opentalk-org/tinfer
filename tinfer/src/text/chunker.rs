@@ -2,6 +2,7 @@ use std::ops::Range;
 
 use pysbd::{Options, Segmenter};
 
+use super::boundary::{CLAUSE_END, SENTENCE_END};
 use crate::{Error, Result};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -109,8 +110,8 @@ impl Separator {
         match self {
             Self::DoubleNewline => split_literal(text, "\n\n"),
             Self::Newline => split_literal(text, "\n"),
-            Self::Sentence => split_after(text, ".!?"),
-            Self::Clause => split_after(text, ",;"),
+            Self::Sentence => split_after(text, SENTENCE_END),
+            Self::Clause => split_after(text, CLAUSE_END),
             Self::Space => split_words(text),
         }
     }

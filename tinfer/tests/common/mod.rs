@@ -1,18 +1,16 @@
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::Path;
 
-use tinfer::{
-    AdminSettings, AlignmentType, Backend, Config, Device, EngineSettings, GrpcSettings, ModelConfig, SynthesisSettings, WebSettings,
-};
+use tinfer::{AdminSettings, AlignmentType, Config, Device, EngineSettings, GrpcSettings, ModelConfig, SynthesisSettings, WebSettings};
 
 pub fn stub_model() -> ModelConfig {
     ModelConfig {
         id: "stub".into(),
         model: "stub".into(),
         path: Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/artifacts/stub"),
-        backend: Backend::Onnx,
         device: Device::Cpu,
         max_batch: 4,
+        max_streams: 64,
         settings: serde_json::json!({}),
     }
 }

@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, unbounded};
 
-use super::caller;
+use super::caller::Workers;
 use super::engine::{Delivery, Instance, InstanceInfo, InstanceState, Message};
 use super::lifecycle::{self, Drain};
 use super::registry::{EntryId, Registry};
@@ -10,7 +10,7 @@ use super::request::Request;
 use super::scheduler::{close_session, dispatch, find_request, next_wait};
 use super::timeline::Barrier;
 use crate::markup::{Input, Resolution};
-use crate::models::{Scope, SessionSpec};
+use crate::models::{Controls, Scope, SessionSpec};
 use crate::{Error, Result, StreamParams};
 
 /// Everything the coordinator thread owns.
@@ -21,17 +21,19 @@ struct State {
     next_id: u64,
     /// Handed to each instance's step loop for its completions.
     tx: Sender<Message>,
+    /// How long a stream ready to start waits for others to batch with.
+    batch_wait: Duration,
 }
 
 impl State {
     fn add(&mut self, instance: Instance) -> EntryId {
-        let (work, join) = caller::spawn(self.tx.clone());
-        self.registry.add(instance.model, instance.config, work, join)
+        let workers = Workers::spawn(instance.model.clone(), self.tx.clone());
+        self.registry.add(instance.model, instance.config, workers)
     }
 }
 
 pub(super) fn coordinate(instances: Vec<Instance>, rx: Receiver<Message>, tx: Sender<Message>, batch_wait: Duration) {
-    let mut state = State { registry: Registry::default(), requests: Vec::new(), drains: Vec::new(), next_id: 1, tx };
+    let mut state = State { registry: Registry::default(), requests: Vec::new(), drains: Vec::new(), next_id: 1, tx, batch_wait };
     for instance in instances {
         state.add(instance);
     }
@@ -49,7 +51,7 @@ pub(super) fn coordinate(instances: Vec<Instance>, rx: Receiver<Message>, tx: Se
         if stop {
             break;
         }
-        dispatch(&mut state.registry, &mut state.requests, batch_wait);
+        dispatch(&mut state.registry, &mut state.requests);
         lifecycle::settle(&mut state.registry, &mut state.requests, &mut state.drains);
     }
     // Step loops blocked on sending a completion fail once the receiver is gone, so joining cannot deadlock.
@@ -58,7 +60,7 @@ pub(super) fn coordinate(instances: Vec<Instance>, rx: Receiver<Message>, tx: Se
 }
 
 fn process(message: Message, state: &mut State) -> bool {
-    let State { registry, requests, drains, next_id, .. } = state;
+    let State { registry, requests, drains, next_id, batch_wait, .. } = state;
     match message {
         Message::Add(instance, reply) => {
             let id = instance.config.id.clone();
@@ -155,6 +157,7 @@ fn process(message: Message, state: &mut State) -> bool {
             let _ = reply.send(result);
         }
         Message::Complete(call, result) => super::completion::complete(registry, requests, call, result),
+        Message::Tokens(results) => super::scheduler::accept_tokens(registry, requests, results, *batch_wait),
         Message::Stop(reply) => {
             for mut request in requests.drain(..) {
                 let model = registry.entry(request.entry).model.clone();
@@ -177,7 +180,11 @@ fn create(
     voice: &str,
     params: StreamParams,
 ) -> Result<(Request, crossbeam_channel::Receiver<Delivery>)> {
-    let entry = registry.assign(model, |entry| requests.iter().filter(|request| request.entry == entry).count())?;
+    let streams = |entry| requests.iter().filter(|request| request.entry == entry).count();
+    let entry = registry.assign(model, streams)?;
+    if streams(entry.id) >= entry.config.max_streams {
+        return Err(Error::Busy(format!("model {model} serves its limit of {} streams", entry.config.max_streams)));
+    }
     let overrides = params.model.as_object().ok_or_else(|| Error::Validation("model request settings must be an object".into()))?;
     let mut settings = entry.settings.clone();
     settings.extend(overrides.clone());
@@ -191,7 +198,7 @@ fn create(
     if !entry.model.voices().iter().any(|known| known == voice) {
         return Err(Error::Catalog(format!("voice not found: {voice}")));
     }
-    let scope = Scope { voice: voice.to_owned(), language };
+    let scope = Scope { voice: voice.to_owned(), language, controls: Controls::NEUTRAL, gain: 1.0 };
     entry.model.open(id, &SessionSpec { alignment: params.alignment_type, settings: &settings })?;
     // A stalled consumer must not block control messages for every stream.
     let (tx, rx) = unbounded();

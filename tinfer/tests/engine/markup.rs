@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use tinfer::markup::{Control, Event, Input, Language, Level, Prosody};
+use tinfer::markup::{Control, Event, Input, Language, Level, Prosody, Setting, Strength, Volume};
 use tinfer::{AlignmentType, Engine, Error, Stream, StreamEvent, StreamParams};
 
 use crate::common;
@@ -55,8 +55,9 @@ fn a_batch_with_an_unrenderable_input_is_rejected_whole() {
     assert!(matches!(error, Error::Unsupported { input: 0, .. }), "{error:?}");
     let error = unsupported(vec![Input::Open(Control::Language(Language::Detect)), Input::Close]);
     assert!(matches!(&error, Error::Unsupported { message, .. } if message.starts_with("ssml.lang.und")), "{error:?}");
-    let error = unsupported(vec![Input::Event(Event::Break { time: None, strength: None })]);
-    assert!(matches!(&error, Error::Unsupported { message, .. } if message.starts_with("ssml.break.strength")), "{error:?}");
+    let rate = Prosody { rate: Some(Setting::Relative(1.3)), pitch: None, volume: None, duration: None, tolerance: None };
+    let error = unsupported(vec![Input::Open(Control::Prosody(rate)), text("cd"), Input::Close]);
+    assert!(matches!(&error, Error::Unsupported { input: 0, message } if message.starts_with("ssml.prosody.rate")), "{error:?}");
     let long = Input::Event(Event::Break { time: Some(Duration::from_millis(30_001)), strength: None });
     assert!(matches!(&unsupported(vec![long]), Error::Unsupported { message, .. } if message.starts_with("ssml.break")));
     let long = Input::Event(Event::Pause { min: Duration::ZERO, max: Duration::from_secs(31) });
@@ -148,5 +149,51 @@ fn malformed_inputs_are_rejected_and_the_engine_keeps_serving() {
     fresh.push(vec![text("ok")]).unwrap();
     fresh.finish().unwrap();
     assert_eq!(fresh.collect_audio().unwrap().len(), 1);
+    engine.stop().unwrap();
+}
+
+fn volume(volume: Volume) -> Input {
+    Input::Open(Control::Prosody(Prosody { rate: None, pitch: None, volume: Some(volume), duration: None, tolerance: None }))
+}
+
+#[test]
+fn volume_scales_the_audio_and_silent_keeps_its_timing() {
+    let engine = engine();
+    let stream = stream(&engine);
+    let half = -20.0 * 2f64.log10();
+    stream
+        .push(vec![text("ab"), volume(Volume::Decibels(half)), text("ab"), Input::Close, volume(Volume::Silent), text("ab"), Input::Close])
+        .unwrap();
+    stream.finish().unwrap();
+
+    let chunks = stream.collect_audio().unwrap();
+    assert_eq!(chunks.len(), 3);
+    assert!(chunks[1].audio.iter().zip(&chunks[0].audio).all(|(scaled, full)| (scaled - full * 0.5).abs() < 1e-6));
+    assert_eq!(chunks[2].audio.len(), chunks[0].audio.len());
+    assert!(chunks[2].audio.iter().all(|sample| *sample == 0.0));
+    engine.stop().unwrap();
+}
+
+#[test]
+fn break_strengths_render_their_pause_and_none_keeps_the_text_together() {
+    let engine = engine();
+    let stream = stream(&engine);
+    let strength = |strength| Input::Event(Event::Break { time: None, strength });
+    stream.push(vec![text("ab"), strength(Some(Strength::Weak)), text("cd"), strength(Some(Strength::None)), text("ef"), strength(None), text("gh")]).unwrap();
+    stream.finish().unwrap();
+
+    let mut sources = Vec::new();
+    let mut breaks = Vec::new();
+    loop {
+        match stream.recv_event().unwrap() {
+            StreamEvent::Audio(chunk) if !chunk.source.is_empty() => sources.push(chunk.source),
+            StreamEvent::Audio(_) => {}
+            StreamEvent::Break { duration, .. } => breaks.push(duration),
+            StreamEvent::End { finished: true } => break,
+            event => panic!("unexpected {event:?}"),
+        }
+    }
+    assert_eq!(sources, [0..2, 2..6, 6..8]);
+    assert_eq!(breaks, [Duration::from_millis(200), Duration::from_millis(700)]);
     engine.stop().unwrap();
 }

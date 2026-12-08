@@ -101,7 +101,10 @@ impl Feature {
 
     /// Whether the engine renders the feature exactly for any model.
     fn engine(self) -> bool {
-        matches!(self, Self::Voice | Self::Language | Self::Substitution | Self::Break | Self::Pause | Self::Mark)
+        matches!(
+            self,
+            Self::Voice | Self::Language | Self::Substitution | Self::Volume | Self::Break | Self::BreakStrength | Self::Pause | Self::Mark
+        )
     }
 }
 

@@ -20,6 +20,9 @@ pub enum Error {
     /// index in the batch that was pushed.
     #[error("{message}")]
     Unsupported { input: usize, message: String },
+    /// The model serves as many streams as it is configured for; retry later.
+    #[error("{0}")]
+    Busy(String),
     #[error("engine stopped")]
     Shutdown,
 }

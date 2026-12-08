@@ -166,6 +166,7 @@ impl IntoResponse for WebError {
                     .into_response();
             }
             Self::Engine(Error::Catalog(message)) => (StatusCode::NOT_FOUND, message),
+            Self::Engine(Error::Busy(message)) => (StatusCode::SERVICE_UNAVAILABLE, message),
             Self::Engine(error) => (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
             Self::Audio(error) => (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
             Self::Unavailable => (StatusCode::SERVICE_UNAVAILABLE, "server is not accepting synthesis requests".into()),

@@ -24,13 +24,15 @@ impl Request {
         self.events.push_back((self.text.len(), barrier));
     }
 
-    /// End of the text run that may be committed now; later text waits for the next event.
+    /// End of the text run that may be committed now; later text waits for the next event, and
+    /// an open duration-controlled span's text for the span to close.
     pub fn limit(&self) -> usize {
-        self.events.front().map_or(self.text.len(), |(at, _)| *at)
+        let event = self.events.front().map_or(self.text.len(), |(at, _)| *at);
+        self.timed.map_or(event, |timed| event.min(timed.at))
     }
 
-    /// Emits the events reached once all text before them is delivered.
-    pub fn emit_events(&mut self) {
+    /// Emits the events reached once all text before them is delivered; reports whether any was.
+    pub fn emit_events(&mut self) -> bool {
         let mut emitted = false;
         while self.prepared.is_empty() && self.rendering.is_empty() && self.run_drained() {
             let Some((at, event)) = self.events.pop_front() else { break };
@@ -59,6 +61,7 @@ impl Request {
         if emitted && self.idle() {
             let _ = self.output.send(Delivery::End(self.finished));
         }
+        emitted
     }
 
     /// Sends audio positioned on the utterance clock and advances the clock past it. `source`

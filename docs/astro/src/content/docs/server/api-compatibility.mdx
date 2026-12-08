@@ -222,7 +222,7 @@ Tinfer emits `model_id`, `name`, `can_do_text_to_speech`, `languages`, and the *
 | `model_rates.cost_discount_multiplier` | number, default `1` | **Unsupported;** omitted. |
 | `concurrency_group` | string, optional | **Unsupported;** omitted. |
 
-Language entries use required strings `language_id` and `name`. `default_language` is the language Electron and other clients should preselect. `GET /v1/voices` remains available for associating voices with loaded models.
+Language entries use required strings `language_id` and `name`. `default_language` is the language clients should preselect. `GET /v1/voices` remains available for associating voices with loaded models.
 
 `GET /v1/voices` returns `{ "voices": [...] }`. Tinfer emits the identity fields clients need and omits hosted-account metadata that has no local meaning.
 

@@ -3,7 +3,8 @@ title: Tinfer Rust
 description: Streaming speech synthesis in Rust.
 ---
 
-Tinfer serves StyleTTS2 through a Rust engine and native ONNX Runtime or TensorRT execution.
+Tinfer serves StyleTTS2 through a Rust engine and its own CUDA runtime: Rust host code,
+hand-written kernels, and CUDA graphs.
 
 The engine cuts buffered text into synthesis units and schedules model calls across streams.
 Each unit starts with a feature-generation call, followed by audio-generation calls.

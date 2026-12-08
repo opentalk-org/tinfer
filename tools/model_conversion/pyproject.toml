@@ -1,7 +1,7 @@
 [project]
 name = "tinfer-model-conversion"
 version = "0.1.0"
-description = "StyleTTS2 model definitions for exporting Tinfer Rust artifacts"
+description = "StyleTTS2 model definitions for exporting native tinfer artifacts"
 requires-python = ">=3.11"
 dependencies = [
     "einops>=0.8.2",
@@ -9,24 +9,23 @@ dependencies = [
     "librosa>=0.11.0",
     "munch>=4.0.0",
     "numpy>=2.4.2",
-    "onnx>=1.22.0",
     "pyyaml>=6.0",
+    "safetensors>=0.6",
     "soundfile>=0.13",
     "torch>=2.10.0",
     "torchaudio>=2.10.0",
     "transformers>=5.2.0",
 ]
 
-[project.optional-dependencies]
-tensorrt = ["tensorrt-cu12"]
-
 [build-system]
 requires = ["setuptools>=80"]
 build-backend = "setuptools.build_meta"
 
 [project.scripts]
-tinfer-convert-model = "styletts2_conversion.convert_model:main"
 tinfer-convert-voices = "styletts2_conversion.convert_voices:main"
+tinfer-export-native = "styletts2_conversion.native_export:main"
+tinfer-import-voices = "styletts2_conversion.import_voices:main"
+tinfer-native-reference = "styletts2_conversion.native_reference:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

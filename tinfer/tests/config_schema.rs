@@ -1,4 +1,4 @@
-use tinfer::{AlignmentType, Backend, Config, Device};
+use tinfer::{AlignmentType, Config, Device};
 
 const CONFIG: &str = r#"
 engine:
@@ -33,9 +33,9 @@ models:
   - id: stub
     model: stub
     path: models/stub
-    backend: onnx
     device: auto
     max_batch: 8
+    max_streams: 32
     settings:
       characters_per_call: 32
 "#;
@@ -49,7 +49,6 @@ fn required_settings_deserialize_from_one_schema() {
     assert_eq!(config.defaults.inactivity_timeout_ms, 80);
     assert_eq!(config.defaults.alignment_type, AlignmentType::Word);
     assert!(config.web.websocket_enabled);
-    assert_eq!(config.models[0].backend, Backend::Onnx);
     assert_eq!(config.models[0].device, Device::Auto);
     assert_eq!(config.models[0].settings["characters_per_call"], 32);
     config.validate().unwrap();
@@ -71,6 +70,7 @@ fn config_rejects_legacy_or_invalid_shapes() {
         &CONFIG.replace("engine_timeout_ms", "timeout_ms"),
         &CONFIG.replace("chunk_length_schedule: [200]", "chunk_length_schedule: []"),
         &CONFIG.replace("max_batch: 8", "max_batch: 0"),
+        &CONFIG.replace("max_streams: 32", "max_streams: 0"),
     ] {
         let invalid = serde_yaml::from_str::<Config>(yaml).map_or(true, |config| config.validate().is_err());
         assert!(invalid);

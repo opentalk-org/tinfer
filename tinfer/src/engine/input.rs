@@ -1,9 +1,21 @@
 use super::request::Request;
 use super::timeline::Barrier;
-use crate::markup::{Control, Event, Input, Language};
-use crate::models::Scope;
+use std::time::Duration;
+
+use crate::markup::{Control, Event, Input, Language, Prosody, Setting, Strength, Volume};
+use crate::models::{Controls, Scope};
 use crate::text::Chunker;
 use crate::{Error, Result};
+
+/// An open duration-controlled span: the model fits its whole text to the length, so the text
+/// waits until the span closes and renders as one unit.
+#[derive(Clone, Copy)]
+pub(crate) struct Timed {
+    /// `opened` depth of the span's own open input.
+    pub depth: usize,
+    /// Where the span's text starts.
+    pub at: usize,
+}
 
 /// What closing an open input undoes.
 pub(crate) enum Opened {
@@ -18,10 +30,25 @@ impl Request {
     pub fn push(&mut self, inputs: Vec<Input>) -> Result<()> {
         self.resolution.check(&inputs)?;
         let mut depth = self.opened.len();
-        for input in &inputs {
+        let mut timed = self.timed.map(|timed| timed.depth);
+        for (index, input) in inputs.iter().enumerate() {
+            if timed.is_some() && splits(input) {
+                return Err(Error::Unsupported {
+                    input: index,
+                    message: "ssml.prosody.duration: the enclosed input renders as one unit, so it holds only text and substitutions".into(),
+                });
+            }
             match input {
-                Input::Open(_) => depth += 1,
-                Input::Close => depth = depth.checked_sub(1).ok_or_else(|| Error::Validation("close without an open input".into()))?,
+                Input::Open(control) => {
+                    depth += 1;
+                    if matches!(control, Control::Prosody(Prosody { duration: Some(_), .. })) {
+                        timed = Some(depth);
+                    }
+                }
+                Input::Close => {
+                    timed = timed.filter(|opened| *opened != depth);
+                    depth = depth.checked_sub(1).ok_or_else(|| Error::Validation("close without an open input".into()))?;
+                }
                 Input::Text(_) | Input::Event(_) => {}
             }
         }
@@ -45,19 +72,39 @@ impl Request {
                 let language = self.resolution.language(&tag).expect("checked languages match a model language");
                 self.open_scope(Scope { language, ..self.input_scope.clone() })?;
             }
+            Input::Open(Control::Prosody(prosody)) => {
+                if prosody.duration.is_some() {
+                    self.timed = Some(Timed { depth: self.opened.len() + 1, at: self.text.len() });
+                }
+                self.open_scope(prosody_scope(&self.input_scope, &prosody))?;
+            }
+            Input::Open(Control::Stability(stability)) => {
+                let controls = Controls { stability: Some(stability), ..self.input_scope.controls };
+                self.open_scope(Scope { controls, ..self.input_scope.clone() })?;
+            }
             Input::Open(Control::Substitute(alias)) => self.opened.push(Opened::Substitute { alias, input: self.input_length }),
             Input::Close => match self.opened.pop().expect("closes are checked against opens") {
-                Opened::Scope(scope) => self.set_scope(scope)?,
+                Opened::Scope(scope) => {
+                    self.timed = self.timed.filter(|timed| timed.depth != self.opened.len() + 1);
+                    self.set_scope(scope)?;
+                }
                 Opened::Substitute { alias, input } => {
                     let start = self.text.len();
                     self.map.replace(start..start + alias.len(), input..self.input_length);
                     self.append(alias);
                 }
             },
-            Input::Event(Event::Break { time: Some(time), strength: None }) => self.insert(Barrier::Break(time)),
+            // An explicit time sets the length, whatever the strength.
+            Input::Event(Event::Break { time: Some(time), .. }) => self.insert(Barrier::Break(time)),
+            // A break with neither time nor strength asks for a strong boundary.
+            Input::Event(Event::Break { time: None, strength }) => {
+                if let Some(time) = strength_pause(strength.unwrap_or(Strength::Strong)) {
+                    self.insert(Barrier::Break(time));
+                }
+            }
             Input::Event(Event::Pause { min, max }) => self.insert(Barrier::Break(min + (max - min) / 2)),
             Input::Event(Event::Mark(name)) => self.insert(Barrier::Mark(name)),
-            input => unreachable!("check rejects {input:?}: no engine handling, and models cannot declare features yet"),
+            input => unreachable!("check rejects {input:?}: neither the engine nor the model renders it"),
         }
         Ok(())
     }
@@ -74,4 +121,51 @@ impl Request {
         self.insert(Barrier::Scope(scope, chunker));
         Ok(())
     }
+}
+
+/// Inputs that would cut a duration-controlled span into several units.
+fn splits(input: &Input) -> bool {
+    match input {
+        Input::Event(_) => true,
+        Input::Open(control) => !matches!(control, Control::Substitute(_)),
+        Input::Text(_) | Input::Close => false,
+    }
+}
+
+/// The scope inside a prosody element: rate multiplies the enclosing rate, pitch and volume add
+/// to the enclosing shift and gain, and `default` restores the model's own.
+fn prosody_scope(scope: &Scope, prosody: &Prosody) -> Scope {
+    let controls = scope.controls;
+    let rate = match prosody.rate {
+        None => controls.rate,
+        Some(Setting::Default) => 1.0,
+        Some(Setting::Relative(factor)) => controls.rate * factor,
+    };
+    let pitch = match prosody.pitch {
+        None => controls.pitch,
+        Some(Setting::Default) => 0.0,
+        Some(Setting::Relative(semitones)) => controls.pitch + semitones,
+    };
+    let gain = match prosody.volume {
+        None => scope.gain,
+        Some(Volume::Default) => 1.0,
+        Some(Volume::Silent) => 0.0,
+        Some(Volume::Decibels(decibels)) => scope.gain * 10f64.powf(decibels / 20.0),
+    };
+    let (duration, tolerance) = (prosody.duration.or(controls.duration), prosody.tolerance.or(controls.tolerance));
+    Scope { controls: Controls { rate, pitch, duration, tolerance, ..controls }, gain, ..scope.clone() }
+}
+
+/// The engine's pause for a break strength without a time: a prosodic boundary is rendered as
+/// silence of a fixed length per strength, and `none` asks for no boundary at all.
+fn strength_pause(strength: Strength) -> Option<Duration> {
+    let milliseconds = match strength {
+        Strength::None => return None,
+        Strength::ExtraWeak => 100,
+        Strength::Weak => 200,
+        Strength::Medium => 400,
+        Strength::Strong => 700,
+        Strength::ExtraStrong => 1000,
+    };
+    Some(Duration::from_millis(milliseconds))
 }

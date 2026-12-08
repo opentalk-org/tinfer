@@ -9,111 +9,49 @@ fn main() {
     tonic_build::configure()
         .compile_protos(&["proto/speech/v1/speech.proto"], &[PathBuf::from("proto"), includes])
         .expect("compile speech.v1 gRPC contract");
-    let manifest = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("manifest directory"));
-    let workspace = manifest.parent().expect("tinfer parent directory");
-    let mut native = cxx_build::bridge("src/models/base/native.rs");
-    native
-        .file("src/models/base/cpp/model.cpp")
-        .file("src/models/base/cpp/tensor.cpp")
-        .file("src/models/base/cpp/engine.cpp")
-        .file("src/models/base/cpp/onnx.cpp")
-        .file("src/models/base/cpp/tensorrt.cpp")
-        .file("src/models/stub/cpp/model.cpp")
-        .file("src/models/styletts2/cpp/model.cpp")
-        .file("src/models/styletts2/cpp/device.cpp")
-        .file("src/models/styletts2/cpp/pipeline.cpp")
-        .file("src/models/styletts2/cpp/window.cpp")
-        .file("src/models/styletts2/cpp/cpu/glue.cpp")
-        .include(workspace)
-        .flag_if_supported("-std=c++20");
-    let onnx = env::var_os("CARGO_FEATURE_ONNX").is_some();
-    let tensorrt = env::var_os("CARGO_FEATURE_TENSORRT").is_some();
-    let cuda = env::var_os("CARGO_FEATURE_NATIVE_CUDA").is_some();
-    // Printed after the static native library so `--as-needed` keeps the shared libraries it uses.
-    let mut dylibs = Vec::new();
-    if onnx {
-        let include = PathBuf::from(env::var_os("ORT_INCLUDE_DIR").expect("ORT_INCLUDE_DIR is required by onnx"));
-        let library = PathBuf::from(env::var_os("ORT_LIB_DIR").expect("ORT_LIB_DIR is required by onnx"));
-        native.define("TINFER_ONNX", None).include(include);
-        println!("cargo:rustc-link-search=native={}", library.display());
-        let unversioned = library.join("libonnxruntime.so");
-        if unversioned.exists() {
-            dylibs.push("dylib=onnxruntime".to_owned());
-        } else {
-            let versioned = std::fs::read_dir(&library)
-                .expect("read ORT_LIB_DIR")
-                .map(|entry| entry.expect("read ONNX Runtime library entry").file_name())
-                .find(|name| name.to_string_lossy().starts_with("libonnxruntime.so."))
-                .expect("ORT_LIB_DIR must contain libonnxruntime.so");
-            dylibs.push(format!("dylib:+verbatim={}", versioned.to_string_lossy()));
-        }
-    }
-    if cuda {
-        native.file("src/models/styletts2/cpp/gpu.cpp");
-        let cuda_home = PathBuf::from(env::var_os("CUDA_HOME").expect("CUDA_HOME is required by native-cuda"));
-        native.define("TINFER_CUDA", None).include(cuda_home.join("include"));
-        cc::Build::new()
-            .cuda(true)
-            .file("src/models/styletts2/cpp/cuda/kernels.cu")
-            .include(workspace)
-            .include(cuda_home.join("include"))
-            .flag("-std=c++20")
-            .flag("-Xcompiler")
-            .flag("-U_GNU_SOURCE")
-            .compile("tinfer_styletts2_cuda");
-        println!("cargo:rustc-link-search=native={}", cuda_home.join("lib64").display());
-        dylibs.push("dylib=cudart".to_owned());
-    }
-    if tensorrt {
-        let include = PathBuf::from(env::var_os("TENSORRT_INCLUDE_DIR").expect("TENSORRT_INCLUDE_DIR is required by tensorrt"));
-        let library = PathBuf::from(env::var_os("TENSORRT_LIB_DIR").expect("TENSORRT_LIB_DIR is required by tensorrt"));
-        native.define("TINFER_TENSORRT", None).include(include);
-        println!("cargo:rustc-link-search=native={}", library.display());
-        let unversioned = library.join("libnvinfer.so");
-        if unversioned.exists() {
-            dylibs.push("dylib=nvinfer".to_owned());
-        } else {
-            let versioned = std::fs::read_dir(&library)
-                .expect("read TENSORRT_LIB_DIR")
-                .map(|entry| entry.expect("read TensorRT library entry").file_name())
-                .find(|name| name.to_string_lossy().starts_with("libnvinfer.so."))
-                .expect("TENSORRT_LIB_DIR must contain libnvinfer.so");
-            dylibs.push(format!("dylib:+verbatim={}", versioned.to_string_lossy()));
-        }
-    }
-    native.compile("tinfer_models_native");
-    for dylib in dylibs {
-        println!("cargo:rustc-link-lib={dylib}");
+    if env::var_os("CARGO_FEATURE_CUDA").is_some() {
+        let manifest = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("manifest directory"));
+        compile_kernels(&manifest);
     }
     println!("cargo:rerun-if-changed=proto/speech/v1/speech.proto");
-    println!("cargo:rerun-if-changed=src/models/base/native.rs");
-    println!("cargo:rerun-if-changed=src/models/base/cpp/model.hpp");
-    println!("cargo:rerun-if-changed=src/models/base/cpp/model.cpp");
-    println!("cargo:rerun-if-changed=src/models/base/cpp/tensor.hpp");
-    println!("cargo:rerun-if-changed=src/models/base/cpp/tensor.cpp");
-    println!("cargo:rerun-if-changed=src/models/base/cpp/engine.hpp");
-    println!("cargo:rerun-if-changed=src/models/base/cpp/engine.cpp");
-    println!("cargo:rerun-if-changed=src/models/base/cpp/onnx.hpp");
-    println!("cargo:rerun-if-changed=src/models/base/cpp/onnx.cpp");
-    println!("cargo:rerun-if-changed=src/models/base/cpp/tensorrt.hpp");
-    println!("cargo:rerun-if-changed=src/models/base/cpp/tensorrt.cpp");
-    println!("cargo:rerun-if-changed=src/models/stub/cpp/native.hpp");
-    println!("cargo:rerun-if-changed=src/models/stub/cpp/model.cpp");
-    println!("cargo:rerun-if-changed=src/models/styletts2/cpp/cpu/glue.hpp");
-    println!("cargo:rerun-if-changed=src/models/styletts2/cpp/cpu/glue.cpp");
-    println!("cargo:rerun-if-changed=src/models/styletts2/cpp/model.hpp");
-    println!("cargo:rerun-if-changed=src/models/styletts2/cpp/device.cpp");
-    println!("cargo:rerun-if-changed=src/models/styletts2/cpp/gpu.cpp");
-    println!("cargo:rerun-if-changed=src/models/styletts2/cpp/pipeline.cpp");
-    println!("cargo:rerun-if-changed=src/models/styletts2/cpp/session.hpp");
-    println!("cargo:rerun-if-changed=src/models/styletts2/cpp/window.hpp");
-    println!("cargo:rerun-if-changed=src/models/styletts2/cpp/window.cpp");
-    println!("cargo:rerun-if-changed=src/models/styletts2/cpp/model.cpp");
-    println!("cargo:rerun-if-changed=src/models/styletts2/cpp/cuda/glue.hpp");
-    println!("cargo:rerun-if-changed=src/models/styletts2/cpp/cuda/kernels.cu");
-    println!("cargo:rerun-if-env-changed=ORT_INCLUDE_DIR");
-    println!("cargo:rerun-if-env-changed=ORT_LIB_DIR");
-    println!("cargo:rerun-if-env-changed=TENSORRT_INCLUDE_DIR");
-    println!("cargo:rerun-if-env-changed=TENSORRT_LIB_DIR");
     println!("cargo:rerun-if-env-changed=CUDA_HOME");
+}
+
+/// Compiles each `kernels/cuda/*.cu` into a fatbin with machine code for the supported GPUs and PTX
+/// for newer ones, and writes `kernels.rs` embedding them for the runtime to load.
+fn compile_kernels(manifest: &std::path::Path) {
+    let cuda_home = PathBuf::from(env::var_os("CUDA_HOME").expect("CUDA_HOME is required by cuda"));
+    let out = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
+    let directory = manifest.join("kernels/cuda");
+    let mut sources = std::fs::read_dir(&directory)
+        .expect("read kernels directory")
+        .map(|entry| entry.expect("kernels entry").path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "cu"))
+        .collect::<Vec<_>>();
+    sources.sort();
+    let mut listing = String::from("pub const MODULES: &[(&str, &[u8])] = &[\n");
+    for source in &sources {
+        let name = source.file_stem().expect("kernel file name").to_string_lossy().into_owned();
+        let fatbin = out.join(format!("{name}.fatbin"));
+        let status = std::process::Command::new(cuda_home.join("bin/nvcc"))
+            .args(["--fatbin", "-O3", "-std=c++17", "-I"])
+            .arg(&directory)
+            .args([
+                "-gencode=arch=compute_80,code=sm_80",
+                "-gencode=arch=compute_86,code=sm_86",
+                "-gencode=arch=compute_89,code=sm_89",
+                "-gencode=arch=compute_90,code=sm_90",
+                "-gencode=arch=compute_120,code=[sm_120,compute_120]",
+                "-o",
+            ])
+            .arg(&fatbin)
+            .arg(source)
+            .status()
+            .expect("run nvcc");
+        assert!(status.success(), "nvcc failed on {}", source.display());
+        listing.push_str(&format!("    ({name:?}, include_bytes!({:?})),\n", fatbin.display().to_string()));
+    }
+    listing.push_str("];\n");
+    std::fs::write(out.join("kernels.rs"), listing).expect("write kernels.rs");
+    println!("cargo:rerun-if-changed={}", directory.display());
 }

@@ -157,6 +157,12 @@ class EngineA(nn.Module):
         return (duration, encoded, text, style, ref, bert, duration_encoding, *splits)
 
 
+def core_samples(audio: torch.Tensor, start: int) -> torch.Tensor:
+    """The 128 frames of samples from a window's core start, zero past the window's end, as the
+    runtime's inverse writes them."""
+    return F.pad(audio, (0, 76800))[:, :, start * 600 : start * 600 + 76800]
+
+
 class EngineBC(nn.Module):
     def __init__(self, predictor: nn.Module, decoder: nn.Module) -> None:
         super().__init__()
@@ -178,11 +184,16 @@ class EngineBC(nn.Module):
         f0: torch.Tensor,
         phase: torch.Tensor,
         source_noise: torch.Tensor,
+        core: tuple[int, int],
     ) -> tuple[torch.Tensor, torch.Tensor]:
         phase_f0 = f0.float().unsqueeze(2)
         harmonics = torch.arange(1, 10, device=f0.device, dtype=torch.float32).view(1, 1, 9)
         increments = phase_f0 * harmonics * (2.0 * torch.pi / 24000.0)
-        phases = phase.float().unsqueeze(1) + torch.cumsum(increments, dim=1)
+        # Windows overlap and each predicts its own F0 there, so the phase is handed over at the
+        # edges of the core, frames [core[0], core[0] + core[1]): `phase` is the one before it.
+        sums = torch.cumsum(increments, dim=1)
+        before = F.pad(sums, (0, 0, 1, 0))[:, 2 * core[0] : 2 * core[0] + 1, :]
+        phases = phase.float().unsqueeze(1) + sums - before
         sample_phases = F.interpolate(
             phases.transpose(1, 2), size=105600, mode="linear", align_corners=False
         ).transpose(1, 2) * 300.0
@@ -196,7 +207,7 @@ class EngineBC(nn.Module):
         ).squeeze(2)
         magnitude, source_phase = stft20(source, self.decoder.generator.stft.window)
         harmonic = torch.cat((magnitude, source_phase), dim=1)
-        next_phase = phases[:, 255, :]
+        next_phase = phases[:, 2 * (core[0] + core[1]) - 1, :]
         next_phase = next_phase - torch.floor(next_phase / (2.0 * torch.pi)) * (2.0 * torch.pi)
         return harmonic, next_phase
 
@@ -208,9 +219,10 @@ class EngineBC(nn.Module):
         reference: torch.Tensor,
         phase: torch.Tensor,
         source_noise: torch.Tensor,
+        core: tuple[int, int],
     ) -> tuple[torch.Tensor, torch.Tensor]:
         f0, noise = self._prosody(encoding, style)
-        harmonic, next_phase = self._harmonic(f0, phase, source_noise)
+        harmonic, next_phase = self._harmonic(f0, phase, source_noise, core)
         generator = self.decoder.generator
         value, _ = DecoderBackbone.forward(self.decoder, asr, f0, noise, reference)
         for index in range(generator.num_upsamples):
@@ -220,5 +232,4 @@ class EngineBC(nn.Module):
             if index == generator.num_upsamples - 1:
                 value = generator.reflection_pad(value)
             value = generator._process_resblocks(value + source, reference, index)
-        audio = generator._generate_output(value)
-        return audio[:, :, 19200:96000], next_phase
+        return core_samples(generator._generate_output(value), core[0]), next_phase
