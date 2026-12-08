@@ -11,8 +11,13 @@ native/weights.safetensors
 `model.toml` defines `architecture_id`, `sample_rate = 24000`, `default_language`,
 `supported_languages`, and an ordered one-character `symbols` array with `$` at index zero.
 `uv run tinfer-export-native` writes it with the weights; `uv run tinfer-convert-voices`
-exports voice embeddings from WAV files and `uv run tinfer-import-voices` imports precomputed
-ones. Voice files are loaded on first use.
+exports voice embeddings from WAV files and `uv run tinfer-import-voices` imports a speaker's
+precomputed ones as one voice. Voice files are loaded on first use.
+
+A voice holds one or more reference styles (`ref_s`, 256 floats each). With several, it also
+holds each reference's `words`, `chars` and `endings` (the length and last character of the
+text the reference was spoken from), and every unit is rendered from the reference that ends
+like the unit's text and is closest to it in length.
 
 The weights are the checkpoint's inference components with weight norm folded in: matrices
 as fp16 GEMM operands, per-channel vectors as fp32, convolutions per tap (`[K, Cout, Cin]`),

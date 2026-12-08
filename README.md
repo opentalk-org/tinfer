@@ -53,9 +53,11 @@ uv run tinfer-convert-voices artifacts/sources/magda/model.pth artifacts/sources
   artifacts/sources/magda/voices/magda_001.wav -o artifacts/models/magda/voices
 ```
 
-A voice vector that was computed elsewhere, such as an entry of a production embeddings file,
-is imported with `uv run tinfer-import-voices embeddings.json --speaker NAME --entry FILE -o
-artifacts/models/magda/voices/NAME.tinf`.
+A speaker's vectors that were computed elsewhere, such as a production embeddings file, are
+imported as one voice with `uv run tinfer-import-voices embeddings.json --speaker NAME -o
+artifacts/models/magda/voices/NAME.tinf`. Such a voice holds every reference of the speaker;
+for each chunk of text the server renders from the reference whose own text ended the same
+way (question or statement) and was closest in length.
 
 `uv run tinfer-native-reference` dumps PyTorch activations for the runtime's GPU tests.
 

@@ -15,6 +15,7 @@ mod session;
 mod text;
 mod tokens;
 mod utterance;
+mod voice;
 
 #[cfg(test)]
 mod tests;
@@ -25,6 +26,7 @@ use preprocessing::{EncoderBatch, MAX_TOKENS, MAX_UNIT_TOKENS, StartItem, diffus
 use session::{Active, Session, Window};
 use tokens::{TextSettings, Tokenizer};
 use utterance::{Carry, PHASES, STYLE_HALF, Utterance};
+use voice::Voice;
 
 /// Token rows per page of the feature pool, 75 MB: the pool grows by pages as streams need
 /// rows, as far as device memory allows.
@@ -34,7 +36,7 @@ struct StyleTts2 {
     info: ModelInfo,
     voices: Vec<String>,
     manifest: Manifest,
-    voice_cache: Mutex<HashMap<String, Vec<f32>>>,
+    voice_cache: Mutex<HashMap<String, Voice>>,
     tokenizer: Tokenizer,
     sessions: Mutex<HashMap<u64, Session>>,
     // The arenas and graphs below are dropped before the pool and weights they point into.
@@ -209,7 +211,7 @@ impl StyleTts2 {
             .zip(&units)
             .map(|((_, session), unit)| StartItem {
                 tokens: &unit.tokens,
-                length: unit.text.len(),
+                text: &unit.text,
                 voice: &unit.scope.voice,
                 controls: &unit.scope.controls,
                 params: &session.params,

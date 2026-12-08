@@ -7,6 +7,7 @@ use super::manifest::Manifest;
 use super::native::{EncoderInput, StyleControls};
 use super::text::PreparedText;
 use super::tokens::{Vocabulary, to_prepared};
+use super::voice::Voice;
 use crate::models::{Controls, Token};
 use crate::{Error, Result};
 
@@ -36,8 +37,8 @@ pub(super) struct StyleTts2Params {
 /// One unit to start, borrowing its stream's session.
 pub(super) struct StartItem<'a> {
     pub tokens: &'a [Token],
-    /// Bytes of the unit's text, which token sources point into.
-    pub length: usize,
+    /// The unit's text, which token sources point into and the voice picks its reference by.
+    pub text: &'a str,
     pub voice: &'a str,
     pub controls: &'a Controls,
     pub params: &'a StyleTts2Params,
@@ -149,11 +150,11 @@ pub(super) fn prepare(
     items: &[StartItem],
     manifest: &Manifest,
     vocabulary: &Vocabulary,
-    voices: &Mutex<HashMap<String, Vec<f32>>>,
+    voices: &Mutex<HashMap<String, Voice>>,
 ) -> Result<PreparedBatch> {
     let params = items.iter().map(|item| item.params).collect::<Vec<_>>();
     assert!(items.iter().all(|item| (1..=MAX_UNIT_TOKENS).contains(&item.tokens.len())), "the engine delivers units within the token limit");
-    let texts = items.iter().map(|item| to_prepared(item.length, item.tokens, vocabulary)).collect::<Vec<_>>();
+    let texts = items.iter().map(|item| to_prepared(item.text.len(), item.tokens, vocabulary)).collect::<Vec<_>>();
     let all_tokens = items
         .iter()
         .map(|item| std::iter::once(0).chain(item.tokens.iter().map(|token| i64::from(token.id))).collect::<Vec<_>>())
@@ -162,9 +163,10 @@ pub(super) fn prepare(
     for item in items {
         let mut cache = voices.lock().expect("StyleTTS2 voice cache lock poisoned");
         if !cache.contains_key(item.voice) {
-            cache.insert(item.voice.to_owned(), manifest.load_voice(item.voice)?);
+            let path = manifest.voices.get(item.voice).ok_or_else(|| Error::Catalog(format!("voice not found: {}", item.voice)))?;
+            cache.insert(item.voice.to_owned(), Voice::read(path)?);
         }
-        reference.extend_from_slice(&cache[item.voice]);
+        reference.extend_from_slice(cache[item.voice].style_for(item.text));
     }
     let batch = items.len();
     let width = all_tokens.iter().map(Vec::len).max().expect("model batch is non-empty");

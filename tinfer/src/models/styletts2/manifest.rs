@@ -1,6 +1,5 @@
 use std::collections::{BTreeMap, HashSet};
-use std::fs::{self, File};
-use std::io::{Read, Seek, SeekFrom};
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
@@ -53,44 +52,4 @@ impl Manifest {
         }
         Ok(manifest)
     }
-
-    pub fn load_voice(&self, voice: &str) -> Result<Vec<f32>> {
-        let path = self.voices.get(voice).ok_or_else(|| Error::Catalog(format!("voice not found: {voice}")))?;
-        let mut input = File::open(path).map_err(|error| Error::Validation(error.to_string()))?;
-        let mut magic = [0; 4];
-        input.read_exact(&mut magic).map_err(|error| Error::Validation(error.to_string()))?;
-        if &magic != b"TINF" || read_i32(&mut input)? != 1 {
-            return Err(Error::Validation(format!("invalid StyleTTS2 voice: {voice}")));
-        }
-        let name_length = read_i32(&mut input)?;
-        if name_length < 1 {
-            return Err(Error::Validation(format!("invalid StyleTTS2 voice: {voice}")));
-        }
-        input.seek(SeekFrom::Current(i64::from(name_length))).map_err(|error| Error::Validation(error.to_string()))?;
-        let dtype = read_i32(&mut input)?;
-        let rank = read_i32(&mut input)?;
-        let dimensions = (0..rank).map(|_| read_i64(&mut input)).collect::<Result<Vec<_>>>()?;
-        if dimensions.iter().product::<i64>() != 256 || !matches!(dtype, 0 | 1) {
-            return Err(Error::Validation(format!("StyleTTS2 voice {voice} must contain 256 floats")));
-        }
-        let mut bytes = vec![0; 256 * if dtype == 0 { 2 } else { 4 }];
-        input.read_exact(&mut bytes).map_err(|error| Error::Validation(error.to_string()))?;
-        Ok(if dtype == 0 {
-            bytes.chunks_exact(2).map(|value| half::f16::from_le_bytes(value.try_into().expect("two-byte chunk")).to_f32()).collect()
-        } else {
-            bytes.chunks_exact(4).map(|value| f32::from_le_bytes(value.try_into().expect("four-byte chunk"))).collect()
-        })
-    }
-}
-
-fn read_i32(input: &mut File) -> Result<i32> {
-    let mut bytes = [0; 4];
-    input.read_exact(&mut bytes).map_err(|error| Error::Validation(error.to_string()))?;
-    Ok(i32::from_le_bytes(bytes))
-}
-
-fn read_i64(input: &mut File) -> Result<i64> {
-    let mut bytes = [0; 8];
-    input.read_exact(&mut bytes).map_err(|error| Error::Validation(error.to_string()))?;
-    Ok(i64::from_le_bytes(bytes))
 }
