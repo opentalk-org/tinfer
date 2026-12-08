@@ -1,0 +1,24 @@
+import { contextBridge, ipcRenderer } from "electron";
+
+import type { Bridge, RunMessage } from "../shared/protocol";
+
+const bridge: Bridge = {
+  platform: process.platform,
+  probe: (endpoints) => ipcRenderer.invoke("probe", endpoints),
+  catalog: (endpoints) => ipcRenderer.invoke("catalog", endpoints),
+  capabilities: (endpoints, config) => ipcRenderer.invoke("capabilities", endpoints, config),
+  instances: (endpoints) => ipcRenderer.invoke("instances", endpoints),
+  loadModel: (endpoints, config) => ipcRenderer.invoke("loadModel", endpoints, config),
+  reloadModel: (endpoints, config, drainMs) => ipcRenderer.invoke("reloadModel", endpoints, config, drainMs),
+  unloadModel: (endpoints, id, drainMs) => ipcRenderer.invoke("unloadModel", endpoints, id, drainMs),
+  startRun: (spec) => ipcRenderer.invoke("startRun", spec),
+  cancelRun: (runId) => ipcRenderer.invoke("cancelRun", runId),
+  onRunEvent: (listener) => {
+    const handler = (_event: unknown, message: RunMessage) => listener(message);
+    ipcRenderer.on("run:event", handler);
+    return () => ipcRenderer.removeListener("run:event", handler);
+  },
+  saveFile: (name, bytes) => ipcRenderer.invoke("saveFile", name, bytes),
+};
+
+contextBridge.exposeInMainWorld("tinfer", bridge);

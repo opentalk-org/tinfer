@@ -1,0 +1,74 @@
+import { writeFile } from "node:fs/promises";
+import path from "node:path";
+
+import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
+
+import type { RunSpec } from "../shared/protocol";
+import { capabilities, runGrpc } from "./grpc-run";
+import { runHttp } from "./http-run";
+import { catalog, instances, loadModel, probe, reloadModel, unloadModel } from "./rest";
+import { Run } from "./runs";
+import { runSocket } from "./ws-run";
+
+const runs = new Map<number, Run>();
+let nextRun = 1;
+
+function startRun(event: Electron.IpcMainInvokeEvent, spec: RunSpec): number {
+  const run = new Run(nextRun++, event.sender, (id) => runs.delete(id));
+  runs.set(run.id, run);
+  // The renderer learns the id from this call's reply, so events must not precede it.
+  setImmediate(() => {
+    if (spec.transport === "grpc") runGrpc(run, spec);
+    else if (spec.transport === "http") runHttp(run, spec);
+    else runSocket(run, spec);
+  });
+  return run.id;
+}
+
+async function saveFile(name: string, bytes: Uint8Array): Promise<boolean> {
+  const result = await dialog.showSaveDialog({ defaultPath: name });
+  if (result.canceled || !result.filePath) return false;
+  await writeFile(result.filePath, bytes);
+  return true;
+}
+
+function register(): void {
+  ipcMain.handle("probe", (_event, endpoints) => probe(endpoints));
+  ipcMain.handle("catalog", (_event, endpoints) => catalog(endpoints));
+  ipcMain.handle("capabilities", (_event, endpoints, config) => capabilities(endpoints, config));
+  ipcMain.handle("instances", (_event, endpoints) => instances(endpoints));
+  ipcMain.handle("loadModel", (_event, endpoints, config) => loadModel(endpoints, config));
+  ipcMain.handle("reloadModel", (_event, endpoints, config, drainMs) => reloadModel(endpoints, config, drainMs));
+  ipcMain.handle("unloadModel", (_event, endpoints, id, drainMs) => unloadModel(endpoints, id, drainMs));
+  ipcMain.handle("startRun", startRun);
+  ipcMain.handle("cancelRun", (_event, runId: number) => runs.get(runId)?.cancel());
+  ipcMain.handle("saveFile", (_event, name, bytes) => saveFile(name, bytes));
+}
+
+function createWindow(): void {
+  const window = new BrowserWindow({
+    width: 1560,
+    height: 980,
+    minWidth: 1180,
+    minHeight: 720,
+    backgroundColor: "#1b1a18",
+    titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "default",
+    autoHideMenuBar: true,
+    webPreferences: { preload: path.join(__dirname, "preload.cjs"), contextIsolation: true, sandbox: false },
+  });
+  window.webContents.setWindowOpenHandler(({ url }) => {
+    void shell.openExternal(url);
+    return { action: "deny" };
+  });
+  const devServer = process.env.TINFER_VIEWER_DEV_URL;
+  if (devServer) void window.loadURL(devServer);
+  else void window.loadFile(path.join(__dirname, "../renderer/index.html"));
+}
+
+void app.whenReady().then(() => {
+  register();
+  createWindow();
+  app.on("activate", () => BrowserWindow.getAllWindows().length === 0 && createWindow());
+});
+
+app.on("window-all-closed", () => process.platform !== "darwin" && app.quit());
