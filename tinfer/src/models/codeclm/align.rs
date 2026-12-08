@@ -13,8 +13,10 @@ use crate::{Alignment, AlignmentItem, AlignmentType, Error, Result};
 
 /// Milliseconds of audio a row of codes is.
 const FRAME_MS: u64 = 40;
-/// Scores are the query-key products over this, as the head was trained.
-const SCORE_SCALE: f32 = 16.0;
+/// Keys past the pointer that a row may point at to move it on a word. The head scores every
+/// key of the text, and a word that comes again later scores as well as where the speech is,
+/// so only the words just ahead can call the pointer on.
+const AHEAD: usize = 2;
 const NORM_EPSILON: f32 = 1e-5;
 
 struct Linear {
@@ -120,75 +122,85 @@ impl Head {
         self.query[1].apply(&inner)
     }
 
-    /// For each row's hidden state, the key it points at: how many of its text's words are
-    /// said by that row. `rows` pairs a hidden state with its text's keys, one after another.
-    pub fn said(&self, rows: &[(&[f32], &[f32])]) -> Vec<usize> {
-        rows.par_iter()
-            .map(|(hidden, keys)| {
-                let query = self.query(hidden);
-                let scores = keys.chunks_exact(query.len()).map(|key| dot(&query, key) / SCORE_SCALE);
-                scores.enumerate().max_by(|left, right| left.1.total_cmp(&right.1)).expect("a text has the no-word key").0
-            })
-            .collect()
+    /// Each row's query, from its hidden state.
+    pub fn queries(&self, rows: &[&[f32]]) -> Vec<Vec<f32>> {
+        rows.par_iter().map(|hidden| self.query(hidden)).collect()
     }
 }
 
-/// How far into its words a take is, row by row.
+/// How far into its words a take is, row by row. A take that continues a unit points into
+/// one text, the carried words and then its own, as its prompt reads; the carried ones are
+/// said before its first row.
 pub(super) struct Pointer {
-    /// Each word's span of the unit's text and the token whose hidden state is its key.
-    pub words: Vec<(Range<usize>, usize)>,
-    /// The projected keys, "no word yet" first; filled in as the text's rows run.
-    pub keys: Vec<f32>,
-    /// Words said by the end of each row; it never steps back.
-    pub said: Vec<usize>,
+    /// Each of the unit's words: its span of the unit's text.
+    pub words: Vec<Range<usize>>,
+    /// The prompt tokens whose hidden states are the keys: the text token, "no word yet",
+    /// then the last token of each carried word and of each word of the unit.
+    tokens: Vec<usize>,
+    /// Words of the carried text.
+    carried: usize,
+    /// The projected keys, in the order of `tokens`; filled in as the text's rows run.
+    keys: Vec<f32>,
+    /// Words said by the end of each row, the carried ones among them; a row moves it on
+    /// by a word at most.
+    said: Vec<usize>,
 }
 
 impl Pointer {
-    pub fn new(words: Vec<(Range<usize>, usize)>) -> Self {
-        Self { words, keys: Vec::new(), said: Vec::new() }
+    /// `carried` and `words` name each word's last token in its own text; in the prompt the
+    /// text token comes before them, and `shift` more tokens before the unit's.
+    pub fn new(carried: &[usize], words: Vec<(Range<usize>, usize)>, shift: usize) -> Self {
+        let own = words.iter().map(|(_, last)| last + 1 + shift);
+        let tokens = std::iter::once(0).chain(carried.iter().map(|last| last + 1)).chain(own).collect();
+        Self { words: words.into_iter().map(|(span, _)| span).collect(), tokens, carried: carried.len(), keys: Vec::new(), said: Vec::new() }
     }
 
-    /// Takes the hidden state of the prompt's token `token` when it is the next key: the
-    /// text token first, then each word's last token, which come one position later in the
-    /// prompt than in the text.
+    /// Takes the hidden state of the prompt's token `token` when it is the next key.
     pub fn key(&mut self, head: &Head, token: usize, hidden: &[f32]) {
         let held = self.keys.len() / head.key.bias.len();
-        let wanted = match held {
-            0 => Some(0),
-            held => self.words.get(held - 1).map(|(_, last)| last + 1),
-        };
-        if wanted == Some(token) {
+        if self.tokens.get(held) == Some(&token) {
             self.keys.extend(head.key(hidden));
         }
     }
 
-    pub fn advance(&mut self, pointed: usize) {
-        let before = self.said.last().copied().unwrap_or(0);
-        self.said.push(pointed.max(before));
+    /// Moves on a word when a row's `query` points past where the pointer is.
+    pub fn advance(&mut self, query: &[f32]) {
+        let before = self.said.last().copied().unwrap_or(self.carried);
+        let last = (before + AHEAD).min(self.tokens.len() - 1);
+        let scores = (before..=last).map(|key| dot(query, &self.keys[key * query.len()..][..query.len()]));
+        let moved = scores.enumerate().max_by(|left, right| left.1.total_cmp(&right.1)).is_some_and(|(best, _)| best > 0);
+        self.said.push(before + usize::from(moved));
     }
 
-    /// The first frame by whose end `count` words are said; `frames` when not said yet.
+    /// Words of the unit said so far.
+    pub fn said(&self) -> usize {
+        self.said.last().map_or(0, |said| said - self.carried)
+    }
+
+    /// The first frame by whose end `count` of the unit's words are said; `frames` when not said yet.
     fn reached(&self, count: usize, frames: usize) -> usize {
-        self.said[..frames].partition_point(|said| *said < count).min(frames)
+        self.said[..frames].partition_point(|said| *said < count + self.carried).min(frames)
     }
 
-    /// The words heard in frames `sent` of a take whose text is `text`, timed from the start
-    /// of those frames. A word runs from the end of the word before it to its own end; in the
+    /// The words that start in frames `sent` of a take whose text is `text`, timed from the
+    /// start of those frames; each word is in one chunk. A word runs from the end of the word
+    /// before it to its own end, which may lie past the chunk's audio: the rows are known
+    /// before their audio is. A word still being said ends with the rows so far, and in the
     /// take's last chunk the words not pointed at yet end with the audio. Characters share
     /// their word's time evenly.
     pub fn alignment(&self, kind: AlignmentType, text: &str, sent: &Range<usize>, last: bool) -> Option<Alignment> {
         if self.words.is_empty() || !matches!(kind, AlignmentType::Word | AlignmentType::Char) {
             return None;
         }
-        let ends = (1..=self.words.len()).map(|count| {
-            if last { self.reached(count, sent.end).min(sent.end.saturating_sub(1)) + 1 } else { self.reached(count, sent.end) + 1 }
-        });
+        let known = if last { sent.end } else { self.said.len() };
         let mut start = 0;
         let mut items = Vec::new();
-        for ((span, _), end) in self.words.iter().zip(ends) {
-            let (from, to) = (start.max(sent.start), end.min(sent.end));
-            start = end;
-            if from >= to {
+        for (count, span) in self.words.iter().enumerate() {
+            let reached = self.reached(count + 1, known);
+            let (from, to) = (start.min(known), (reached + 1).min(known));
+            // The word after one still being said starts in a later chunk.
+            start = if reached == known && !last { usize::MAX } else { to };
+            if from < sent.start || (from >= sent.end && !last) {
                 continue;
             }
             let (from_ms, to_ms) = ((from - sent.start) as u64 * FRAME_MS, (to - sent.start) as u64 * FRAME_MS);
@@ -219,7 +231,7 @@ mod tests {
     use crate::AlignmentType;
 
     fn pointer(said: &[usize]) -> Pointer {
-        Pointer { words: vec![(0..3, 0), (4..6, 1), (7..11, 2)], keys: Vec::new(), said: said.to_vec() }
+        Pointer { said: said.to_vec(), ..Pointer::new(&[], vec![(0..3, 0), (4..6, 1), (7..11, 2)], 0) }
     }
 
     #[test]
@@ -230,20 +242,41 @@ mod tests {
         assert_eq!(timed, [("Ala", 0, 120), ("ma", 120, 240), ("kota", 240, 320)]);
     }
 
+    fn timed(pointer: &Pointer, sent: std::ops::Range<usize>, last: bool) -> Vec<(String, u64, u64)> {
+        let alignment = pointer.alignment(AlignmentType::Word, "Ala ma kota", &sent, last).unwrap();
+        alignment.items.into_iter().map(|item| (item.item, item.start_ms, item.end_ms)).collect()
+    }
+
     #[test]
-    fn a_chunk_holds_the_parts_of_words_inside_it_timed_from_its_start() {
+    fn a_word_is_in_the_chunk_it_starts_in() {
         let pointer = pointer(&[0, 0, 1, 1, 1, 2, 2, 3, 3, 3]);
-        let alignment = pointer.alignment(AlignmentType::Word, "Ala ma kota", &(4..8), false).unwrap();
-        let timed = alignment.items.iter().map(|item| (item.item.as_str(), item.start_ms, item.end_ms)).collect::<Vec<_>>();
-        assert_eq!(timed, [("ma", 0, 80), ("kota", 80, 160)]);
+        assert_eq!(timed(&pointer, 0..4, false), [("Ala".to_owned(), 0, 120), ("ma".to_owned(), 120, 240)]);
+        assert_eq!(timed(&pointer, 4..8, false), [("kota".to_owned(), 80, 160)]);
+        assert_eq!(timed(&pointer, 8..10, true), []);
+        // A word the rows have not finished ends with them, and the next waits for a later chunk.
+        let saying = Pointer { said: vec![0, 0, 1, 1, 1], ..pointer };
+        assert_eq!(timed(&saying, 0..4, false), [("Ala".to_owned(), 0, 120), ("ma".to_owned(), 120, 200)]);
     }
 
     #[test]
     fn words_never_pointed_at_end_with_the_last_audio() {
         let pointer = pointer(&[0, 1, 1, 1]);
-        let alignment = pointer.alignment(AlignmentType::Word, "Ala ma kota", &(0..4), true).unwrap();
-        let timed = alignment.items.iter().map(|item| (item.item.as_str(), item.start_ms, item.end_ms)).collect::<Vec<_>>();
-        assert_eq!(timed, [("Ala", 0, 80), ("ma", 80, 160)]);
+        assert_eq!(timed(&pointer, 0..4, true), [("Ala".to_owned(), 0, 80), ("ma".to_owned(), 80, 160), ("kota".to_owned(), 160, 160)]);
+    }
+
+    #[test]
+    fn a_row_moves_the_pointer_to_the_next_word_only_and_carried_words_are_said() {
+        // One carried word, two of the unit; a key is one number, the query the other factor.
+        let mut pointer = Pointer { keys: vec![0.0, 1.0, 2.0, 9.0], ..Pointer::new(&[0], vec![(0..3, 0), (4..6, 1)], 2) };
+        assert_eq!(pointer.tokens, [0, 1, 3, 4]);
+        // The last word scores best from the first row; the pointer still goes word by word.
+        pointer.advance(&[1.0]);
+        assert_eq!(pointer.said(), 1);
+        pointer.advance(&[-1.0]);
+        assert_eq!(pointer.said(), 1);
+        pointer.advance(&[1.0]);
+        pointer.advance(&[1.0]);
+        assert_eq!(pointer.said(), 2);
     }
 
     #[test]

@@ -18,6 +18,8 @@ pub(super) struct Carry {
     delivery: (String, Vec<String>),
     /// The unit's text.
     pub ids: Vec<i32>,
+    /// The last token of each of its words, for the next unit's word pointer.
+    pub words: Vec<usize>,
     rows: Pinned<i32>,
     /// Rows of `rows` that are the unit's audio.
     pub count: usize,
@@ -68,7 +70,7 @@ impl Serve {
         }
         let mut rows = Pinned::new(self.lm.context, CARRY_ROWS * CODEBOOKS)?;
         self.state.read_rows_later(&mut self.lm, take.slot(), &mut rows, count)?;
-        let carry = Carry { delivery: take.delivery.clone(), ids: take.ids.clone(), rows, count, copied: self.lm.mark_event()? };
+        let carry = Carry { delivery: take.delivery.clone(), ids: take.ids.clone(), words: take.words.clone(), rows, count, copied: self.lm.mark_event()? };
         self.carried.insert(take.stream, carry);
         Ok(())
     }

@@ -183,11 +183,11 @@ impl Serve {
                 let (slot, before, after) = (take.slot(), take.rows, snapshot[take.slot()].count as usize);
                 let Some(pointer) = &mut take.pointer else { continue };
                 // A live slot records a row every step of a turn, from its first.
-                let rows = (0..after - before).map(|step| (hidden(step, slot), pointer.keys.as_slice())).collect::<Vec<_>>();
-                for said in head.said(&rows) {
-                    pointer.advance(said);
+                let rows = (0..after - before).map(|step| hidden(step, slot)).collect::<Vec<_>>();
+                for query in head.queries(&rows) {
+                    pointer.advance(&query);
                 }
-                let said = pointer.said.last().copied().unwrap_or(0);
+                let said = pointer.said();
                 while let Some((_, guidance)) = take.schedule.pop_front_if(|(words, _)| *words <= said) {
                     self.state.set_guidance(&mut self.lm, slot, guidance)?;
                 }

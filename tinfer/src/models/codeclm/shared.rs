@@ -22,8 +22,10 @@ pub(super) struct Request {
     /// The text's tokens with its tags, and without them when the tags are guided.
     pub ids: Vec<i32>,
     pub plain: Option<Vec<i32>>,
-    /// Each word's span of the text and its last token, when the unit reports timings.
-    pub words: Option<Vec<(std::ops::Range<usize>, usize)>>,
+    /// Each word's span of the text and its last token, when the export has the head that reads them.
+    pub words: Vec<(std::ops::Range<usize>, usize)>,
+    /// Whether the take follows its words: for timings, or to change its steering.
+    pub timed: bool,
     pub alignment: AlignmentType,
     /// Changes of the tag guidance: each holds once so many of the unit's words are said.
     pub schedule: Vec<(usize, f32)>,

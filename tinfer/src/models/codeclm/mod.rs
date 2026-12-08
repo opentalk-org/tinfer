@@ -140,8 +140,11 @@ impl CodecLm {
                 // The words tell where the unit is in its text: for timings, and to change
                 // the steering where a style opens or closes inside it.
                 let timed = matches!(session.alignment, AlignmentType::Word | AlignmentType::Char) || ends != &unit.styles;
-                let words = (self.timed && timed).then(|| self.vocabulary.words(&unit.text, &unit.tokens)).flatten();
-                let steering = self.vocabulary.steering(unit, session.params.tag_guidance, words.as_deref());
+                // A unit that does not follow its words still has them, for the unit that
+                // continues from it to point into.
+                let words = self.timed.then(|| self.vocabulary.words(&unit.text, &unit.tokens)).flatten();
+                let timed = timed && words.is_some();
+                let steering = self.vocabulary.steering(unit, session.params.tag_guidance, words.as_deref().filter(|_| timed));
                 let guided = steering.guided() && ids.iter().any(|id| self.vocabulary.is_tag(*id));
                 session.units.push_back(unit.id);
                 commands.push(Command::Start(Box::new(Request {
@@ -154,7 +157,8 @@ impl CodecLm {
                     closes: ends.iter().map(|style| style.name.clone()).collect(),
                     ids: ids.iter().map(|id| *id as i32).collect(),
                     plain: guided.then(|| self.vocabulary.plain(&ids)),
-                    words,
+                    words: words.unwrap_or_default(),
+                    timed,
                     schedule: steering.later,
                     alignment: session.alignment,
                     params: Params { tag_guidance: steering.start, ..session.params.clone() },

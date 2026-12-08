@@ -97,11 +97,11 @@ impl Serve {
             unit: request.unit,
             text: request.text,
             ids: request.ids,
-            shift,
             carry: request.params.carry,
             delivery: (request.voice, request.closes),
             alignment: request.alignment,
-            pointer: request.words.map(Pointer::new),
+            words: request.words.iter().map(|(_, last)| *last).collect(),
+            pointer: request.timed.then(|| Pointer::new(carry.as_ref().map_or(&[], |carry| &carry.words), request.words, shift)),
             schedule: request.schedule.into(),
             voice,
             tracks,
@@ -135,10 +135,8 @@ impl Serve {
             };
             for (twin, track) in take.tracks.iter_mut().enumerate() {
                 while track.filled + 1 < track.prompt() && rows.len() < FILL_ROWS {
-                    // A word's key is counted from the text token; a carried text lies between.
-                    let own = track.filled == 0 || track.filled > take.shift;
-                    if twin == 0 && own && track.filled < track.tokens.len() {
-                        keys.push((index, track.filled.saturating_sub(take.shift), rows.len()));
+                    if twin == 0 && track.filled < track.tokens.len() {
+                        keys.push((index, track.filled, rows.len()));
                     }
                     rows.push(row(track, None));
                     track.filled += 1;

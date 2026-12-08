@@ -56,14 +56,15 @@ pub(super) struct Take {
     pub text: String,
     /// The text's tokens, for the stream's next unit to carry.
     pub ids: Vec<i32>,
-    /// Prompt tokens of a carried text before its own.
-    pub shift: usize,
     /// Whether the stream's next unit continues from this one.
     pub carry: bool,
     /// The voice's name and the styles open where the unit ends: what a unit must start
     /// with to continue from this one.
     pub delivery: (String, Vec<String>),
     pub alignment: AlignmentType,
+    /// The last token of each of the text's words, for the word pointer of the unit that
+    /// continues from this one.
+    pub words: Vec<usize>,
     /// Where the take is in its words, when it reports timings or its steering changes.
     pub pointer: Option<Pointer>,
     /// Changes of the tag guidance to come: each holds once so many words are said.
@@ -131,10 +132,10 @@ mod tests {
             unit: 0,
             text: String::new(),
             ids: Vec::new(),
-            shift: 0,
             carry: false,
             delivery: (String::new(), Vec::new()),
             alignment: AlignmentType::None,
+            words: Vec::new(),
             pointer: None,
             schedule: VecDeque::new(),
             voice: 0,
