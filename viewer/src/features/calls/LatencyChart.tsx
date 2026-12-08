@@ -14,7 +14,7 @@ const Box = styled.div`
 
 const Tip = styled.div`
   position: absolute;
-  top: 4px;
+  top: 30px;
   padding: ${({ theme }) => theme.space(1.5)} ${({ theme }) => theme.space(2)};
   background: ${({ theme }) => theme.raised};
   border: 1px solid ${({ theme }) => theme.strong};
@@ -24,7 +24,7 @@ const Tip = styled.div`
   line-height: 1.5;
 `;
 
-const PAD = { left: 44, right: 40, top: 10, bottom: 22 };
+const PAD = { left: 64, right: 16, top: 26, bottom: 22 };
 
 /** A round number at or above `value`, for the top of the scale. */
 function ceiling(value: number): number {
@@ -46,7 +46,6 @@ export function LatencyChart({ buckets, seconds }: { buckets: Bucket[]; seconds:
     ["p95", theme.series[1], (bucket) => bucket.p95!],
     ["p50", theme.series[0], (bucket) => bucket.p50!],
   ];
-  const last = timed[timed.length - 1];
   const over = hover === null ? undefined : timed.reduce<Bucket | undefined>((best, bucket) => (!best || Math.abs(bucket.at - hover) < Math.abs(best.at - hover) ? bucket : best), undefined);
   const move = (event: PointerEvent) => {
     const box = event.currentTarget.getBoundingClientRect();
@@ -70,7 +69,12 @@ export function LatencyChart({ buckets, seconds }: { buckets: Bucket[]; seconds:
         {series.map(([name, colour, value]) => (
           <g key={name}>
             <path d={path(value)} fill="none" stroke={colour} strokeWidth={2} strokeLinejoin="round" />
-            {last && <text x={x(last.at) + 6} y={y(value(last)) + 4} fill={theme.secondary}>{name}</text>}
+          </g>
+        ))}
+        {series.map(([name, colour], index) => (
+          <g key={name} transform={`translate(${width - PAD.right - 52 - index * 60}, 12)`}>
+            <line x1={0} x2={16} y1={0} y2={0} stroke={colour} strokeWidth={2} />
+            <text x={22} y={4} fill={theme.secondary}>{name}</text>
           </g>
         ))}
         {over && <line x1={x(over.at)} x2={x(over.at)} y1={PAD.top} y2={y(0)} stroke={theme.strong} />}

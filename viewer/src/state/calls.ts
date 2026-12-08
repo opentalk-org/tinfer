@@ -42,12 +42,21 @@ const DEFAULTS: CallSettings = {
   staggerSeconds: 6,
 };
 
+/** Where one simulated call is. */
+export interface Line {
+  /** The step of the request it has in flight; null while the caller talks. */
+  step: number | null;
+  /** Its last finished request. */
+  last: CallSample | null;
+}
+
 interface CallsState {
   settings: CallSettings;
   running: boolean;
   /** The labels of the script the samples belong to, one per request of a call. */
   labels: string[];
   samples: CallSample[];
+  lines: Line[];
   startedAt: number;
   endedAt: number | null;
   change: (settings: Partial<CallSettings>) => void;
@@ -69,6 +78,7 @@ export const useCalls = create<CallsState>((set, get) => ({
   running: false,
   labels: [],
   samples: [],
+  lines: [],
   startedAt: 0,
   endedAt: null,
 
@@ -88,7 +98,8 @@ export const useCalls = create<CallsState>((set, get) => ({
       const built = steps.map((step) => (step.text.trim() ? [step.text.trim()] : presets).map((text) => prompt(text, language)));
       if (built.length === 0) return;
       pending.length = 0;
-      set({ running: true, samples: [], labels: steps.map((step) => step.label), startedAt: performance.now(), endedAt: null });
+      lines = Array.from({ length: settings.calls }, () => ({ step: null, last: null }));
+      set({ running: true, samples: [], lines, labels: steps.map((step) => step.label), startedAt: performance.now(), endedAt: null });
       void bridge.startCalls({
         calls: settings.calls,
         seconds: settings.seconds,
@@ -106,17 +117,29 @@ export const useCalls = create<CallsState>((set, get) => ({
   stop: () => void bridge.stopCalls(),
 }));
 
-/** Samples arrive many a second; they are published once per frame. */
+/** Events arrive many a second; they are gathered here and published once per frame. */
 const pending: CallSample[] = [];
+let lines: Line[] = [];
+let scheduled = false;
 
 function publish(): void {
-  useCalls.setState((state) => ({ samples: [...state.samples, ...pending.splice(0)] }));
+  scheduled = false;
+  useCalls.setState((state) => ({ samples: [...state.samples, ...pending.splice(0)], lines: [...lines] }));
 }
 
 bridge.onCallEvent((event) => {
   if (event.type === "done") {
-    useCalls.setState((state) => ({ running: false, endedAt: performance.now(), samples: [...state.samples, ...pending.splice(0)] }));
+    publish();
+    useCalls.setState({ running: false, endedAt: performance.now() });
     return;
   }
-  if (pending.push(event.sample) === 1) requestAnimationFrame(publish);
+  if (event.type === "begin") lines[event.call] = { ...lines[event.call], step: event.step };
+  else {
+    pending.push(event.sample);
+    lines[event.sample.call] = { step: null, last: event.sample };
+  }
+  if (!scheduled) {
+    scheduled = true;
+    requestAnimationFrame(publish);
+  }
 });

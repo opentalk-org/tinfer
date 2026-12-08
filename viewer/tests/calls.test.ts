@@ -18,7 +18,10 @@ function simulate(plan: Partial<CallPlan>): Promise<CallSample[]> {
   const samples: CallSample[] = [];
   const whole = { calls: 2, seconds: 0.5, callerShare: 0.5, staggerMs: 0, bytesPerSecond: 48000, script: [[{ chars: 5, spec: SPEC }], [{ chars: 9, spec: SPEC }]], ...plan };
   return new Promise((resolve) => {
-    new Calls(whole, answer, (event: CallEvent) => (event.type === "sample" ? samples.push(event.sample) : resolve(samples)));
+    new Calls(whole, answer, (event: CallEvent) => {
+      if (event.type === "sample") samples.push(event.sample);
+      if (event.type === "done") resolve(samples);
+    });
   });
 }
 
@@ -40,9 +43,10 @@ describe("simulated calls", () => {
   it("stops when told to", async () => {
     const samples: CallSample[] = [];
     const done = new Promise<void>((resolve) => {
-      const calls = new Calls({ calls: 3, seconds: 60, callerShare: 0.5, staggerMs: 0, bytesPerSecond: 48000, script: [[{ chars: 5, spec: SPEC }]] }, answer, (event) =>
-        event.type === "sample" ? samples.push(event.sample) : resolve(),
-      );
+      const calls = new Calls({ calls: 3, seconds: 60, callerShare: 0.5, staggerMs: 0, bytesPerSecond: 48000, script: [[{ chars: 5, spec: SPEC }]] }, answer, (event) => {
+        if (event.type === "sample") samples.push(event.sample);
+        if (event.type === "done") resolve();
+      });
       setTimeout(() => calls.stop(), 50);
     });
     await done;

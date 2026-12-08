@@ -5,13 +5,14 @@ import styled from "styled-components";
 import { useCalls } from "../../state/calls";
 import { Button } from "../../ui/Button";
 import { Card, Mono, Muted, Scroll } from "../../ui/layout";
+import { CallGrid } from "./CallGrid";
 import { LatencyChart } from "./LatencyChart";
 import { Script } from "./Script";
 import { buckets, summary, type Summary } from "./stats";
 
 const Page = styled.div`
   display: grid;
-  grid-template-columns: 440px minmax(0, 1fr);
+  grid-template-columns: 440px minmax(0, 1.1fr) minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1.2fr) minmax(0, 1fr);
   gap: ${({ theme }) => theme.space(3)};
   height: 100%;
@@ -55,7 +56,7 @@ const Table = styled.table`
   width: 100%;
   border-collapse: collapse;
   font-size: ${({ theme }) => theme.size.sm};
-  th, td { padding: ${({ theme }) => theme.space(1.5)} ${({ theme }) => theme.space(4)}; text-align: right; white-space: nowrap; }
+  th, td { padding: ${({ theme }) => theme.space(1.5)} ${({ theme }) => theme.space(3)}; text-align: right; white-space: nowrap; }
   th { color: ${({ theme }) => theme.muted}; font-weight: 500; position: sticky; top: 0; background: ${({ theme }) => theme.surface}; }
   th:first-child, td:first-child { text-align: left; }
   tbody tr { border-top: 1px solid ${({ theme }) => theme.line}; }
@@ -76,7 +77,7 @@ function StepRow({ label, of }: { label: string; of: Summary }) {
 
 /** Simulated phone calls against the server, and how fast their audio starts. */
 export function CallsView() {
-  const { settings, running, samples, labels, startedAt, endedAt, start, stop } = useCalls();
+  const { settings, running, samples, lines, labels, startedAt, endedAt, start, stop } = useCalls();
   const all = useMemo(() => summary(samples), [samples]);
   const series = useMemo(() => buckets(samples, Math.max(1, Math.round(settings.seconds / 120))), [samples, settings.seconds]);
   const steps = useMemo(() => labels.map((label, step) => ({ label, of: summary(samples.filter((sample) => sample.step === step)) })), [samples, labels]);
@@ -104,7 +105,7 @@ export function CallsView() {
           <Script />
         </Scroll>
       </Pane>
-      <Tiles>
+      <Tiles style={{ gridColumn: "2 / -1" }}>
         {tiles.map(([name, value, tone]) => (
           <Tile key={name} $tone={tone}>
             {name}
@@ -112,9 +113,14 @@ export function CallsView() {
           </Tile>
         ))}
       </Tiles>
-      <Pane>
+      <Pane style={{ gridColumn: "2 / -1" }}>
         <Head>First audio <Muted style={{ fontWeight: 400 }}>ms, by request start</Muted></Head>
         <LatencyChart buckets={series} seconds={settings.seconds} />
+      </Pane>
+      <Pane>
+        <Scroll>
+          <CallGrid lines={lines} labels={labels} />
+        </Scroll>
       </Pane>
       <Pane>
         <Scroll>

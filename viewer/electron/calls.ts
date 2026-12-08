@@ -39,6 +39,7 @@ export class Calls {
       for (const [step, prompts] of this.plan.script.entries()) {
         const prompt = prompts[Math.floor(Math.random() * prompts.length)];
         const begun = performance.now();
+        this.send({ type: "begin", call, step });
         const outcome = await this.request(prompt);
         this.send({ type: "sample", sample: { call, step, at: begun - this.started, chars: prompt.chars, ...outcome } });
         // The gap runs from the request's start: the audio, then the caller's share.

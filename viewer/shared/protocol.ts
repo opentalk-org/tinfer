@@ -223,7 +223,8 @@ export interface CallSample {
   error: string | null;
 }
 
-export type CallEvent = { type: "sample"; sample: CallSample } | { type: "done" };
+/** `begin` when a call sends a request, `sample` when that request is over. */
+export type CallEvent = { type: "begin"; call: number; step: number } | { type: "sample"; sample: CallSample } | { type: "done" };
 
 export interface AdminResult<T> {
   ok: boolean;
