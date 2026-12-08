@@ -2,6 +2,8 @@
 //! stream can render is decided once, in `features`.
 
 mod features;
+#[cfg(test)]
+mod tests;
 
 use std::time::Duration;
 

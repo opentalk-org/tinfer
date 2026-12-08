@@ -51,6 +51,11 @@ element this server does not render fails `UNIMPLEMENTED` at its start tag, nami
 | `tts:turn speaker` | Speaks with the speaker's voice and restores the previous voice after the turn |
 | `tts:pause min max` | Exact silence of the midpoint of the range, reported as a `break` annotation; `max` at most 30 s |
 
+`GetCapabilities` lists, under `constraints.ssml`, every element this server renders for the
+configuration with every attribute it accepts: each attribute's value as a JSON Schema (`enum`,
+`const` or `pattern`), the required attributes, and those of which one is needed. An editor
+can complete and check a document from that list alone.
+
 This frontend only translates SSML into engine input; the engine decides what renders, from
 the features the model declares and those the engine renders for any model, and
 `GetCapabilities` lists the result. With the current models, these are not rendered

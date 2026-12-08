@@ -1,39 +1,62 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+use serde_json::{Value, json};
+
+use super::elements::elements;
 use super::output::Writer;
 use super::pb;
 use super::pb::output_event::Event;
 use super::setup::{Container, Setup, Timing};
 use super::sources::Book;
 use super::ssml::{Decoded, Span};
-use crate::markup::Resolution;
+use crate::markup::{Feature, Resolution};
 use crate::{Alignment, AlignmentItem, AlignmentType, AudioChunk, ModelInfo, StreamEvent};
 
-fn writer(kind: &'static str, alignment: AlignmentType) -> (Writer, Arc<Mutex<Book>>) {
+/// A setup for a model that renders `features` itself and lists `styles`.
+fn setup(features: Vec<Feature>, styles: &[&str], timing: Option<Timing>) -> Setup {
     let info = ModelInfo {
         model_id: "stub".into(),
-        supported_languages: vec!["en-us".into()],
+        supported_languages: vec!["en-us".into(), "pl".into()],
         default_language: "en-us".into(),
         sample_rate: 24_000,
-        features: Vec::new(),
-        styles: Vec::new(),
+        features,
+        styles: styles.iter().map(|style| (*style).to_owned()).collect(),
         actions: Vec::new(),
     };
     let voices = vec!["default".to_owned()];
-    let setup = Setup {
+    Setup {
         model: "stub".into(),
         resolution: Resolution::new(&info, &voices),
         info,
         voices,
         speakers: HashMap::new(),
         default_voice: "default".into(),
-        timing: Some(Timing { alignment, kind, provenance: "native" }),
+        timing,
         breaks: false,
         container: Container::Raw,
         manual_flush: false,
         effective: pb::Config::default(),
-    };
+    }
+}
+
+#[test]
+fn the_manifest_lists_each_rendered_element_with_the_attributes_that_render() {
+    let listed = elements(&setup(vec![Feature::Style, Feature::Rate], &["whispering"], None));
+    let named = |name: &str| listed.iter().find(|element| element["element"].as_str().unwrap().ends_with(name)).unwrap_or(&Value::Null);
+    assert_eq!(named("}style")["attributes"]["name"], json!({"enum": ["whispering"]}));
+    assert_eq!(named("}style")["required_attributes"], json!(["name"]));
+    // The model renders rate and the engine volume; nothing renders pitch or a duration.
+    let prosody = named("}prosody")["attributes"].as_object().unwrap().keys().map(String::as_str).collect::<Vec<_>>();
+    assert_eq!(prosody, ["rate", "volume", "{http://www.w3.org/XML/1998/namespace}id"]);
+    assert_eq!(named("}prosody")["attributes"]["rate"]["feature"], "ssml.prosody.rate");
+    assert_eq!(named("}prosody")["any_of_attributes"], json!(["rate", "volume"]));
+    assert_eq!(named("}speak")["attributes"]["{http://www.w3.org/XML/1998/namespace}lang"]["pattern"], "^([eE][nN]-[uU][sS]|[pP][lL](-[A-Za-z0-9]{1,8})*)$");
+    assert!(named("}emphasis").is_null() && named("}do").is_null());
+}
+
+fn writer(kind: &'static str, alignment: AlignmentType) -> (Writer, Arc<Mutex<Book>>) {
+    let setup = setup(Vec::new(), &[], Some(Timing { alignment, kind, provenance: "native" }));
     let book = Arc::new(Mutex::new(Book::default()));
     book.lock().unwrap().append(&Decoded { text: "hello world".into(), spans: vec![Span { text: 0..11, source: 100..111, exact: true }] });
     (Writer::new(Arc::new(setup), book.clone()).unwrap(), book)
