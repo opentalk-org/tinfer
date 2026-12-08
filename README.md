@@ -61,6 +61,10 @@ way (question or statement) and was closest in length.
 
 `uv run tinfer-native-reference` dumps PyTorch activations for the runtime's GPU tests.
 
+The codec language model (`model: codeclm`) has its own tools: `tinfer-codeclm-export`,
+`tinfer-codeclm-import-voice` and `tinfer-codeclm-reference`. Its settings, control tags and
+export steps are in `docs/astro/src/content/docs/api/codeclm-params.mdx`.
+
 ## Validation
 
 ```bash

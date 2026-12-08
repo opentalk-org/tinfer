@@ -9,6 +9,8 @@ const ALIGNMENT: usize = 256;
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum DType {
     F16,
+    /// bfloat16: fp32's range at half the size, as large language models store their weights.
+    BF16,
     F32,
     I32,
     U64,
@@ -17,7 +19,7 @@ pub enum DType {
 impl DType {
     pub fn size(self) -> usize {
         match self {
-            Self::F16 => 2,
+            Self::F16 | Self::BF16 => 2,
             Self::F32 | Self::I32 => 4,
             Self::U64 => 8,
         }

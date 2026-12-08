@@ -7,6 +7,7 @@ use crate::server::web::wire::WebError;
 pub(crate) struct VoiceSettings {
     speed: Option<f64>,
     alpha: Option<f64>,
+    tag_guidance: Option<f64>,
     beta: Option<f64>,
     stability: Option<f64>,
     similarity_boost: Option<f64>,
@@ -31,6 +32,7 @@ impl Speech {
             ("speed", self.voice_settings.speed),
             ("style_interpolation_factor", self.voice_settings.stability),
             ("embedding_scale", self.voice_settings.style.map(|style| 1.0 + style)),
+            ("tag_guidance", self.voice_settings.tag_guidance),
             ("alpha", self.voice_settings.alpha.or_else(|| self.voice_settings.similarity_boost.map(|value| 1.0 - value))),
             ("beta", self.voice_settings.beta.or_else(|| self.voice_settings.similarity_boost.map(|value| 1.0 - value))),
         ] {
@@ -94,10 +96,11 @@ pub(crate) fn parse_speech(value: Value) -> Result<Speech, WebError> {
 }
 
 fn parse_voice(object: &Map<String, Value>) -> Result<VoiceSettings, WebError> {
-    reject_unknown(object, &["speed", "alpha", "beta", "stability", "similarity_boost", "style", "use_speaker_boost"], "voice_settings")?;
+    reject_unknown(object, &["speed", "alpha", "beta", "tag_guidance", "stability", "similarity_boost", "style", "use_speaker_boost"], "voice_settings")?;
     Ok(VoiceSettings {
         speed: bounded_float(object, "speed", 0.7, 1.2)?,
         alpha: bounded_float(object, "alpha", 0.0, 1.0)?,
+        tag_guidance: bounded_float(object, "tag_guidance", -10.0, 10.0)?,
         beta: bounded_float(object, "beta", 0.0, 1.0)?,
         stability: bounded_float(object, "stability", 0.0, 1.0)?,
         similarity_boost: bounded_float(object, "similarity_boost", 0.0, 1.0)?,

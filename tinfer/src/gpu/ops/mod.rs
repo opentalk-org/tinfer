@@ -10,7 +10,7 @@ mod norm;
 mod rows;
 mod tokens;
 
-pub use conv::{Conv, DepthwiseUpsample};
+pub use conv::{Conv, DepthwiseUpsample, TapTransposedConv};
 pub use conv_mma::{ConvInput, ConvOutput, STATISTICS_ROWS, TransposedConv};
 pub use elementwise::{axpby, cast, copy_columns, residual};
 pub use linear::{Linear, StackedLinear};

@@ -1,7 +1,7 @@
 [project]
 name = "tinfer-model-conversion"
 version = "0.1.0"
-description = "StyleTTS2 model definitions for exporting native tinfer artifacts"
+description = "Model definitions and tools for exporting native tinfer artifacts"
 requires-python = ">=3.11"
 dependencies = [
     "einops>=0.8.2",
@@ -12,6 +12,7 @@ dependencies = [
     "pyyaml>=6.0",
     "safetensors>=0.6",
     "soundfile>=0.13",
+    "tokenizers>=0.22",
     "torch>=2.10.0",
     "torchaudio>=2.10.0",
     "transformers>=5.2.0",
@@ -22,6 +23,9 @@ requires = ["setuptools>=80"]
 build-backend = "setuptools.build_meta"
 
 [project.scripts]
+tinfer-codeclm-export = "codeclm_conversion.export:main"
+tinfer-codeclm-import-voice = "codeclm_conversion.import_voice:main"
+tinfer-codeclm-reference = "codeclm_conversion.reference:main"
 tinfer-convert-voices = "styletts2_conversion.convert_voices:main"
 tinfer-export-native = "styletts2_conversion.native_export:main"
 tinfer-import-voices = "styletts2_conversion.import_voices:main"

@@ -47,6 +47,7 @@ Every row applies to all four POST paths unless the applicability column says ot
 | Nested | `voice_settings.speed` | All HTTP | number/null, default `1` | **Supported.** |
 | Nested | `voice_settings.alpha` | All HTTP | number, optional | **Tinfer extension.** |
 | Nested | `voice_settings.beta` | All HTTP | number, optional | **Tinfer extension.** |
+| Nested | `voice_settings.tag_guidance` | All HTTP | number, optional | **Tinfer extension.** |
 | Nested | `pronunciation_dictionary_locators[].pronunciation_dictionary_id` | All HTTP | string, required | **Unsupported.** |
 | Nested | `pronunciation_dictionary_locators[].version_id` | All HTTP | string/null; omitted means latest | **Unsupported.** |
 
@@ -88,6 +89,7 @@ The WebSocket enum is `mp3_22050_32`, `mp3_44100_32`, `mp3_44100_64`, `mp3_44100
 | `voice_settings.speed` | Same | number, default `1`, range `0.7..1.2` | **Supported;** the reference range is enforced. |
 | `voice_settings.alpha` | Same | number, optional | **Tinfer extension.** |
 | `voice_settings.beta` | Same | number, optional | **Tinfer extension.** |
+| `voice_settings.tag_guidance` | Same | number, optional | **Tinfer extension.** |
 | `pronunciation_dictionary_locators` | Init and multi create | locator array, optional | **Accepted/no-effect.** |
 | `pronunciation_dictionary_locators[].pronunciation_dictionary_id` | Init and multi create | string, required | **Accepted/no-effect.** |
 | `pronunciation_dictionary_locators[].version_id` | Init and multi create | string, required | **Accepted/no-effect.** |

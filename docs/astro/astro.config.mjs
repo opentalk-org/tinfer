@@ -46,6 +46,7 @@ export default defineConfig({
 						{ slug: 'api/alignment' },
 						{ slug: 'api/streaming-tts-config' },
 						{ slug: 'api/styletts2-params' },
+						{ slug: 'api/codeclm-params' },
 						{ slug: 'api/audio-format' },
 					],
 				},

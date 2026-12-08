@@ -69,6 +69,7 @@ fn blas<T>(value: std::result::Result<T, cudarc::cublaslt::result::CublasError>)
 fn data_type(dtype: DType) -> sys::cudaDataType {
     match dtype {
         DType::F16 => sys::cudaDataType::CUDA_R_16F,
+        DType::BF16 => sys::cudaDataType::CUDA_R_16BF,
         DType::F32 => sys::cudaDataType::CUDA_R_32F,
         DType::I32 | DType::U64 => unreachable!("integer products are not used"),
     }

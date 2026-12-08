@@ -3,11 +3,11 @@
 //! text ended the same way and is closest in length, so a question is spoken from a question
 //! and a short phrase from a short phrase.
 
-use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
 use super::preprocessing::STYLE;
+use crate::models::tinf::{floats, integers, tensors};
 use crate::{Error, Result};
 
 /// What a reference's own text looked like; the pick compares it with the text to render.
@@ -22,11 +22,6 @@ pub(super) struct Voice {
     styles: Vec<f32>,
     /// One per reference; empty for a voice of one reference, which has nothing to pick.
     shapes: Vec<Shape>,
-}
-
-struct Tensor<'a> {
-    dtype: i32,
-    bytes: &'a [u8],
 }
 
 impl Voice {
@@ -107,46 +102,6 @@ fn pick(shapes: &[Shape], text: &str) -> usize {
     let alike = shapes.iter().enumerate().filter(|(_, shape)| shape.ending == ending).min_by_key(|(_, shape)| distance(shape));
     let (index, _) = alike.or_else(|| shapes.iter().enumerate().min_by_key(|(_, shape)| distance(shape))).expect("a voice has a reference");
     index
-}
-
-/// The named tensors of a TINF file.
-fn tensors(bytes: &[u8]) -> Option<HashMap<&str, Tensor<'_>>> {
-    let mut at = 0;
-    let mut take = |length: usize| {
-        let slice = bytes.get(at..at + length)?;
-        at += length;
-        Some(slice)
-    };
-    if take(4)? != b"TINF" {
-        return None;
-    }
-    let count = i32::from_le_bytes(take(4)?.try_into().ok()?);
-    let mut tensors = HashMap::new();
-    for _ in 0..count {
-        let name_length = usize::try_from(i32::from_le_bytes(take(4)?.try_into().ok()?)).ok()?;
-        let name = std::str::from_utf8(take(name_length)?).ok()?;
-        let dtype = i32::from_le_bytes(take(4)?.try_into().ok()?);
-        let rank = usize::try_from(i32::from_le_bytes(take(4)?.try_into().ok()?)).ok()?;
-        let mut elements = 1usize;
-        for _ in 0..rank {
-            elements = elements.checked_mul(usize::try_from(i64::from_le_bytes(take(8)?.try_into().ok()?)).ok()?)?;
-        }
-        let width = [2, 4, 4, 8, 1].get(usize::try_from(dtype).ok()?)?;
-        tensors.insert(name, Tensor { dtype, bytes: take(elements.checked_mul(*width)?)? });
-    }
-    Some(tensors)
-}
-
-fn floats(tensor: &Tensor) -> Option<Vec<f32>> {
-    match tensor.dtype {
-        0 => Some(tensor.bytes.chunks_exact(2).map(|value| half::f16::from_le_bytes(value.try_into().expect("two-byte chunk")).to_f32()).collect()),
-        1 => Some(tensor.bytes.chunks_exact(4).map(|value| f32::from_le_bytes(value.try_into().expect("four-byte chunk"))).collect()),
-        _ => None,
-    }
-}
-
-fn integers(tensor: &Tensor) -> Option<Vec<i32>> {
-    (tensor.dtype == 2).then(|| tensor.bytes.chunks_exact(4).map(|value| i32::from_le_bytes(value.try_into().expect("four-byte chunk"))).collect())
 }
 
 #[cfg(test)]

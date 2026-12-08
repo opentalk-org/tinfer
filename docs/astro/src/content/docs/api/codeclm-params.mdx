@@ -1,0 +1,70 @@
+---
+title: CodecLM parameters
+description: Settings, voices and control tags of the codec language model.
+---
+
+`model: codeclm` is a language model that continues a voice's reference recording with
+the request's text and generates codec codes, 40 ms of audio at a time. It needs a CUDA
+device.
+
+## Settings
+
+Configure these fields in model `settings`; Rust callers can override the sampling fields
+through `StreamParams.model`. Missing and unknown fields are rejected.
+
+| Field | Purpose |
+| --- | --- |
+| `temperature` | Sampling temperature, 0 to 2; 0 takes the likeliest code |
+| `top_k` | Codes of each codebook the sampler chooses among |
+| `tag_guidance` | How strongly control tags steer the speech; 1 renders them as the model does |
+| `seed` | Fixed seed or null for a new one per stream |
+| `cache_gb` | Device memory for attention keys and values, shared by all streams and cached voices |
+
+```yaml
+models:
+  - id: narrator
+    model: codeclm
+    path: artifacts/models/narrator
+    device: cuda:0
+    max_batch: 32
+    max_streams: 256
+    settings: {temperature: 0.8, top_k: 50, tag_guidance: 1.0, seed: null, cache_gb: 6.0}
+```
+
+## Control tags
+
+Tags are written in the text as `<|category:tag|>`. In SSML, escape them: `&lt;|style:whispering|&gt;`.
+
+| Where | Tags |
+| --- | --- |
+| Start of a sentence | `emotion:*`, `style:*`, `prosody:speed_*`, `prosody:pitch_*`, `prosody:expressive_*` |
+| Anywhere | `sfx:*`, `prosody:pause`, `prosody:long_pause` |
+
+A tag at the start of a sentence applies to that sentence only. The tags a model knows are
+the `<|category:tag|>` tokens of its `tokenizer.json`.
+
+With `tag_guidance` other than 1, a sentence with tags is generated twice in the same
+batch, with and without its tags, and each code is sampled from
+`plain + tag_guidance × (tagged − plain)`. Values above 1 make the tags stronger, values
+between 0 and 1 weaker. Sentences without tags, and all sentences at 1, run once.
+HTTP and WebSocket requests set it per request as `voice_settings.tag_guidance`.
+
+## Voices
+
+A voice is a reference recording's transcript and codec codes. Its attention keys and
+values are computed on first use and stay on the device, so later requests with the voice
+start from the end of the reference. The 16 most recently used voices stay cached.
+
+## Export
+
+```bash
+tinfer-codeclm-export CHECKPOINT_DIR -o artifacts/models/narrator \
+  --supported-languages pl --default-language pl \
+  --alignment-head head.pt
+tinfer-codeclm-import-voice reference_codes.npy --text "What the reference says." \
+  --tokenizer artifacts/models/narrator/tokenizer.json \
+  -o artifacts/models/narrator/voices/anna.tinf
+```
+
+`reference_codes.npy` holds the reference's codes under the delay pattern, `[rows, 8]`.
+Without `--alignment-head` the model reports no word timings.

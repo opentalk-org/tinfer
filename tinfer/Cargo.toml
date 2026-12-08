@@ -10,7 +10,7 @@ exclude = ["espeak_align/espeak_align_core"]
 
 [features]
 default = []
-cuda = ["dep:cudarc", "dep:memmap2", "dep:safetensors"]
+cuda = ["dep:cudarc", "dep:memmap2", "dep:safetensors", "dep:tokenizers"]
 
 [dependencies]
 axum = { version = "0.8.9", features = ["ws"] }
@@ -39,6 +39,7 @@ toml = "0.9"
 cudarc = { version = "0.17", optional = true, default-features = false, features = ["std", "cuda-12080", "driver", "cublaslt", "dynamic-loading"] }
 memmap2 = { version = "0.9", optional = true }
 safetensors = { version = "0.6", optional = true }
+tokenizers = { version = "0.23.2", default-features = false, features = ["onig"], optional = true }
 
 [build-dependencies]
 tonic-build = "0.12"

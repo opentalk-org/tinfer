@@ -67,6 +67,68 @@ impl Conv {
     }
 }
 
+/// ConvTranspose1d as one matrix product per tap, for channel counts the tensor-core kernel
+/// does not tile: tap `k` adds input row `t` into output row `t * stride + k - padding`, which
+/// a product does by striding its output's leading dimension.
+pub struct TapTransposedConv {
+    weight: Tensor,
+    bias: Tensor,
+    stride: usize,
+    padding: usize,
+}
+
+impl TapTransposedConv {
+    pub fn load(weights: &Weights, prefix: &str, stride: usize, padding: usize) -> Result<Self> {
+        let weight = weights.taps(&format!("{prefix}.weight"))?;
+        assert_eq!(weight.batch % stride, 0, "{prefix}: kernel {} is not a multiple of stride {stride}", weight.batch);
+        Ok(Self { weight, bias: weights.vector(&format!("{prefix}.bias"))?, stride, padding })
+    }
+
+    pub fn outputs(&self) -> usize {
+        self.weight.rows
+    }
+
+    /// `input` fp16 `[B, T, Cin]` with a zero halo; `output` fp32 `[B, rows, Cout]`, the first
+    /// `rows` of the transposed convolution. Every output row is written by the first tap of
+    /// its phase, which carries the bias, so those taps reach into the halo for rows whose
+    /// input lies outside `[0, T)`.
+    pub fn run(&self, gpu: &mut Gpu, input: &Tensor, output: &Tensor) -> Result<()> {
+        assert_eq!((input.dtype, output.dtype), (DType::F16, DType::F32), "transposed convolution types");
+        assert_eq!((input.cols, output.cols), (self.weight.cols, self.weight.rows), "transposed convolution channels");
+        let (outputs, inputs, stride) = (self.weight.rows, self.weight.cols, self.stride as isize);
+        for tap in 0..self.weight.batch {
+            let shift = tap as isize - self.padding as isize;
+            let first = -shift.div_euclid(stride);
+            let last = (output.rows as isize - 1 - shift).div_euclid(stride);
+            assert!(first >= -(input.halo as isize) && last < (input.rows + input.halo) as isize, "transposed convolution halo");
+            gpu.product(&Product {
+                m: outputs,
+                n: (last - first + 1) as usize,
+                k: inputs,
+                batch: input.batch,
+                a: Operand {
+                    ptr: self.weight.ptr + (tap * outputs * inputs * 2) as u64,
+                    dtype: DType::F16,
+                    ld: inputs,
+                    stride: 0,
+                    transposed: true,
+                },
+                b: Operand { ptr: input.row(first), dtype: DType::F16, ld: inputs, stride: input.item_stride(), transposed: false },
+                d: Operand {
+                    ptr: output.row(first * stride + shift),
+                    dtype: DType::F32,
+                    ld: self.stride * outputs,
+                    stride: output.item_stride(),
+                    transposed: false,
+                },
+                accumulate: tap >= self.stride,
+                bias: (tap < self.stride).then_some(self.bias.ptr),
+            })?;
+        }
+        Ok(())
+    }
+}
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct DepthwiseUpsampleParams {

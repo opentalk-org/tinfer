@@ -15,7 +15,7 @@ mod weights;
 pub use blas::{Operand, Product};
 pub use device::{Context, Gpu};
 pub use graph::Graph;
-pub use memory::{DType, Tensor};
+pub use memory::{Buffer, DType, Tensor};
 #[cfg(test)]
 pub use rows::RowRanges;
 pub use rows::{RowPool, RowTable, Rows};

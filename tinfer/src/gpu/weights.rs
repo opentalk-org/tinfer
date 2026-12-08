@@ -50,6 +50,7 @@ impl Weights {
         for ((name, view), offset) in entries.into_iter().zip(offsets) {
             let dtype = match view.dtype() {
                 Dtype::F16 => DType::F16,
+                Dtype::BF16 => DType::BF16,
                 Dtype::F32 => DType::F32,
                 other => return Err(invalid(format!("{name} has unsupported type {other:?}"))),
             };
@@ -73,6 +74,16 @@ impl Weights {
     /// A `[rows, cols]` matrix: a linear, LSTM or embedding weight.
     pub fn matrix(&self, name: &str) -> Result<Tensor> {
         Ok(self.entry(name, DType::F16, 2)?.0)
+    }
+
+    /// A `[rows, cols]` bf16 matrix.
+    pub fn wide_matrix(&self, name: &str) -> Result<Tensor> {
+        Ok(self.entry(name, DType::BF16, 2)?.0)
+    }
+
+    /// A `[rows, cols]` fp32 matrix, for products whose results need fp32's resolution.
+    pub fn full_matrix(&self, name: &str) -> Result<Tensor> {
+        Ok(self.entry(name, DType::F32, 2)?.0)
     }
 
     /// A convolution weight exported per tap, `[K, Cout, Cin]`: one matrix per batch item.

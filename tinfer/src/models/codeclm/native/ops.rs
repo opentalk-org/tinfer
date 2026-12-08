@@ -1,0 +1,180 @@
+//! The kernels of `kernels/cuda/codeclm.cu`, their parameter structs mirrored with the
+//! identical C layout, and the matrix products between them.
+
+use crate::Result;
+use crate::gpu::ops::blocks;
+use crate::gpu::{DType, Gpu, Operand, Product, Tensor};
+
+use super::{HEAD_DIM, KEY_HEADS, QUERY_HEADS};
+
+/// Per-row int32 arrays naming what each row of a pass reads and where it writes.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct RowIndex {
+    pub prefix_table: u64,
+    pub prefix_length: u64,
+    pub own_table: u64,
+    pub position: u64,
+    pub rotary: u64,
+    pub rows: i32,
+}
+
+/// One layer's keys and values and the page tables that list them.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Cache {
+    pub keys: u64,
+    pub values: u64,
+    pub tables: u64,
+    pub table_pages: i32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct EmbedParams {
+    tokens: u64,
+    text: u64,
+    codes: u64,
+    table: u64,
+    output: u64,
+    rows: i32,
+    width: i32,
+    codebooks: i32,
+    codebook_size: i32,
+    table_bf16: i32,
+}
+
+/// Where a row's input comes from: per row a text token, or negative for the row's codes.
+pub struct Text<'a> {
+    pub tokens: &'a Tensor,
+    pub embedding: &'a Tensor,
+}
+
+/// Each row of fp32 `output`: its token's row of the text embedding, or the sum of its codes'
+/// rows of `table`, which holds `codebook_size` rows per codebook, one codebook after another.
+pub fn embed(gpu: &mut Gpu, text: Option<Text>, codes: &Tensor, table: &Tensor, codebook_size: usize, output: &Tensor) -> Result<()> {
+    assert_eq!((codes.dtype, output.dtype, table.cols), (DType::I32, DType::F32, output.cols), "embedding operands");
+    let params = EmbedParams {
+        tokens: text.as_ref().map_or(0, |text| text.tokens.ptr),
+        text: text.as_ref().map_or(0, |text| text.embedding.ptr),
+        codes: codes.ptr,
+        table: table.ptr,
+        output: output.ptr,
+        rows: (output.batch * output.rows) as i32,
+        width: output.cols as i32,
+        codebooks: codes.cols as i32,
+        codebook_size: codebook_size as i32,
+        table_bf16: i32::from(table.dtype == DType::BF16),
+    };
+    gpu.launch("codeclm_embed", blocks(output.elements()), 256, params)
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct NormParams {
+    input: u64,
+    scale: u64,
+    output: u64,
+    rows: i32,
+    width: i32,
+    output_bf16: i32,
+}
+
+/// RMS norm of fp32 rows, scaled per column, into a bf16 operand or fp32.
+pub fn norm(gpu: &mut Gpu, input: &Tensor, scale: &Tensor, output: &Tensor) -> Result<()> {
+    assert_eq!((input.dtype, input.cols, scale.cols), (DType::F32, output.cols, output.cols), "norm operands");
+    let params = NormParams {
+        input: input.ptr,
+        scale: scale.ptr,
+        output: output.ptr,
+        rows: input.rows as i32,
+        width: input.cols as i32,
+        output_bf16: i32::from(output.dtype == DType::BF16),
+    };
+    gpu.launch("codeclm_norm", [input.rows as u32, 1, 1], 256, params)
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct ProjectParams {
+    input: u64,
+    queries: u64,
+    index: RowIndex,
+    cache: Cache,
+    query_scale: u64,
+    key_scale: u64,
+    frequencies: u64,
+}
+
+/// The per-head norm scales of a layer's queries and keys, and the rotary frequencies.
+pub struct Rotation<'a> {
+    pub query_scale: &'a Tensor,
+    pub key_scale: &'a Tensor,
+    pub frequencies: u64,
+}
+
+/// Splits each row's stacked projection into normed, rotated queries and writes its key and
+/// value into the row's own position of the cache.
+pub fn project(gpu: &mut Gpu, input: &Tensor, queries: &Tensor, index: RowIndex, cache: Cache, rotation: Rotation) -> Result<()> {
+    assert_eq!(input.cols, (QUERY_HEADS + 2 * KEY_HEADS) * HEAD_DIM, "stacked projection width");
+    let params = ProjectParams {
+        input: input.ptr,
+        queries: queries.ptr,
+        index,
+        cache,
+        query_scale: rotation.query_scale.ptr,
+        key_scale: rotation.key_scale.ptr,
+        frequencies: rotation.frequencies,
+    };
+    gpu.launch("codeclm_project", [(QUERY_HEADS + 2 * KEY_HEADS) as u32, index.rows as u32, 1], (HEAD_DIM / 2) as u32, params)
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct AttendParams {
+    queries: u64,
+    index: RowIndex,
+    cache: Cache,
+    output: u64,
+    scale: f32,
+}
+
+/// Each row's attention over its prefix and its own positions, into bf16 `[rows, 32 * 128]`.
+pub fn attend(gpu: &mut Gpu, queries: &Tensor, index: RowIndex, cache: Cache, output: &Tensor) -> Result<()> {
+    assert_eq!((output.dtype, output.cols), (DType::BF16, QUERY_HEADS * HEAD_DIM), "attention output");
+    let params = AttendParams { queries: queries.ptr, index, cache, output: output.ptr, scale: (HEAD_DIM as f32).sqrt().recip() };
+    gpu.launch("codeclm_attend", [KEY_HEADS as u32, index.rows as u32, 1], 128, params)
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct GateParams {
+    input: u64,
+    output: u64,
+    rows: i32,
+    width: i32,
+}
+
+/// `silu(gate) * up` over fp32 rows of `[gate, up]` halves, into a bf16 operand.
+pub fn gate(gpu: &mut Gpu, input: &Tensor, output: &Tensor) -> Result<()> {
+    assert_eq!((input.cols, output.dtype), (2 * output.cols, DType::BF16), "gate operands");
+    let params = GateParams { input: input.ptr, output: output.ptr, rows: output.rows as i32, width: output.cols as i32 };
+    gpu.launch("codeclm_gate", blocks(output.elements()), 256, params)
+}
+
+/// `output = input · weightᵀ` over rows, added to `output` when `accumulate`: `weight`
+/// `[out, in]`, `input` `[rows, in]` of the weight's type, `output` fp32 `[rows, out]`.
+pub fn linear(gpu: &mut Gpu, weight: &Tensor, input: &Tensor, output: &Tensor, accumulate: bool) -> Result<()> {
+    assert_eq!((input.dtype, input.cols, output.cols), (weight.dtype, weight.cols, weight.rows), "linear operands");
+    gpu.product(&Product {
+        m: weight.rows,
+        n: input.rows,
+        k: weight.cols,
+        batch: 1,
+        a: Operand { ptr: weight.ptr, dtype: weight.dtype, ld: weight.cols, stride: 0, transposed: true },
+        b: Operand { ptr: input.ptr, dtype: input.dtype, ld: input.cols, stride: 0, transposed: false },
+        d: Operand { ptr: output.ptr, dtype: DType::F32, ld: output.cols, stride: 0, transposed: false },
+        accumulate,
+        bias: None,
+    })
+}
