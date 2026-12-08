@@ -7,11 +7,11 @@ use crate::Result;
 use crate::gpu::ops::axpby;
 use crate::gpu::{DType, Gpu, Tensor};
 
-use super::ops::{Rotation, RowIndex, Text, attend, embed, gate, linear, norm, project};
+use super::ops::{Rotation, RowIndex, Text, W8_SHARES, attend, embed, fold, gate, linear, norm, project, quantized, quantized_parts};
 use super::{CODEBOOK_SIZE, CODEBOOKS, HEAD_DIM, HIDDEN, Network, Pool, QUERY_HEADS};
 
 /// Rows of a pass are padded to a multiple of this, so few distinct products are planned.
-const ROW_STEP: usize = 8;
+pub const ROW_STEP: usize = 8;
 /// The layer whose output the alignment head reads.
 pub const MIDDLE: usize = 18;
 
@@ -41,9 +41,65 @@ fn index_tensor(gpu: &mut Gpu, values: Vec<i32>, cols: usize) -> Result<Tensor> 
     Ok(tensor)
 }
 
-/// Runs `rows` through every layer and reads back the first `read` rows' logits, and every
-/// row's middle hidden state when `middle`. Rows are independent of their order, so the rows
-/// to read go first.
+/// The int32 arrays a pass reads its rows from, on the device.
+pub struct Rows<'a> {
+    /// A text token per row, or negative for a row of codes.
+    pub tokens: &'a Tensor,
+    pub codes: &'a Tensor,
+    pub index: RowIndex,
+}
+
+/// Embeds the rows and runs them through every layer: the fp32 hidden state before the final
+/// norm, and the one after the middle layer.
+pub fn layers(gpu: &mut Gpu, network: &Network, pool: &Pool, rows: &Rows) -> Result<(Tensor, Tensor)> {
+    let (index, count) = (rows.index, rows.index.rows as usize);
+    assert_eq!(count % ROW_STEP, 0, "rows of a pass come in steps of {ROW_STEP}");
+    let hidden = gpu.alloc(DType::F32, 1, count, HIDDEN, 0);
+    embed(gpu, Some(Text { tokens: rows.tokens, embedding: &network.text }), rows.codes, &network.audio, CODEBOOK_SIZE, &hidden)?;
+    let normed = gpu.alloc(DType::BF16, 1, count, HIDDEN, 0);
+    let projection = gpu.alloc(DType::F32, 1, count, network.layers[0].projection.weight.cols, 0);
+    let queries = gpu.alloc(DType::F32, 1, count, QUERY_HEADS * HEAD_DIM, 0);
+    let attended = gpu.alloc(DType::BF16, 1, count, QUERY_HEADS * HEAD_DIM, 0);
+    let wide = gpu.alloc(DType::F32, 1, count, network.layers[0].wide.weight.cols, 0);
+    let gated = gpu.alloc(DType::BF16, 1, count, network.layers[0].wide.weight.cols / 2, 0);
+    let kept = gpu.alloc(DType::F32, 1, count, HIDDEN, 0);
+    // What a product adds to the hidden state arrives as parts, which the next norm adds.
+    let parts = gpu.alloc(DType::F32, 1, W8_SHARES * count, HIDDEN, 0);
+    let mut owed = false;
+    for (number, layer) in network.layers.iter().enumerate() {
+        let cache = pool.layer(number);
+        norm(gpu, &hidden, &layer.input_scale, &normed, owed.then_some(&parts))?;
+        quantized(gpu, &layer.projection, &normed, &projection)?;
+        let rotation = Rotation { query_scale: &layer.query_scale, key_scale: &layer.key_scale, frequencies: network.frequencies.ptr };
+        project(gpu, &projection, &queries, index, cache, rotation)?;
+        attend(gpu, &queries, index, cache, &attended)?;
+        quantized_parts(gpu, &layer.output, &attended, &parts)?;
+        norm(gpu, &hidden, &layer.mlp_scale, &normed, Some(&parts))?;
+        quantized(gpu, &layer.wide, &normed, &wide)?;
+        gate(gpu, &wide, &gated)?;
+        quantized_parts(gpu, &layer.down, &gated, &parts)?;
+        owed = number + 1 != MIDDLE;
+        if number + 1 == MIDDLE {
+            fold(gpu, &hidden, &parts)?;
+            axpby(gpu, 1.0, &hidden, 0.0, &hidden, &kept)?;
+        }
+    }
+    fold(gpu, &hidden, &parts)?;
+    Ok((hidden, kept))
+}
+
+/// The logits of the row each hidden state predicts, fp32 `[rows, 8 × 1026]`.
+pub fn logits(gpu: &mut Gpu, network: &Network, hidden: &Tensor) -> Result<Tensor> {
+    let last = gpu.alloc(DType::F32, 1, hidden.rows, HIDDEN, 0);
+    norm(gpu, hidden, &network.scale, &last, None)?;
+    let logits = gpu.alloc(DType::F32, 1, hidden.rows, network.head.rows, 0);
+    linear(gpu, &network.head, &last, &logits, false)?;
+    Ok(logits)
+}
+
+/// Runs `rows`, given by the host, through every layer and reads back the first `read` rows'
+/// logits, and every row's middle hidden state when `middle`. Rows are independent of their
+/// order, so the rows to read go first.
 pub fn forward(gpu: &mut Gpu, network: &Network, pool: &Pool, rows: &[RowInput], read: usize, middle: bool) -> Result<Outputs> {
     let mark = gpu.mark();
     let count = rows.len().next_multiple_of(ROW_STEP);
@@ -61,35 +117,8 @@ pub fn forward(gpu: &mut Gpu, network: &Network, pool: &Pool, rows: &[RowInput],
         rotary: index_tensor(gpu, column(|row| row.prefix_length + row.position), 1)?.ptr,
         rows: count as i32,
     };
-    let hidden = gpu.alloc(DType::F32, 1, count, HIDDEN, 0);
-    embed(gpu, Some(Text { tokens: &tokens, embedding: &network.text }), &codes, &network.audio, CODEBOOK_SIZE, &hidden)?;
-    let normed = gpu.alloc(DType::BF16, 1, count, HIDDEN, 0);
-    let projection = gpu.alloc(DType::F32, 1, count, network.layers[0].projection.rows, 0);
-    let queries = gpu.alloc(DType::F32, 1, count, QUERY_HEADS * HEAD_DIM, 0);
-    let attended = gpu.alloc(DType::BF16, 1, count, QUERY_HEADS * HEAD_DIM, 0);
-    let wide = gpu.alloc(DType::F32, 1, count, network.layers[0].wide.rows, 0);
-    let gated = gpu.alloc(DType::BF16, 1, count, network.layers[0].wide.rows / 2, 0);
-    let kept = gpu.alloc(DType::F32, 1, count, HIDDEN, 0);
-    for (number, layer) in network.layers.iter().enumerate() {
-        let cache = pool.layer(number);
-        norm(gpu, &hidden, &layer.input_scale, &normed)?;
-        linear(gpu, &layer.projection, &normed, &projection, false)?;
-        let rotation = Rotation { query_scale: &layer.query_scale, key_scale: &layer.key_scale, frequencies: network.frequencies.ptr };
-        project(gpu, &projection, &queries, index, cache, rotation)?;
-        attend(gpu, &queries, index, cache, &attended)?;
-        linear(gpu, &layer.output, &attended, &hidden, true)?;
-        norm(gpu, &hidden, &layer.mlp_scale, &normed)?;
-        linear(gpu, &layer.wide, &normed, &wide, false)?;
-        gate(gpu, &wide, &gated)?;
-        linear(gpu, &layer.down, &gated, &hidden, true)?;
-        if number + 1 == MIDDLE {
-            axpby(gpu, 1.0, &hidden, 0.0, &hidden, &kept)?;
-        }
-    }
-    let last = gpu.alloc(DType::F32, 1, count, HIDDEN, 0);
-    norm(gpu, &hidden, &network.scale, &last)?;
-    let logits = gpu.alloc(DType::F32, 1, count, network.head.rows, 0);
-    linear(gpu, &network.head, &last, &logits, false)?;
+    let (hidden, kept) = layers(gpu, network, pool, &Rows { tokens: &tokens, codes: &codes, index })?;
+    let logits = logits(gpu, network, &hidden)?;
     // A planning pass only measures the arena; there is nothing to read back.
     let mut outputs = Outputs { logits: Vec::new(), middle: Vec::new() };
     if !gpu.is_planning() {

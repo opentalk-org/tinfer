@@ -71,7 +71,7 @@ fn data_type(dtype: DType) -> sys::cudaDataType {
         DType::F16 => sys::cudaDataType::CUDA_R_16F,
         DType::BF16 => sys::cudaDataType::CUDA_R_16BF,
         DType::F32 => sys::cudaDataType::CUDA_R_32F,
-        DType::I32 | DType::U64 => unreachable!("integer products are not used"),
+        DType::I8 | DType::I32 | DType::U64 => unreachable!("integer products are not used"),
     }
 }
 

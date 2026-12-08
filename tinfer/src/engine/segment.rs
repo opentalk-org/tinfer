@@ -4,7 +4,7 @@
 
 use std::ops::Range;
 
-use crate::models::Token;
+use crate::models::{Cue, Styling, Token};
 use crate::text::{Boundary, PreparedChunk};
 
 /// A unit ready to deliver: its text, its span of the stream text, and its tokens, whose
@@ -13,12 +13,15 @@ pub(crate) struct PreparedUnit {
     pub text: String,
     pub source: Range<usize>,
     pub tokens: Vec<Token>,
+    /// The styles open at its start and what the markup asks for inside it.
+    pub styles: Vec<Styling>,
+    pub cues: Vec<Cue>,
 }
 
 /// One unit per piece of at most `max` tokens; a chunk that fits is one unit, unchanged.
 pub(crate) fn segment(chunk: PreparedChunk, tokens: Vec<Token>, max: usize) -> Vec<PreparedUnit> {
     if tokens.len() <= max {
-        return vec![PreparedUnit { text: chunk.text, source: chunk.source, tokens }];
+        return vec![PreparedUnit { text: chunk.text, source: chunk.source, tokens, styles: Vec::new(), cues: Vec::new() }];
     }
     let cuts = cuts(&tokens, max);
     // A running maximum: the pieces' texts partition the chunk even where sources step back.
@@ -42,7 +45,7 @@ pub(crate) fn segment(chunk: PreparedChunk, tokens: Vec<Token>, max: usize) -> V
             .map(|token| Token { source: rebase(&token.source, low, high), ..token })
             .collect::<Vec<_>>();
         let end = if index + 1 == cuts.len() { chunk.source.end } else { chunk.source.start + high };
-        units.push(PreparedUnit { text: chunk.text[low..high].to_owned(), source: chunk.source.start + low..end, tokens: piece });
+        units.push(PreparedUnit { text: chunk.text[low..high].to_owned(), source: chunk.source.start + low..end, tokens: piece, styles: Vec::new(), cues: Vec::new() });
     }
     units
 }

@@ -1,0 +1,93 @@
+//! Voices kept in the pool: a voice's prefix is run once into pages of its own, which every
+//! take of the voice reads. The voice unused longest makes room for a new one.
+
+use std::path::Path;
+
+use super::native::{CODEBOOKS, Network, PAGE, Pool, RowInput, forward};
+use super::voice::Voice;
+use crate::Result;
+use crate::gpu::Gpu;
+
+/// Voices kept at once.
+pub(super) const VOICE_TABLES: usize = 16;
+/// Rows of a pass while a voice's prefix is filled in.
+pub(super) const VOICE_ROWS: usize = 128;
+
+struct Cached {
+    name: String,
+    pages: Vec<u32>,
+    length: usize,
+    /// Takes reading it now; it stays while there are any.
+    users: usize,
+    used: u64,
+}
+
+pub(super) struct Voices {
+    cached: Vec<Option<Cached>>,
+    /// Voice `index` lists its pages in table `first_table + index`.
+    first_table: usize,
+    clock: u64,
+}
+
+impl Voices {
+    pub fn new(first_table: usize) -> Self {
+        Self { cached: (0..VOICE_TABLES).map(|_| None).collect(), first_table, clock: 0 }
+    }
+
+    pub fn table(&self, voice: usize) -> usize {
+        self.first_table + voice
+    }
+
+    pub fn length(&self, voice: usize) -> usize {
+        self.cached[voice].as_ref().expect("a voice in use is cached").length
+    }
+
+    pub fn hold(&mut self, voice: usize) {
+        self.cached[voice].as_mut().expect("a voice in use is cached").users += 1;
+    }
+
+    pub fn release(&mut self, voice: usize) {
+        self.cached[voice].as_mut().expect("a voice in use is cached").users -= 1;
+    }
+
+    /// Drops the voice unused longest that no take reads; false when there is none.
+    pub fn evict(&mut self, pool: &mut Pool) -> bool {
+        let idle = self.cached.iter().enumerate().filter_map(|(index, voice)| Some((voice.as_ref().filter(|voice| voice.users == 0)?.used, index)));
+        let Some((_, index)) = idle.min() else { return false };
+        pool.give(self.cached[index].take().expect("an idle voice is cached").pages);
+        true
+    }
+
+    /// The cached voice `name`, running its prefix first when it is not cached and leaving
+    /// `spare` pages free; none when the pool has no room for it until takes finish.
+    pub fn get(&mut self, gpu: &mut Gpu, network: &Network, pool: &mut Pool, name: &str, path: &Path, spare: usize) -> Result<Option<usize>> {
+        self.clock += 1;
+        if let Some(index) = self.cached.iter().position(|voice| voice.as_ref().is_some_and(|voice| voice.name == name)) {
+            self.cached[index].as_mut().expect("found above").used = self.clock;
+            return Ok(Some(index));
+        }
+        let voice = Voice::read(path)?;
+        let needed = voice.length().div_ceil(PAGE);
+        while pool.free_pages() < needed + spare || self.cached.iter().all(Option::is_some) {
+            if !self.evict(pool) {
+                return Ok(None);
+            }
+        }
+        let index = self.cached.iter().position(Option::is_none).expect("a voice table is free");
+        let pages = pool.take(needed).expect("free pages were counted");
+        let table = self.table(index) as i32;
+        pool.list(gpu, table as usize, &pages)?;
+        let trash = pool.trash() as i32;
+        let text = voice.tokens.iter().map(|token| (*token, [0; CODEBOOKS]));
+        let rows = text
+            .chain(voice.codes.iter().map(|codes| (-1, *codes)))
+            .enumerate()
+            .map(|(position, (token, codes))| RowInput { token, codes, prefix_table: trash, prefix_length: 0, own_table: table, position: position as i32 })
+            .collect::<Vec<_>>();
+        for rows in rows.chunks(VOICE_ROWS) {
+            forward(gpu, network, pool, rows, 0, false)?;
+        }
+        self.cached[index] = Some(Cached { name: name.to_owned(), pages, length: voice.length(), users: 0, used: self.clock });
+        Ok(Some(index))
+    }
+}

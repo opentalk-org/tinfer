@@ -31,6 +31,30 @@ pub struct Scope {
     pub gain: f64,
 }
 
+/// A delivery style by its name in the model's list.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Styling {
+    pub name: String,
+    /// How strongly it applies, in [0, 1]; absent leaves the model's setting.
+    pub strength: Option<f64>,
+}
+
+/// Something the markup asks for at a point of a text, without cutting the text there.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Cue {
+    /// Byte offset into the text it belongs to.
+    pub at: usize,
+    pub mark: Mark,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Mark {
+    /// A vocalization of a kind in the model's list.
+    Action(String),
+    /// The styles open from here on, outermost first: a style opened or closed.
+    Styles(Vec<Styling>),
+}
+
 /// How a unit is said, from the markup enclosing it. A control the model does not declare is
 /// rejected before it reaches a unit, so it stays at its neutral value.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -67,6 +91,10 @@ pub struct TokenizeInput<'a> {
     pub stream: u64,
     pub text: &'a str,
     pub scope: &'a Scope,
+    /// The styles open where the text starts, outermost first; each is one the model lists.
+    pub styles: &'a [Styling],
+    /// What the markup asks for inside the text, in order.
+    pub cues: &'a [Cue],
 }
 
 /// Committed text for one stream, already in the model's tokens and within `max_tokens`.
@@ -76,6 +104,10 @@ pub struct Unit {
     pub id: u64,
     pub text: String,
     pub scope: Scope,
+    /// The styles open where the unit starts, and what the markup asks for inside it, as
+    /// its tokens were made with.
+    pub styles: Vec<Styling>,
+    pub cues: Vec<Cue>,
     /// Never empty: text without tokens renders nothing and never reaches the model.
     pub tokens: Vec<Token>,
 }

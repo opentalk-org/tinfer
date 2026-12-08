@@ -12,6 +12,8 @@ pub enum DType {
     /// bfloat16: fp32's range at half the size, as large language models store their weights.
     BF16,
     F32,
+    /// Weights quantized to 8 bits, scaled by a vector stored beside them.
+    I8,
     I32,
     U64,
 }
@@ -19,6 +21,7 @@ pub enum DType {
 impl DType {
     pub fn size(self) -> usize {
         match self {
+            Self::I8 => 1,
             Self::F16 | Self::BF16 => 2,
             Self::F32 | Self::I32 => 4,
             Self::U64 => 8,

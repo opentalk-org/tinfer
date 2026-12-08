@@ -3,7 +3,7 @@ use super::timeline::Barrier;
 use std::time::Duration;
 
 use crate::markup::{Control, Event, Input, Language, Prosody, Setting, Strength, Volume};
-use crate::models::{Controls, Scope};
+use crate::models::{Controls, Cue, Mark, Scope, Styling};
 use crate::text::Chunker;
 use crate::{Error, Result};
 
@@ -21,6 +21,8 @@ pub(crate) struct Timed {
 pub(crate) enum Opened {
     /// The scope that applied before it.
     Scope(Scope),
+    /// The styles that were open before it.
+    Styles(Vec<Styling>),
     /// A substitution whose enclosed input started at this input offset.
     Substitute { alias: String, input: usize },
 }
@@ -82,11 +84,22 @@ impl Request {
                 let controls = Controls { stability: Some(stability), ..self.input_scope.controls };
                 self.open_scope(Scope { controls, ..self.input_scope.clone() })?;
             }
+            // A style cuts nothing: it is a point in the text, so sentences stay whole.
+            Input::Open(Control::Style(style)) => {
+                self.opened.push(Opened::Styles(self.marks.input.clone()));
+                self.marks.input.push(Styling { name: style.name.expect("checked styles have a name"), strength: style.strength });
+                self.marks.pending.push_back(Cue { at: self.text.len(), mark: Mark::Styles(self.marks.input.clone()) });
+            }
+            Input::Event(Event::Action(action)) => self.marks.pending.push_back(Cue { at: self.text.len(), mark: Mark::Action(action.kind) }),
             Input::Open(Control::Substitute(alias)) => self.opened.push(Opened::Substitute { alias, input: self.input_length }),
             Input::Close => match self.opened.pop().expect("closes are checked against opens") {
                 Opened::Scope(scope) => {
                     self.timed = self.timed.filter(|timed| timed.depth != self.opened.len() + 1);
                     self.set_scope(scope)?;
+                }
+                Opened::Styles(styles) => {
+                    self.marks.pending.push_back(Cue { at: self.text.len(), mark: Mark::Styles(styles.clone()) });
+                    self.marks.input = styles;
                 }
                 Opened::Substitute { alias, input } => {
                     let start = self.text.len();
@@ -126,8 +139,8 @@ impl Request {
 /// Inputs that would cut a duration-controlled span into several units.
 fn splits(input: &Input) -> bool {
     match input {
-        Input::Event(_) => true,
-        Input::Open(control) => !matches!(control, Control::Substitute(_)),
+        Input::Event(event) => !matches!(event, Event::Action(_)),
+        Input::Open(control) => !matches!(control, Control::Substitute(_) | Control::Style(_)),
         Input::Text(_) | Input::Close => false,
     }
 }

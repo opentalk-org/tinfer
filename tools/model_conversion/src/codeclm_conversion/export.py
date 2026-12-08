@@ -13,23 +13,37 @@ from safetensors.torch import save_file
 from codeclm_conversion.layout import AUDIO_EMBEDDING, BODY, CODEBOOKS, CODEC, CODEC_PARTS, HEAD_DIM, LAYERS, ROPE_THETA, SAMPLE_RATE, TEXT_EMBEDDING
 
 
+def quantize(weight: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    """A matrix `[out, in]` as 8-bit weights `[in, out]` with one fp32 scale per output, whose
+    largest magnitude maps to 127. Inputs lead so the product reads its weights in order."""
+    weight = weight.float()
+    scale = weight.abs().amax(dim=1).clamp(min=1e-12) / 127.0
+    return (weight / scale[:, None]).round().clamp(-127, 127).to(torch.int8).T.contiguous(), scale
+
+
 def layer_tensors(source, index: int) -> dict[str, torch.Tensor]:
-    """One layer's matrices as bf16 GEMM operands and its norm scales as fp32. The query, key and
-    value projections are stacked into one product, and so are the MLP's gate and up projections."""
+    """One layer's matrices as 8-bit weights with their scales, and its norm scales as fp32. The
+    query, key and value projections are stacked into one product, and so are the MLP's gate
+    and up projections."""
     prefix = f"{BODY}layers.{index}."
     attention = prefix + "self_attn."
     matrix = lambda name: source.get_tensor(name).to(torch.bfloat16)
     scale = lambda name: source.get_tensor(name).float()
-    return {
-        f"layers.{index}.qkv": torch.cat([matrix(attention + f"{part}_proj.weight") for part in "qkv"]),
-        f"layers.{index}.o": matrix(attention + "o_proj.weight"),
-        f"layers.{index}.gu": torch.cat([matrix(prefix + "mlp.gate_proj.weight"), matrix(prefix + "mlp.up_proj.weight")]),
-        f"layers.{index}.down": matrix(prefix + "mlp.down_proj.weight"),
+    matrices = {
+        "qkv": torch.cat([matrix(attention + f"{part}_proj.weight") for part in "qkv"]),
+        "o": matrix(attention + "o_proj.weight"),
+        "gu": torch.cat([matrix(prefix + "mlp.gate_proj.weight"), matrix(prefix + "mlp.up_proj.weight")]),
+        "down": matrix(prefix + "mlp.down_proj.weight"),
+    }
+    tensors = {
         f"layers.{index}.ln1": scale(prefix + "input_layernorm.weight"),
         f"layers.{index}.ln2": scale(prefix + "post_attention_layernorm.weight"),
         f"layers.{index}.qn": scale(attention + "q_norm.weight"),
         f"layers.{index}.kn": scale(attention + "k_norm.weight"),
     }
+    for name, value in matrices.items():
+        tensors[f"layers.{index}.{name}"], tensors[f"layers.{index}.{name}.scale"] = quantize(value)
+    return tensors
 
 
 def code_table(codec: dict[str, torch.Tensor]) -> torch.Tensor:

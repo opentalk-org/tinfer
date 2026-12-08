@@ -1,183 +1,189 @@
-//! One unit being spoken: its text in the pool, the rows of codes sampled so far, and how much
-//! of their audio has been handed out.
+//! What the host keeps about a unit being generated: the slots it holds, the text rows still
+//! to run, the pages under it and how much of its audio has left.
 
+use std::collections::VecDeque;
 use std::ops::Range;
 
 use super::align::Pointer;
 use super::native::{CODEBOOKS, PAGE, TABLE_PAGES};
-use super::sampling::{Delay, Random, frames};
-use crate::{Alignment, AlignmentType};
+use crate::AlignmentType;
 
-/// The most rows a unit generates: 82 seconds.
-const MAX_ROWS: usize = 2048;
-/// Rows a unit may generate before any for its text, and for each text token. Speech takes
-/// about five rows a token; the allowance leaves room for slow delivery and pauses, and stops
-/// a unit that never samples the end code.
+/// Frames of left context a codec window decodes before the frames it hands out.
+pub(super) const CONTEXT: usize = 8;
+/// Frames held back until the frames after them exist, as the codec reads ahead.
+pub(super) const HOLD: usize = 4;
+/// Frames of a take's first chunk, and the most of a later one.
+const FIRST: usize = 4;
+const EVERY: usize = 50;
+/// Rows a take may generate: a floor for the shortest texts, then so many a token.
 const BASE_ROWS: usize = 64;
 const ROWS_PER_TOKEN: usize = 20;
-/// Frames decoded before a chunk's first, so its start continues the audio before it.
-const CONTEXT: usize = 8;
-/// The newest frames are held back until the frames after them exist: the decoder's output
-/// for a frame depends on what follows it.
-const HOLD: usize = 4;
-/// Frames in a unit's first chunk, so its first audio leaves early.
-const FIRST: usize = 4;
-/// The most frames in a later chunk; until then a chunk is as long as all sent before it, so
-/// a listener who started at the first chunk never waits while generation keeps ahead.
-const EVERY: usize = 50;
+pub(super) const MAX_ROWS: usize = 2048;
 
-/// A prompt in the pool: a table, the pages it lists so far, and the tokens it starts with.
+/// The rows a text of `tokens` tokens may generate after a prompt of `prompt` rows, within
+/// what its table holds.
+pub(super) fn row_limit(tokens: usize, prompt: usize) -> usize {
+    (BASE_ROWS + ROWS_PER_TOKEN * tokens).min(MAX_ROWS).min(TABLE_PAGES * PAGE - prompt - 1)
+}
+
+/// One slot of a take: its prompt and how far it is in the pool.
 pub(super) struct Track {
-    pub table: usize,
-    pub pages: Vec<u32>,
+    pub slot: usize,
     pub tokens: Vec<i32>,
-    /// Tokens already written to the pool.
+    /// The audio carried from the unit before, which the prompt goes on with after its
+    /// tokens: rows of codes under the delay pattern.
+    pub codes: Vec<[i32; CODEBOOKS]>,
+    /// Prompt rows handed to a step so far.
     pub filled: usize,
-    /// Positions written, tokens and rows.
-    pub length: usize,
+    pub pages: Vec<u32>,
 }
 
 impl Track {
-    pub fn new(table: usize, tokens: Vec<i32>) -> Self {
-        Self { table, pages: Vec::new(), tokens, filled: 0, length: 0 }
+    /// Pages for its prompt and `rows` generated rows, within what a table lists.
+    pub fn pages_for(&self, rows: usize) -> usize {
+        (self.prompt() + rows).div_ceil(PAGE).min(TABLE_PAGES)
     }
 
-    /// The most pages the track ever lists, for a unit of at most `rows` rows.
-    pub fn most_pages(&self, rows: usize) -> usize {
-        (self.tokens.len() + rows).div_ceil(PAGE)
+    /// Rows of its prompt.
+    pub fn prompt(&self) -> usize {
+        self.tokens.len() + self.codes.len()
     }
-}
-
-/// Frames of a take to decode and the part of them to hand out.
-pub(super) struct Window {
-    /// The frames decoded, with left context.
-    pub decoded: Range<usize>,
-    /// The frames handed out, as frames of the take.
-    pub sent: Range<usize>,
-    /// The take's last audio.
-    pub last: bool,
 }
 
 pub(super) struct Take {
+    pub stream: u64,
     pub unit: u64,
     pub text: String,
+    /// The text's tokens, for the stream's next unit to carry.
+    pub ids: Vec<i32>,
+    /// Prompt tokens of a carried text before its own.
+    pub shift: usize,
+    /// Whether the stream's next unit continues from this one.
+    pub carry: bool,
+    /// The voice's name and the styles open where the unit ends: what a unit must start
+    /// with to continue from this one.
+    pub delivery: (String, Vec<String>),
     pub alignment: AlignmentType,
-    /// Where the take is in its words, when it reports timings.
+    /// Where the take is in its words, when it reports timings or its steering changes.
     pub pointer: Option<Pointer>,
-    /// The cached voice the take continues from, and its length in positions.
+    /// Changes of the tag guidance to come: each holds once so many words are said.
+    pub schedule: VecDeque<(usize, f32)>,
     pub voice: usize,
-    pub prefix_length: usize,
-    /// The unit's text as written, tags included.
-    pub tagged: Track,
-    /// The text without its tags, when tags are guided: both tracks are fed the same rows, and
-    /// the rows are sampled from how the two tracks' predictions differ.
-    pub plain: Option<Track>,
-    pub guidance: f32,
-    pub temperature: f32,
-    pub top_k: usize,
-    pub random: Random,
-    pub delay: Delay,
-    pub rows: Vec<[i32; CODEBOOKS]>,
-    /// The row sampled last, which the next pass feeds back; none while the text fills in.
-    pub next: Option<[i32; CODEBOOKS]>,
-    /// More rows follow.
-    pub live: bool,
-    /// Frames handed out.
+    /// The slot that samples, and with guidance the slot of the text without tags after it.
+    pub tracks: Vec<Track>,
+    /// The turn after whose steps its slots went live; none while its text fills in.
+    pub ready: Option<u64>,
+    /// Rows recorded, as of the last counters the host saw.
+    pub rows: usize,
+    /// The counters showed it ended: its frames are all there.
+    pub ended: bool,
+    /// Its last chunk went to the codec. Until then the loop keeps taking turns, so the
+    /// counters are looked at again once a chunk in flight has left.
+    pub sealed: bool,
+    /// Frames handed to the codec.
     pub emitted: usize,
+    /// A codec job holds its next chunk; it asks for no other until that is handed over.
+    pub decoding: bool,
+    /// The stream closed: its audio goes nowhere and its slots are given back.
+    pub cancelled: bool,
 }
 
-/// The most rows a unit of `tokens` prompt tokens generates.
-pub(super) fn row_limit(tokens: usize) -> usize {
-    (BASE_ROWS + ROWS_PER_TOKEN * tokens).min(MAX_ROWS).min(TABLE_PAGES * PAGE - tokens)
+/// A chunk's frames: `decoded` go through the codec, `sent` of them are handed out.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Window {
+    pub decoded: Range<usize>,
+    pub sent: Range<usize>,
+    pub last: bool,
 }
 
 impl Take {
-    pub fn tracks(&mut self) -> impl Iterator<Item = &mut Track> {
-        std::iter::once(&mut self.tagged).chain(&mut self.plain)
+    pub fn slot(&self) -> usize {
+        self.tracks[0].slot
     }
 
-    pub fn row_limit(&self) -> usize {
-        row_limit(self.tagged.tokens.len())
-    }
-
-    /// Pages the take may still ask for.
-    pub fn reserved(&self) -> usize {
-        let rows = self.row_limit();
-        std::iter::once(&self.tagged).chain(&self.plain).map(|track| track.most_pages(rows) - track.pages.len()).sum()
-    }
-
-    /// The timings of a window's audio.
-    pub fn timings(&self, window: &Window) -> Option<Alignment> {
-        self.pointer.as_ref()?.alignment(self.alignment, &self.text, &window.sent, window.last)
-    }
-
-    /// The next chunk of audio, once enough new frames are settled.
-    pub fn window(&self) -> Option<Window> {
-        let complete = frames(self.rows.len());
-        let last = !self.live;
+    /// The next chunk of audio once enough new frames are settled, from windows of at most
+    /// `limit` frames; a longer one is cut and the rest follows.
+    pub fn window(&self, limit: usize) -> Option<Window> {
+        let first = self.emitted.saturating_sub(CONTEXT);
+        let all = self.rows.saturating_sub(CODEBOOKS - 1);
+        let complete = all.min(first + limit);
+        let last = self.ended && complete == all;
         let settled = if last { complete } else { complete.saturating_sub(HOLD) };
         let fresh = settled.saturating_sub(self.emitted);
         let due = match self.emitted {
             0 => fresh >= FIRST,
             emitted => fresh >= EVERY.min(emitted),
         };
-        (last || due).then(|| Window { decoded: self.emitted.saturating_sub(CONTEXT)..complete, sent: self.emitted..settled, last })
+        (last || due).then(|| Window { decoded: first..complete.max(first + 1), sent: self.emitted..settled.max(self.emitted), last })
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Take, Track, row_limit};
-    use crate::models::codeclm::sampling::{Delay, Random};
+    use std::collections::VecDeque;
 
-    fn take(rows: usize, emitted: usize, live: bool) -> Take {
+    use super::{Take, Track, Window, row_limit};
+    use crate::AlignmentType;
+
+    fn take(rows: usize, emitted: usize, ended: bool) -> Take {
         Take {
+            stream: 0,
             unit: 0,
             text: String::new(),
-            alignment: crate::AlignmentType::None,
+            ids: Vec::new(),
+            shift: 0,
+            carry: false,
+            delivery: (String::new(), Vec::new()),
+            alignment: AlignmentType::None,
             pointer: None,
+            schedule: VecDeque::new(),
             voice: 0,
-            prefix_length: 0,
-            tagged: Track::new(0, vec![1, 2, 3]),
-            plain: None,
-            guidance: 1.0,
-            temperature: 0.8,
-            top_k: 50,
-            random: Random::new(1),
-            delay: Delay::default(),
-            rows: vec![[0; 8]; rows],
-            next: None,
-            live,
+            tracks: vec![Track { slot: 0, tokens: vec![1, 2, 3], codes: Vec::new(), filled: 3, pages: Vec::new() }],
+            ready: Some(0),
+            rows,
+            ended,
+            sealed: false,
             emitted,
+            decoding: false,
+            cancelled: false,
         }
     }
 
     #[test]
     fn the_first_chunk_leaves_after_four_settled_frames() {
-        // 14 rows are 7 frames, 3 of them settled.
-        assert!(take(14, 0, true).window().is_none());
-        let window = take(15, 0, true).window().unwrap();
-        assert_eq!((window.decoded, window.sent, window.last), (0..8, 0..4, false));
+        assert_eq!(take(14, 0, false).window(96), None);
+        assert_eq!(take(15, 0, false).window(96), Some(Window { decoded: 0..8, sent: 0..4, last: false }));
     }
 
     #[test]
     fn a_later_chunk_is_as_long_as_all_before_it_up_to_fifty_frames() {
-        assert!(take(7 + 4 + 4 + 3, 4, true).window().is_none());
-        assert_eq!(take(7 + 4 + 4 + 4, 4, true).window().unwrap().sent, 4..8);
-        assert!(take(7 + 4 + 200 + 49, 200, true).window().is_none());
-        let window = take(7 + 4 + 200 + 50, 200, true).window().unwrap();
-        assert_eq!((window.decoded, window.sent), (192..254, 200..250));
+        assert_eq!(take(18, 4, false).window(96), None);
+        assert_eq!(take(19, 4, false).window(96), Some(Window { decoded: 0..12, sent: 4..8, last: false }));
+        assert_eq!(take(160, 100, false).window(96), None);
+        assert_eq!(take(161, 100, false).window(96), Some(Window { decoded: 92..154, sent: 100..150, last: false }));
     }
 
     #[test]
     fn the_last_chunk_takes_every_frame_left() {
-        let window = take(7 + 9, 4, false).window().unwrap();
-        assert_eq!((window.decoded, window.sent, window.last), (0..9, 4..9, true));
+        assert_eq!(take(30, 12, true).window(96), Some(Window { decoded: 4..23, sent: 12..23, last: true }));
+        assert_eq!(take(7, 0, true).window(96), Some(Window { decoded: 0..1, sent: 0..0, last: true }));
+    }
+
+    #[test]
+    fn a_window_past_the_limit_is_cut_and_not_the_last() {
+        assert_eq!(take(207, 20, true).window(96), Some(Window { decoded: 12..108, sent: 20..104, last: false }));
     }
 
     #[test]
     fn a_unit_generates_within_its_tokens_allowance_and_its_table() {
-        assert_eq!(row_limit(10), 264);
-        assert_eq!(row_limit(600), 2048);
+        assert_eq!(row_limit(10, 12), 264);
+        assert_eq!(row_limit(500, 502), 2048);
+        assert_eq!(row_limit(500, 2000), 48 * 64 - 2001);
+    }
+
+    #[test]
+    fn pages_cover_the_prompt_and_the_rows() {
+        let track = Track { slot: 0, tokens: vec![0; 20], codes: vec![[0; 8]; 10], filled: 0, pages: Vec::new() };
+        assert_eq!((track.pages_for(34), track.pages_for(35), track.pages_for(100_000)), (1, 2, 48));
     }
 }

@@ -52,6 +52,7 @@ impl Weights {
                 Dtype::F16 => DType::F16,
                 Dtype::BF16 => DType::BF16,
                 Dtype::F32 => DType::F32,
+                Dtype::I8 => DType::I8,
                 other => return Err(invalid(format!("{name} has unsupported type {other:?}"))),
             };
             let shape = view.shape().to_vec();
@@ -79,6 +80,11 @@ impl Weights {
     /// A `[rows, cols]` bf16 matrix.
     pub fn wide_matrix(&self, name: &str) -> Result<Tensor> {
         Ok(self.entry(name, DType::BF16, 2)?.0)
+    }
+
+    /// A `[rows, cols]` matrix of 8-bit weights; their scales are a vector of their own.
+    pub fn byte_matrix(&self, name: &str) -> Result<Tensor> {
+        Ok(self.entry(name, DType::I8, 2)?.0)
     }
 
     /// A `[rows, cols]` fp32 matrix, for products whose results need fp32's resolution.

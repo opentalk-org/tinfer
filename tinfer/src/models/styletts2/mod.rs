@@ -80,6 +80,8 @@ pub fn load(config: &ModelConfig) -> Result<Arc<dyn Model>> {
             default_language: manifest.default_language.clone(),
             sample_rate: manifest.sample_rate,
             features: controls::DECLARED.to_vec(),
+            styles: Vec::new(),
+            actions: Vec::new(),
         },
         voices,
         tokenizer,

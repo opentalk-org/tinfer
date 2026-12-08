@@ -49,10 +49,13 @@ fn fail(request: &mut Request, model: &dyn Model, error: Error) {
 fn tokenize(registry: &Registry, requests: &mut [Request]) {
     for request in requests.iter_mut().filter(|request| !request.chunks.is_empty() && !request.tokenizing) {
         request.tokenizing = true;
+        let limit = request.limit();
+        request.marks.chunks = request.chunks.iter().map(|chunk| request.marks.take(chunk, limit)).collect();
         let job = TokenizeJob {
             stream: request.id,
             scope: request.scope.clone(),
             texts: request.chunks.iter().map(|chunk| chunk.text.clone()).collect(),
+            marks: request.marks.chunks.clone(),
         };
         registry.entry(request.entry).workers.tokenize.send(job).expect("an entry's tokenizer runs while the entry exists");
     }

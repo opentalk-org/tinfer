@@ -5,7 +5,7 @@ use crate::Result;
 use crate::gpu::ops::blocks;
 use crate::gpu::{DType, Gpu, Operand, Product, Tensor};
 
-use super::{HEAD_DIM, KEY_HEADS, QUERY_HEADS};
+use super::{HEAD_DIM, KEY_HEADS, QUERY_HEADS, Quantized};
 
 /// Per-row int32 arrays naming what each row of a pass reads and where it writes.
 #[repr(C)]
@@ -75,23 +75,43 @@ struct NormParams {
     input: u64,
     scale: u64,
     output: u64,
+    parts: u64,
+    shares: i32,
     rows: i32,
     width: i32,
     output_bf16: i32,
 }
 
-/// RMS norm of fp32 rows, scaled per column, into a bf16 operand or fp32.
-pub fn norm(gpu: &mut Gpu, input: &Tensor, scale: &Tensor, output: &Tensor) -> Result<()> {
+/// RMS norm of fp32 rows, scaled per column, into a bf16 operand or fp32. With `parts`, the
+/// parts of a product `quantized_parts` left are added to the rows first, and stay added.
+pub fn norm(gpu: &mut Gpu, input: &Tensor, scale: &Tensor, output: &Tensor, parts: Option<&Tensor>) -> Result<()> {
     assert_eq!((input.dtype, input.cols, scale.cols), (DType::F32, output.cols, output.cols), "norm operands");
     let params = NormParams {
         input: input.ptr,
         scale: scale.ptr,
         output: output.ptr,
+        parts: parts.map_or(0, |parts| parts.ptr),
+        shares: W8_SHARES as i32,
         rows: input.rows as i32,
         width: input.cols as i32,
         output_bf16: i32::from(output.dtype == DType::BF16),
     };
     gpu.launch("codeclm_norm", [input.rows as u32, 1, 1], 256, params)
+}
+
+/// Adds the parts of a product `quantized_parts` left to the rows they are owed.
+pub fn fold(gpu: &mut Gpu, rows: &Tensor, parts: &Tensor) -> Result<()> {
+    let params = NormParams {
+        input: rows.ptr,
+        scale: 0,
+        output: 0,
+        parts: parts.ptr,
+        shares: W8_SHARES as i32,
+        rows: rows.rows as i32,
+        width: rows.cols as i32,
+        output_bf16: 0,
+    };
+    gpu.launch("codeclm_norm", [rows.rows as u32, 1, 1], 256, params)
 }
 
 #[repr(C)]
@@ -177,4 +197,71 @@ pub fn linear(gpu: &mut Gpu, weight: &Tensor, input: &Tensor, output: &Tensor, a
         accumulate,
         bias: None,
     })
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct W8Params {
+    x: u64,
+    w: u64,
+    scale: u64,
+    y: u64,
+    rows: i32,
+    outputs: i32,
+    inputs: i32,
+    split: i32,
+}
+
+/// Inputs a block of the 8-bit product stages at a time.
+const W8_CHUNK: usize = 64;
+/// Shares the inputs of a product with few outputs are cut into: few outputs make few
+/// blocks, and a block per share keeps the whole device reading weights.
+pub const W8_SHARES: usize = 8;
+/// Outputs past which a block takes 128 of them instead of 64.
+const W8_WIDE: usize = 8192;
+
+/// `output = input · weight` over 8-bit weights: `input` bf16 `[rows, in]`, `output` fp32
+/// `[rows, out]`.
+pub fn quantized(gpu: &mut Gpu, weight: &Quantized, input: &Tensor, output: &Tensor) -> Result<()> {
+    assert_eq!(output.rows, input.rows, "a product's output has its input's rows");
+    product(gpu, weight, input, output, 1)
+}
+
+/// The same product as `W8_SHARES` parts that sum to it, `parts` fp32 `[shares × rows, out]`,
+/// for `norm` or `fold` to add to the rows it belongs to: a sum of parts added in a fixed
+/// order is the same on every run.
+pub fn quantized_parts(gpu: &mut Gpu, weight: &Quantized, input: &Tensor, parts: &Tensor) -> Result<()> {
+    assert_eq!(parts.rows, W8_SHARES * input.rows, "a product's parts hold every share of every row");
+    product(gpu, weight, input, parts, W8_SHARES)
+}
+
+fn product(gpu: &mut Gpu, weight: &Quantized, input: &Tensor, output: &Tensor, split: usize) -> Result<()> {
+    let (inputs, outputs) = (weight.weight.rows, weight.weight.cols);
+    assert_eq!((input.dtype, input.cols, output.dtype, output.cols), (DType::BF16, inputs, DType::F32, outputs), "quantized product operands");
+    let wide = split > 1 || outputs > W8_WIDE;
+    // The row tile follows the step: a few rows must not pay for a large tile, and each
+    // tile of rows reads the weights again.
+    let (name, tile, block): (&'static str, usize, usize) = match (input.rows, wide) {
+        (..=16, false) => ("codeclm_w8_16_64", 16, 64),
+        (..=32, false) => ("codeclm_w8_32_64", 32, 64),
+        (..=64, false) => ("codeclm_w8_64_64", 64, 64),
+        (_, false) => ("codeclm_w8_128_64", 128, 64),
+        (..=16, true) => ("codeclm_w8_16_128", 16, 128),
+        (..=32, true) => ("codeclm_w8_32_128", 32, 128),
+        (..=64, true) => ("codeclm_w8_64_128", 64, 128),
+        (_, true) => ("codeclm_w8_128_128", 128, 128),
+    };
+    assert!(outputs % block == 0 && inputs % (split * W8_CHUNK) == 0, "a {inputs} by {outputs} product does not tile");
+    let params = W8Params {
+        x: input.ptr,
+        w: weight.weight.ptr,
+        scale: weight.scale.ptr,
+        y: output.ptr,
+        rows: input.rows as i32,
+        outputs: outputs as i32,
+        inputs: inputs as i32,
+        split: split as i32,
+    };
+    let grid = [(outputs / block) as u32, split as u32, input.rows.div_ceil(tile) as u32];
+    gpu.launch_as(name, || format!("w8 {inputs}x{}x{outputs}", input.rows), grid, 256, params)
 }

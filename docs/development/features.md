@@ -43,7 +43,7 @@ third option that clients must allow; no feature uses it yet.
 | Volume | `ssml.prosody.volume` | audio | gain on the unit's audio; nested dB add, `silent` keeps timing | |
 | Duration | `ssml.prosody.duration` | control | — (fitting would be emulated) | **renders**: the span as one unit, durations fitted to whole 25 ms frames |
 | Emphasis | `ssml.emphasis` | control | — | no |
-| Style | `tts.style` | control | — | no |
+| Style | `tts.style` | control | no split: hand the model the styles open where a unit starts and each place inside it where one opens or closes; only a name the model lists, with an optional strength | no |
 | Voice stability | `ssml.voice.stability` | control | — | **renders**: as the style interpolation factor, as ElevenLabs `stability` does |
 | Provider options | `tts.options` | control | — | no |
 | Native input | `tts.native` | control | — | no |
@@ -51,7 +51,7 @@ third option that clients must allow; no feature uses it yet.
 | Break strength | `ssml.break.strength` | event | split units, insert x-weak 100, weak 200, medium 400, strong 700, x-strong 1000 ms; `none` adds nothing; a bare break is strong; `time` wins | no |
 | Pause range | `tts.pause` | event | split units, insert the range midpoint; max at most 30 s | a duration slot |
 | Mark | `ssml.mark` | event | split units, report the clock | from predicted durations |
-| Action | `tts.do` | event | — | no |
+| Action | `tts.do` | event | hand the model the kind at its place inside the text it is tokenized with; only a kind the model lists | no |
 | Inserted audio | `ssml.audio` | event | — | |
 
 Protocol ids follow speech.v1 where it defines them (`ssml.prosody.duration`, `tts.style`,

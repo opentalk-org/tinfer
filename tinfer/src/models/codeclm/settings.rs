@@ -16,6 +16,10 @@ pub(super) struct Params {
     /// further, between 0 and 1 softens. Any value but 1 runs a tagged unit twice, with and
     /// without its tags, so it costs a second row of the batch.
     pub tag_guidance: f32,
+    /// Whether a sentence continues from the sentence before it in its stream: that one's
+    /// text and audio then come before its own, so the voice goes on as it was instead of
+    /// starting again from the reference.
+    pub carry: bool,
     /// Repeats a stream's sampling; absent draws a new seed per stream.
     pub seed: Option<u64>,
     /// Device memory for keys and values, shared by every stream and cached voice.

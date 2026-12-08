@@ -17,6 +17,8 @@ fn writer(kind: &'static str, alignment: AlignmentType) -> (Writer, Arc<Mutex<Bo
         default_language: "en-us".into(),
         sample_rate: 24_000,
         features: Vec::new(),
+        styles: Vec::new(),
+        actions: Vec::new(),
     };
     let voices = vec!["default".to_owned()];
     let setup = Setup {

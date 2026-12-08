@@ -125,7 +125,8 @@ fn forced_rows_reproduce_the_reference_logits() {
     let sampled = forced.chunks(CODEBOOKS).enumerate().map(|(step, _)| (step + 1).min(CODEBOOKS)).sum::<usize>();
     eprintln!("worst relative error {worst:.3e}; greedy codes agree on {agreeing} of {sampled}");
     assert!(worst < 5e-2, "logits differ from the reference by {worst:.3e}");
-    assert!(agreeing * 100 >= sampled * 97, "greedy codes agree on only {agreeing} of {sampled}");
+    // The 8-bit weights move near ties between codes; the reference ran on bf16 ones.
+    assert!(agreeing * 100 >= sampled * 94, "greedy codes agree on only {agreeing} of {sampled}");
 }
 
 #[test]
@@ -142,5 +143,41 @@ fn the_codec_decodes_the_reference_audio() {
         let error = relative_error(window, &expected);
         eprintln!("codec relative error {error:.3e}");
         assert!(error < 2e-2, "codec audio differs from the reference by {error:.3e}");
+    }
+}
+
+/// Where a decode pass spends its time at several batch sizes; prints, asserts nothing.
+#[test]
+#[ignore = "needs a CUDA GPU and TINFER_CODECLM_WEIGHTS / TINFER_CODECLM_REFERENCE"]
+fn decode_pass_timing() {
+    let (_, network, mut gpu) = setup();
+    const STREAMS: usize = 128;
+    let trash = STREAMS as i32 + 1;
+    let filler = RowInput { token: 0, codes: [0; CODEBOOKS], prefix_table: trash, prefix_length: 0, own_table: trash, position: 0 };
+    let context = gpu.context;
+    let mut pool = Pool::new(context, 5 + 2 * STREAMS, STREAMS + 2).unwrap();
+    gpu.reserve_for(|gpu| forward(gpu, &network, &pool, &[filler; FILL_ROWS], 0, true).map(drop)).unwrap();
+    pool.clear(&mut gpu).unwrap();
+    let voice = pool.take(4).unwrap();
+    pool.list(&mut gpu, STREAMS, &voice).unwrap();
+    for stream in 0..STREAMS {
+        let pages = pool.take(2).unwrap();
+        pool.list(&mut gpu, stream, &pages).unwrap();
+    }
+    // Every row reads a 250-row voice and 100 rows of its own, as a take does a few seconds in.
+    let row = |stream: usize| RowInput { token: -1, codes: [5; CODEBOOKS], prefix_table: STREAMS as i32, prefix_length: 250, own_table: stream as i32, position: 100 };
+    for batch in [1, 8, 32, 64, 80, 128] {
+        let rows = (0..batch).map(row).collect::<Vec<_>>();
+        forward(&mut gpu, &network, &pool, &rows, batch, false).unwrap();
+        let start = std::time::Instant::now();
+        for _ in 0..20 {
+            forward(&mut gpu, &network, &pool, &rows, batch, false).unwrap();
+        }
+        println!("batch {batch}: {:.2} ms a pass", start.elapsed().as_secs_f32() * 50.0);
+        gpu.start_profile();
+        forward(&mut gpu, &network, &pool, &rows, batch, false).unwrap();
+        let spans = gpu.finish_profile().unwrap();
+        let total = spans.iter().map(|span| span.1).sum::<f32>();
+        println!("  device {total:.2} ms: {}", spans.iter().map(|(label, ms, count)| format!("{label} {ms:.2}/{count}")).collect::<Vec<_>>().join(", "));
     }
 }

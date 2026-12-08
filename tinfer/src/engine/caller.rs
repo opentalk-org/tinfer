@@ -6,7 +6,7 @@ use crossbeam_channel::{Sender, bounded, unbounded};
 use super::engine::Message;
 use super::registry::EntryId;
 use crate::Result;
-use crate::models::{Model, Scope, StepInput, Token, TokenizeInput};
+use crate::models::{Cue, Model, Scope, Styling, StepInput, Token, TokenizeInput};
 
 /// One step for one model entry; outputs return in `inputs` order.
 pub(crate) struct Call {
@@ -20,6 +20,8 @@ pub(crate) struct TokenizeJob {
     pub stream: u64,
     pub scope: Scope,
     pub texts: Vec<String>,
+    /// For each text, the styles open at its start and what the markup asks for inside it.
+    pub marks: Vec<(Vec<Styling>, Vec<Cue>)>,
 }
 
 /// A job's tokens, one result per chunk.
@@ -85,7 +87,7 @@ impl Workers {
 fn tokenize_batch(model: &dyn Model, batch: Vec<TokenizeJob>) -> Vec<Tokenized> {
     let inputs = batch
         .iter()
-        .flat_map(|job| job.texts.iter().map(|text| TokenizeInput { stream: job.stream, text, scope: &job.scope }))
+        .flat_map(|job| job.texts.iter().zip(&job.marks).map(|(text, (styles, cues))| TokenizeInput { stream: job.stream, text, scope: &job.scope, styles, cues }))
         .collect::<Vec<_>>();
     let mut results = model.tokenize(&inputs).into_iter();
     assert_eq!(results.len(), inputs.len(), "the model tokenizes every input");

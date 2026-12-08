@@ -55,6 +55,21 @@ impl Gpu {
     pub fn new(context: Context) -> Result<Self> {
         context.bind()?;
         let stream = driver(result::stream::create(StreamKind::NonBlocking))?;
+        Self::on(context, stream)
+    }
+
+    /// A device whose work goes ahead of every `new` one's when both have kernels waiting:
+    /// for the work a listener waits on, beside work that only has to keep up.
+    pub fn urgent(context: Context) -> Result<Self> {
+        context.bind()?;
+        let mut stream = std::ptr::null_mut();
+        let flags = sys::CUstream_flags::CU_STREAM_NON_BLOCKING as u32;
+        // Lower numbers go first, and the driver clamps to the device's highest priority.
+        driver(unsafe { sys::cuStreamCreateWithPriority(&mut stream, flags, i32::MIN) }.result())?;
+        Self::on(context, stream)
+    }
+
+    fn on(context: Context, stream: sys::CUstream) -> Result<Self> {
         let mut device = 0;
         driver(unsafe { sys::cuCtxGetDevice(&mut device) }.result())?;
         let attribute = sys::CUdevice_attribute::CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT;

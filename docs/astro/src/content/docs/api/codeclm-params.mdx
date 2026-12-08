@@ -17,7 +17,8 @@ through `StreamParams.model`. Missing and unknown fields are rejected.
 | `temperature` | Sampling temperature, 0 to 2; 0 takes the likeliest code |
 | `top_k` | Codes of each codebook the sampler chooses among |
 | `tag_guidance` | How strongly control tags steer the speech; 1 renders them as the model does |
-| `seed` | Fixed seed or null for a new one per stream |
+| `carry` | Whether a sentence continues from the text and audio of the sentence before it in its stream |
+| `seed` | Fixed seed or null for a new one per stream. A seed fixes the codes; where chunks meet, samples can differ slightly between runs |
 | `cache_gb` | Device memory for attention keys and values, shared by all streams and cached voices |
 
 ```yaml
@@ -28,26 +29,48 @@ models:
     device: cuda:0
     max_batch: 32
     max_streams: 256
-    settings: {temperature: 0.8, top_k: 50, tag_guidance: 1.0, seed: null, cache_gb: 6.0}
+    settings: {temperature: 0.8, top_k: 50, tag_guidance: 1.0, carry: true, seed: null, cache_gb: 6.0}
 ```
+
+`max_batch` is how many sentences generate at once; further ones wait their turn. A
+sentence takes pages of `cache_gb` as it grows, about 9.4 MB for each 2.5 s of audio or 64
+text tokens, and is admitted once its text fits. A sentence that needs a page when none is
+free ends there, so size `cache_gb` for `max_batch` sentences of the usual length plus the
+cached voices.
+
+The transformer's weights are stored as 8-bit integers with a scale per output, which
+halves the memory a step reads.
 
 ## Control tags
 
-Tags are written in the text as `<|category:tag|>`. In SSML, escape them: `&lt;|style:whispering|&gt;`.
+The model's tags are asked for through the shared markup, and the names it lists are in
+its capabilities: `tts:style` takes a `name` from its emotion and style tags, `tts:do` a
+`kind` from its sound tags. A name it does not list is refused.
 
-| Where | Tags |
-| --- | --- |
-| Start of a sentence | `emotion:*`, `style:*`, `prosody:speed_*`, `prosody:pitch_*`, `prosody:expressive_*` |
-| Anywhere | `sfx:*`, `prosody:pause`, `prosody:long_pause` |
+```xml
+<tts:style name="whispering">Proszę mówić ciszej.</tts:style>
+To było zabawne <tts:do kind="laughter"/> naprawdę.
+<tts:style name="elation" strength="0.8">Wygrała pani nagrodę!</tts:style>
+```
 
-A tag at the start of a sentence applies to that sentence only. The tags a model knows are
-the `<|category:tag|>` tokens of its `tokenizer.json`.
+| Markup | Tags | Where |
+| --- | --- | --- |
+| `tts:style name` | `emotion:*`, `style:*` | Where the style opens, and at the start of each later sentence inside it; nested styles add up |
+| `tts:do kind` | `sfx:*` | Where the element stands in the text |
 
-With `tag_guidance` other than 1, a sentence with tags is generated twice in the same
-batch, with and without its tags, and each code is sampled from
-`plain + tag_guidance × (tagged − plain)`. Values above 1 make the tags stronger, values
-between 0 and 1 weaker. Sentences without tags, and all sentences at 1, run once.
-HTTP and WebSocket requests set it per request as `voice_settings.tag_guidance`.
+A style cuts no sentence. With `carry`, a sentence continues from the one before only when
+it starts in the same voice with the same styles open as that one ended.
+
+A style's `strength` sets how hard its tags steer: 0 not at all, 0.5 as the model renders
+them, 1 twice that. Without a strength the model's `tag_guidance` applies, where 1 is the
+model's own rendering. At any guidance other than 1, a unit with tags is generated twice in
+the same batch, with and without its tags, and each audio code is sampled from
+`plain + guidance × (tagged − plain)`. Where the audio ends is left to the tagged run. Units
+without tags, and all units at 1, run once.
+
+A tag can also be written in plain text as `<|category:tag|>`, which is how the HTTP and
+WebSocket endpoints, which take no markup, reach them; they set guidance per request as
+`voice_settings.tag_guidance`.
 
 ## Voices
 

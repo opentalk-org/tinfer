@@ -1,3 +1,3 @@
 mod model;
 
-pub use model::{Controls, Model, Progress, Scope, SessionSpec, StepInput, StepOutput, TextInput, Token, TokenizeInput, Unit};
+pub use model::{Controls, Cue, Mark, Model, Progress, Scope, SessionSpec, StepInput, StepOutput, Styling, TextInput, Token, TokenizeInput, Unit};

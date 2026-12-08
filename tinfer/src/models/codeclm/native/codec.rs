@@ -92,8 +92,17 @@ impl Codec {
         let mark = gpu.mark();
         let indices = gpu.alloc(DType::I32, 1, windows * frames, CODEBOOKS, 0);
         gpu.upload(&indices, codes)?;
+        let audio = self.decode_on_device(gpu, &indices, windows, frames)?;
+        let samples = if gpu.is_planning() { Vec::new() } else { gpu.download(&audio)? };
+        gpu.release(mark);
+        Ok(samples)
+    }
+
+    /// `decode` of codes already on the device, int32 `[windows × frames, 8]`; the samples
+    /// stay there, fp32 `[windows, frames × 960, 1]`, in the arena.
+    pub fn decode_on_device(&self, gpu: &mut Gpu, indices: &Tensor, windows: usize, frames: usize) -> Result<Tensor> {
         let latent = gpu.alloc(DType::F32, windows, frames, self.codes.cols, 0);
-        embed(gpu, None, &indices, &self.codes, CODES, &latent)?;
+        embed(gpu, None, indices, &self.codes, CODES, &latent)?;
         let padded = operand(gpu, &latent, Activation::NONE, self.input.padding)?;
         let mut value = gpu.alloc(DType::F32, windows, frames, self.input.outputs(), 0);
         self.input.run(gpu, &padded, &value, false)?;
@@ -113,8 +122,6 @@ impl Codec {
         let active = operand(gpu, &value, Activation::snake(&self.alpha), self.output.padding)?;
         let audio = gpu.alloc(DType::F32, windows, value.rows, 1, 0);
         self.output.run(gpu, &active, &audio, false)?;
-        let samples = if gpu.is_planning() { Vec::new() } else { gpu.download(&audio)? };
-        gpu.release(mark);
-        Ok(samples)
+        Ok(audio)
     }
 }

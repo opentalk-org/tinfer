@@ -17,14 +17,20 @@ fn main() {
     println!("cargo:rerun-if-env-changed=CUDA_HOME");
 }
 
-/// Compiles each `kernels/cuda/*.cu` into a fatbin with machine code for the supported GPUs and PTX
+/// Compiles each `.cu` under `kernels/cuda` into a fatbin with machine code for the supported GPUs and PTX
 /// for newer ones, and writes `kernels.rs` embedding them for the runtime to load.
 fn compile_kernels(manifest: &std::path::Path) {
     let cuda_home = PathBuf::from(env::var_os("CUDA_HOME").expect("CUDA_HOME is required by cuda"));
     let out = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
     let directory = manifest.join("kernels/cuda");
-    let mut sources = std::fs::read_dir(&directory)
+    // A model with several kernel files keeps them in a folder of its own.
+    let folders = std::fs::read_dir(&directory)
         .expect("read kernels directory")
+        .map(|entry| entry.expect("kernels entry").path())
+        .filter(|path| path.is_dir())
+        .chain([directory.clone()]);
+    let mut sources = folders
+        .flat_map(|folder| std::fs::read_dir(folder).expect("read kernels folder"))
         .map(|entry| entry.expect("kernels entry").path())
         .filter(|path| path.extension().is_some_and(|extension| extension == "cu"))
         .collect::<Vec<_>>();

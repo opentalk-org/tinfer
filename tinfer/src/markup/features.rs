@@ -166,6 +166,8 @@ pub struct Resolution {
     native: Vec<Feature>,
     voices: Vec<String>,
     languages: Vec<String>,
+    styles: Vec<String>,
+    actions: Vec<String>,
 }
 
 impl Resolution {
@@ -175,6 +177,8 @@ impl Resolution {
             native: info.features.clone(),
             voices: voices.to_vec(),
             languages: info.supported_languages.clone(),
+            styles: info.styles.clone(),
+            actions: info.actions.clone(),
         }
     }
 
@@ -189,6 +193,16 @@ impl Resolution {
 
     pub fn supported(&self) -> impl Iterator<Item = Feature> + '_ {
         Feature::ALL.into_iter().filter(|feature| self.handling(*feature).is_some())
+    }
+
+    /// The style names a `tts:style` may ask for.
+    pub fn styles(&self) -> &[String] {
+        &self.styles
+    }
+
+    /// The kinds a `tts:do` may ask for.
+    pub fn actions(&self) -> &[String] {
+        &self.actions
     }
 
     pub fn language(&self, tag: &str) -> Option<String> {
@@ -219,6 +233,22 @@ impl Resolution {
                 Input::Open(Control::Language(Language::Tag(tag))) if self.language(tag).is_none() => {
                     return unsupported(format!("ssml.lang: model {} does not support language {tag}", self.model));
                 }
+                Input::Open(Control::Style(style)) => {
+                    if style.prompt.is_some() || style.preset.is_some() || style.reference.is_some() {
+                        return unsupported(format!("tts.style: model {} renders styles by name only", self.model));
+                    }
+                    if !style.name.as_ref().is_some_and(|name| self.styles.contains(name)) {
+                        return unsupported(format!("tts.style: model {} renders the styles {}", self.model, self.styles.join(", ")));
+                    }
+                }
+                Input::Event(Event::Action(action)) => {
+                    if action.prompt.is_some() || action.text.is_some() || action.phonemes.is_some() {
+                        return unsupported(format!("tts.do: model {} renders actions by kind only", self.model));
+                    }
+                    if !self.actions.contains(&action.kind) {
+                        return unsupported(format!("tts.do: model {} renders the kinds {}", self.model, self.actions.join(", ")));
+                    }
+                }
                 Input::Open(Control::Voice(voice)) if !self.voices.contains(voice) => {
                     return Err(Error::Catalog(format!("voice not found: {voice}")));
                 }
@@ -231,7 +261,31 @@ impl Resolution {
 
 #[cfg(test)]
 mod tests {
-    use super::match_language;
+    use super::{Feature, Resolution, match_language};
+    use crate::markup::{Action, Control, Event, Input, Style};
+    use crate::{Error, ModelInfo};
+
+    fn styled(name: &str) -> Input {
+        Input::Open(Control::Style(Style { name: Some(name.into()), strength: None, prompt: None, preset: None, reference: None }))
+    }
+
+    #[test]
+    fn a_style_or_an_action_must_be_one_the_model_lists() {
+        let info = ModelInfo {
+            model_id: "m".into(),
+            supported_languages: vec!["pl".into()],
+            default_language: "pl".into(),
+            sample_rate: 24_000,
+            features: vec![Feature::Style, Feature::Action],
+            styles: vec!["whispering".into()],
+            actions: vec!["laughter".into()],
+        };
+        let resolution = Resolution::new(&info, &[]);
+        let action = |kind: &str| Input::Event(Event::Action(Action { kind: kind.into(), prompt: None, text: None, phonemes: None }));
+        assert!(resolution.check(&[styled("whispering"), Input::Close, action("laughter")]).is_ok());
+        let refused = |input: Input| matches!(resolution.check(&[input]), Err(Error::Unsupported { message, .. }) if message.contains("renders the"));
+        assert!(refused(styled("cheerful")) && refused(action("laugh")));
+    }
 
     #[test]
     fn tags_match_model_languages_by_case_and_primary_subtag() {

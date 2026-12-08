@@ -37,6 +37,8 @@ element this server does not render fails `UNIMPLEMENTED` at its start tag, nami
 | `speak`, `p`, `s` | Blocks are separate prosodic units; whitespace between them is not spoken |
 | `voice name` | A `Config.speakers` alias or `tinfer/<voice id>` |
 | `lang xml:lang` | Matched case-insensitively; a model language without a region (`pl`) serves every region of it (`pl-PL`) |
+| `tts:style name` | For models that list styles: a name from the model's list, with an optional `strength`; `prompt`, `preset` and `reference` fail `UNIMPLEMENTED` |
+| `tts:do kind` | For models that list actions: a kind from the model's list, made where the element stands; `prompt`, `text` and `ph` fail `UNIMPLEMENTED` |
 | `break time` | Exact silence on the utterance clock, at most 30 s (longer fails `UNIMPLEMENTED`) |
 | `break strength` | Silence of x-weak 100, weak 200, medium 400, strong 700, x-strong 1000 ms; `none` adds no pause; a `break` with neither is strong; `time` wins |
 | `prosody rate` | Scales the predicted durations; nested rates multiply |
@@ -53,7 +55,7 @@ This frontend only translates SSML into engine input; the engine decides what re
 the features the model declares and those the engine renders for any model, and
 `GetCapabilities` lists the result. With the current models, these are not rendered
 (`UNIMPLEMENTED`): `emphasis`, `say-as`, `phoneme`, `lexicon`, `lookup`, `audio`,
-`voice` inside `tts:turn`, `tts:style`, `tts:normalize`, `tts:do`, `tts:options`,
+`voice` inside `tts:turn`, `tts:normalize`, `tts:options`,
 `tts:native`, and `xml:lang="und"`, because no model detects language.
 
 Voice and language changes, turns, breaks, marks, and flushes are engine barriers: text is not

@@ -70,6 +70,8 @@ pub fn load(config: &ModelConfig, text_input: TextInput) -> Result<Arc<dyn Model
             default_language: manifest.language,
             sample_rate: manifest.sample_rate,
             features: Vec::new(),
+            styles: Vec::new(),
+            actions: Vec::new(),
         },
         voices: manifest.voices.into_iter().map(|voice| voice.id).collect(),
         sample_rate: manifest.sample_rate,

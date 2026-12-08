@@ -5,6 +5,7 @@
 mod blas;
 mod device;
 mod graph;
+mod host;
 mod kernels;
 mod memory;
 pub mod ops;
@@ -15,6 +16,7 @@ mod weights;
 pub use blas::{Operand, Product};
 pub use device::{Context, Gpu};
 pub use graph::Graph;
+pub use host::{Event, Pinned};
 pub use memory::{Buffer, DType, Tensor};
 #[cfg(test)]
 pub use rows::RowRanges;

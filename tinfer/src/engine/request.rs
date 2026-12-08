@@ -10,6 +10,7 @@ use super::registry::EntryId;
 use super::segment::PreparedUnit;
 use super::text_map::TextMap;
 use super::timeline::Barrier;
+use super::units::Marks;
 use crate::markup::Resolution;
 use crate::models::{Scope, StepInput, TextInput, Unit};
 use crate::text::{Chunker, Input, PreparedChunk};
@@ -46,6 +47,7 @@ pub(crate) struct Request {
     /// Bytes of `text` already handed to the model.
     pub committed: usize,
     pub events: VecDeque<(usize, Barrier)>,
+    pub marks: Marks,
     /// Units handed to the model; also the next unit id.
     pub text_index: u64,
     pub output_index: u64,
@@ -108,6 +110,7 @@ impl Request {
             map: TextMap::default(),
             committed: 0,
             events: VecDeque::new(),
+            marks: Marks::default(),
             text_index: 0,
             output_index: 0,
             samples: 0,
@@ -270,7 +273,7 @@ impl Request {
             let id = self.text_index;
             self.text_index += 1;
             self.rendering.push_back(Rendering { id, source: unit.source, gain: self.scope.gain });
-            units.push(Unit { id, text: unit.text, scope: self.scope.clone(), tokens: unit.tokens });
+            units.push(Unit { id, text: unit.text, scope: self.scope.clone(), styles: unit.styles, cues: unit.cues, tokens: unit.tokens });
         }
         if !units.is_empty() {
             self.start_time = Some(now);
