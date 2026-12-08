@@ -20,48 +20,13 @@ function spanOf(scene: Scene, item: Annotation): [number, number] {
   return [start, Math.max(2, end - start - 1)];
 }
 
-/** Rows the word lane spreads its labels over, so a short word next to others keeps its whole text. */
-const WORD_ROWS = 3;
-
-/**
- * Words: a block per word sized by its timing, with the whole word written from the block's
- * left edge. A word goes on the first row that is free at its start, else the row that frees
- * up soonest, so neighbours alternate rows instead of being cut short.
- */
-export function paintWords(scene: Scene, lane: Lane): void {
-  const { context, theme, width, hover, time } = scene;
-  const colour = laneColour(scene, "word");
-  const rowHeight = (lane.height - 6) / WORD_ROWS;
-  const free = new Array<number>(WORD_ROWS).fill(-Infinity);
-  context.font = `500 11px ${theme.font.sans}`;
-  context.textBaseline = "middle";
-  context.textAlign = "left";
-  for (const item of lane.items) {
-    const [x, span] = spanOf(scene, item);
-    const reach = Math.max(span, context.measureText(item.value).width + 10);
-    const open = free.findIndex((end) => end <= x);
-    const row = open >= 0 ? open : free.indexOf(Math.min(...free));
-    free[row] = x + reach;
-    if (x > width || x + reach < 0) continue;
-    const top = lane.top + 3 + row * rowHeight;
-    const active = time * 1e6 >= (item.startUs ?? 0) && time * 1e6 < (item.endUs ?? 0);
-    const hovered = hover !== null && "annotation" in hover && hover.annotation === item;
-    context.beginPath();
-    context.roundRect(x, top + 1, span, rowHeight - 2, 3);
-    context.fillStyle = active ? colour : `${colour}${hovered ? "55" : "26"}`;
-    context.fill();
-    context.fillStyle = active || hovered ? theme.fg : theme.secondary;
-    context.fillText(item.value, x + 5, top + rowHeight / 2 + 0.5);
-  }
-}
-
-/** Characters and phonemes: a block per unit, lit while it is being spoken. */
+/** Timed units: a block per word, character or phoneme, lit while it is being spoken. */
 export function paintUnits(scene: Scene, lane: Lane): void {
   const { context, theme, width, hover, time } = scene;
   const colour = laneColour(scene, lane.kind);
   const top = lane.top + 3;
   const height = lane.height - 6;
-  context.font = `500 10.5px ${theme.font.mono}`;
+  context.font = `500 ${lane.kind === "word" ? 11.5 : 10.5}px ${lane.kind === "word" ? theme.font.sans : theme.font.mono}`;
   context.textBaseline = "middle";
   context.textAlign = "center";
   for (const item of lane.items) {

@@ -39,7 +39,7 @@ export interface Scene {
   elapsed: number;
 }
 
-const HEIGHTS: Record<LaneKind, number> = { ruler: 22, audio: 76, chunks: 24, word: 54, character: 22, phoneme: 22, events: 24 };
+const HEIGHTS: Record<LaneKind, number> = { ruler: 22, audio: 76, chunks: 24, word: 26, character: 22, phoneme: 22, events: 24 };
 const LABELS: Record<LaneKind, string> = { ruler: "", audio: "Audio", chunks: "Chunks", word: "Words", character: "Characters", phoneme: "Phonemes", events: "Events" };
 
 /** The lanes a run needs: audio and chunks always, one per annotation kind that arrived. */
