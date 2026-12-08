@@ -2,7 +2,8 @@ import { Search } from "lucide-react";
 import { useState } from "react";
 import styled from "styled-components";
 
-import { ELEMENTS, GROUPS, type ElementSpec } from "../../speech/elements";
+import { GROUPS } from "../../speech/elements";
+import { profile, type Element } from "../../speech/profile";
 import { SUPPORT_TONE, supportOf, type Support } from "../../speech/features";
 import { useTarget } from "../../state/connection";
 import { useDocument } from "../../state/document";
@@ -77,14 +78,14 @@ const Attributes = styled.div`
 `;
 
 /** The worst support among an element's own feature and those of its attributes. */
-function elementSupport(element: ElementSpec, lookup: (feature: string) => Support): Support {
+function elementSupport(element: Element, lookup: (feature: string) => Support): Support {
   const features = element.name === "prosody" ? element.attributes.map((attribute) => attribute.feature!) : [element.feature];
   const supports = features.map(lookup);
   if (supports.every((support) => support === "unsupported")) return "unsupported";
   return supports.find((support) => support !== "unsupported") ?? "unknown";
 }
 
-function Card({ element, lookup }: { element: ElementSpec; lookup: (feature: string) => Support }) {
+function Card({ element, lookup }: { element: Element; lookup: (feature: string) => Support }) {
   return (
     <div>
       <b>{element.title}</b>
@@ -108,14 +109,15 @@ export function Palette() {
   const markup = useRequest((state) => state.transport === "grpc");
   const [query, setQuery] = useState("");
   const lookup = (feature: string) => supportOf(capabilities, feature).support;
-  const shown = ELEMENTS.filter((element) => `${element.name} ${element.title}`.toLowerCase().includes(query.toLowerCase()));
-  const supported = ELEMENTS.filter((element) => elementSupport(element, lookup) !== "unsupported").length;
+  const elements = [...profile(capabilities).values()];
+  const shown = elements.filter((element) => `${element.name} ${element.title}`.toLowerCase().includes(query.toLowerCase()));
+  const supported = elements.filter((element) => elementSupport(element, lookup) !== "unsupported").length;
   return (
     <Wrap $off={!markup}>
       <Head>
         <Row $justify="space-between">
           <Eyebrow>Markup</Eyebrow>
-          {capabilities && <Badge $tone="good">{supported} / {ELEMENTS.length}</Badge>}
+          {capabilities && <Badge $tone="good">{supported} / {elements.length}</Badge>}
         </Row>
         <SearchBox>
           <Search size={13} />

@@ -2,7 +2,8 @@ import { forceLinting, linter, type Diagnostic } from "@codemirror/lint";
 import { StateEffect, StateField, type Extension } from "@codemirror/state";
 import { Decoration, EditorView, hoverTooltip, type DecorationSet } from "@codemirror/view";
 
-import { ELEMENT_BY_NAME, GLOBAL_ATTRIBUTES } from "../speech/elements";
+import { GLOBAL_ATTRIBUTES } from "../speech/elements";
+import { profile } from "../speech/profile";
 import { supportOf } from "../speech/features";
 import { lint, type LintContext, type LintResult } from "../speech/lint";
 import { scan } from "../speech/scan";
@@ -89,7 +90,7 @@ export function ssmlHover(context: LintContext): Extension {
   return hoverTooltip((view, position) => {
     for (const tag of scan(view.state.doc.toString()).tags) {
       if (position < tag.from || position > tag.to) continue;
-      const element = ELEMENT_BY_NAME.get(tag.name);
+      const element = profile(context.capabilities).get(tag.name);
       if (!element) return null;
       const over = tag.attributes.find((candidate) => position >= candidate.from && position <= candidate.to);
       const spec = over && [...element.attributes, ...GLOBAL_ATTRIBUTES].find((candidate) => candidate.name === over.name);

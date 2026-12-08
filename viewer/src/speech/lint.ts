@@ -1,39 +1,14 @@
 import type { Capabilities } from "../../shared/protocol";
-import { ELEMENT_BY_NAME, GLOBAL_ATTRIBUTES, type AttributeSpec, type ElementSpec } from "./elements";
+import { GLOBAL_ATTRIBUTES } from "./elements";
+import { mismatch, profile, type Attribute, type Element } from "./profile";
 import { supportOf } from "./features";
 import { scan, type AttributeToken, type TagToken } from "./scan";
 
 export interface LintContext {
   capabilities: Capabilities | null;
   model: string;
-  /** Names a `voice` element accepts: speaker aliases and qualified voice ids. */
-  voices: string[];
+  /** The request's speaker aliases, which name voices beside the model's own. */
   speakers: string[];
-  languages: string[];
-}
-
-const NAMESPACES: Record<string, string> = {
-  "http://www.w3.org/2001/10/synthesis": "",
-  "urn:speech:tts:1": "tts:",
-  "http://www.w3.org/XML/1998/namespace": "xml:",
-};
-
-/** A manifest name, `{namespace}local` or a bare attribute, as it is written in a document. */
-function written(name: string): string {
-  const match = /^\{(.*)\}(.*)$/.exec(name);
-  return match ? `${NAMESPACES[match[1]] ?? ""}${match[2]}` : name;
-}
-
-interface ElementConstraint {
-  element: string;
-  attributes: Record<string, { enum?: string[] }>;
-}
-
-/** The values the model's capability manifest lists for an attribute of an element, if it lists any. */
-export function listedValues(capabilities: Capabilities | null, element: string, attribute: string): string[] | undefined {
-  const elements = (capabilities?.constraints.ssml ?? []) as unknown as ElementConstraint[];
-  const attributes = elements.find((constraint) => written(constraint.element) === element)?.attributes ?? {};
-  return Object.entries(attributes).find(([name]) => written(name) === attribute)?.[1].enum;
 }
 
 export interface Problem {
@@ -51,15 +26,8 @@ export interface LintResult {
   used: string[];
 }
 
-/** A model language without a region serves every region of it; matching ignores case. */
-export function languageSupported(languages: string[], tag: string): boolean {
-  const wanted = tag.toLowerCase();
-  const primary = wanted.split("-")[0];
-  return languages.some((language) => language.toLowerCase() === wanted || language.toLowerCase() === primary);
-}
-
 /** The features one tag uses: its element's, or those of the attributes that carry their own. */
-function featuresOf(spec: ElementSpec, tag: TagToken): { feature: string; from: number; to: number }[] {
+function featuresOf(spec: Element, tag: TagToken): { feature: string; from: number; to: number }[] {
   const own = tag.attributes.flatMap((attribute) => {
     const feature = spec.attributes.find((candidate) => candidate.name === attribute.name)?.feature;
     return feature ? [{ feature, from: attribute.from, to: attribute.to }] : [];
@@ -72,44 +40,44 @@ function featuresOf(spec: ElementSpec, tag: TagToken): { feature: string; from: 
   return [{ feature: spec.feature, ...whole }, ...own];
 }
 
-function checkValue(element: string, spec: AttributeSpec, attribute: AttributeToken, context: LintContext): Problem | null {
+/** A value the model's manifest does not take for the attribute. */
+function checkValue(spec: Attribute, attribute: AttributeToken, context: LintContext): Problem | null {
+  if (!spec.schema) return null;
   const at = { from: attribute.valueFrom, to: Math.max(attribute.valueTo, attribute.valueFrom + 1) };
-  if (spec.pattern && !spec.pattern.test(attribute.value)) {
-    return { ...at, severity: "error", message: `Invalid ${spec.name} “${attribute.value}”: expected ${spec.expected}.` };
-  }
-  if (spec.dynamic === "voices" && context.voices.length > 0 && !context.voices.includes(attribute.value)) {
-    return { ...at, severity: "error", message: `Unknown voice “${attribute.value}”. Use a speaker alias or a qualified id such as ${context.voices[0]}.` };
-  }
-  if (spec.dynamic === "speakers" && !context.speakers.includes(attribute.value)) {
-    return { ...at, severity: "error", message: `“${attribute.value}” is not a speaker alias. Add it under Speakers in the request settings.` };
-  }
-  if (spec.dynamic === "languages" && attribute.value !== "und" && context.languages.length > 0 && !languageSupported(context.languages, attribute.value)) {
-    return { ...at, severity: "warning", message: `Model ${context.model} does not speak ${attribute.value}. It supports ${context.languages.join(", ")}.` };
-  }
-  const listed = spec.dynamic ? undefined : listedValues(context.capabilities, element, spec.name);
-  if (listed && !listed.includes(attribute.value)) {
+  const reason = mismatch(spec.schema, attribute.value, spec.speakers ? context.speakers : []);
+  if (reason === "listed") {
+    const listed = [...(spec.speakers ? context.speakers : []), ...(spec.schema.enum ?? [spec.schema.const])];
     return { ...at, severity: "error", message: `Model ${context.model} has no ${spec.name} “${attribute.value}”. It has ${listed.join(", ")}.` };
+  }
+  if (reason === "format") {
+    return { ...at, severity: "error", message: `Invalid ${spec.name} “${attribute.value}”${spec.expected ? `: expected ${spec.expected}` : ""}.` };
   }
   return null;
 }
 
-function checkTag(spec: ElementSpec, tag: TagToken, context: LintContext): Problem[] {
+function checkTag(spec: Element, tag: TagToken, context: LintContext): Problem[] {
   const problems: Problem[] = [];
   const name = { from: tag.nameFrom, to: tag.nameTo };
   for (const attribute of tag.attributes) {
-    const known = [...spec.attributes, ...GLOBAL_ATTRIBUTES].find((candidate) => candidate.name === attribute.name);
+    const known = spec.attributes.find((candidate) => candidate.name === attribute.name);
     if (!known) {
-      problems.push({ from: attribute.from, to: attribute.to, severity: "error", message: `<${spec.name}> has no attribute “${attribute.name}”.` });
+      if (!GLOBAL_ATTRIBUTES.some((candidate) => candidate.name === attribute.name)) {
+        problems.push({ from: attribute.from, to: attribute.to, severity: "error", message: `<${spec.name}> has no attribute “${attribute.name}”.` });
+      }
       continue;
     }
-    const problem = checkValue(spec.name, known, attribute, context);
+    // An attribute with a feature of its own is reported with that feature.
+    if (spec.listed && !known.schema && !known.feature && !attribute.name.startsWith("xmlns")) {
+      problems.push({ from: attribute.from, to: attribute.to, severity: "warning", message: `Model ${context.model} does not take ${attribute.name} on <${spec.name}>.` });
+    }
+    const problem = checkValue(known, attribute, context);
     if (problem) problems.push(problem);
   }
   const present = new Set(tag.attributes.map((attribute) => attribute.name));
   for (const required of spec.attributes.filter((attribute) => attribute.required && !present.has(attribute.name))) {
     problems.push({ ...name, severity: "error", message: `<${spec.name}> needs the attribute ${required.name}.` });
   }
-  if (spec.anyOf && !spec.anyOf.some((attribute) => present.has(attribute))) {
+  if (spec.anyOf.length > 0 && !spec.anyOf.some((attribute) => present.has(attribute))) {
     problems.push({ ...name, severity: "error", message: `<${spec.name}> needs one of ${spec.anyOf.join(", ")}.` });
   }
   if (spec.name === "speak" && !present.has("xmlns")) {
@@ -130,6 +98,7 @@ export function lint(text: string, context: LintContext): LintResult {
   const root = tags[0];
   if (!root) return { problems: [{ from: 0, to: Math.min(text.length, 1), severity: "error", message: "The document needs a <speak> root element." }], used };
   if (root.name !== "speak") problems.push({ from: root.nameFrom, to: root.nameTo, severity: "error", message: "The root element must be <speak>." });
+  const elements = profile(context.capabilities);
   const prefixed = root.attributes.some((attribute) => attribute.name === "xmlns:tts");
   for (const tag of tags) {
     const name = { from: tag.nameFrom, to: tag.nameTo };
@@ -139,7 +108,7 @@ export function lint(text: string, context: LintContext): LintResult {
       continue;
     }
     if (tag.kind === "open") open.push(tag);
-    const spec = ELEMENT_BY_NAME.get(tag.name);
+    const spec = elements.get(tag.name);
     if (!spec) {
       problems.push({ ...name, severity: "error", message: `<${tag.name}> is not in the speech.v1 profile.` });
       continue;

@@ -1,19 +1,19 @@
-/** The speech.v1 SSML profile: every element and attribute the protocol defines. */
+/** What the viewer says about the speech.v1 SSML profile: names, words and snippets. What an
+ * element accepts comes from the connected model's capability manifest; see `profile.ts`. */
 
 export type Group = "Structure" | "Voice" | "Prosody" | "Timing" | "Text" | "Provider";
 
 export interface AttributeSpec {
   name: string;
   doc: string;
-  required?: boolean;
   /** The feature this attribute needs, when it differs from the element's. */
   feature?: string;
-  /** Fixed values to offer; `dynamic` values come from the connected model instead. */
+  /** Example values to offer where the model lists none. */
   values?: string[];
-  dynamic?: "voices" | "languages" | "speakers";
-  pattern?: RegExp;
-  /** What a valid value looks like, for the message shown when `pattern` fails. */
+  /** What a valid value looks like, for the message shown when one is not. */
   expected?: string;
+  /** The request's speaker aliases are values too. */
+  speakers?: boolean;
 }
 
 export interface ElementSpec {
@@ -22,16 +22,7 @@ export interface ElementSpec {
   feature: string;
   title: string;
   doc: string;
-  content: "mixed" | "text" | "empty";
   attributes: AttributeSpec[];
   /** Inserted from the palette; `$1` is where the selection or the cursor goes. */
   snippet: string;
-  /** At least one of these attributes must be present. */
-  anyOf?: string[];
 }
-
-const TIME = /^[0-9]+(\.[0-9]+)?(ms|s)$/;
-const FRACTION = /^(0(\.[0-9]+)?|1(\.0+)?)$/;
-export const time = { pattern: TIME, expected: "a time such as 300ms or 1.5s" };
-export const fraction = { pattern: FRACTION, expected: "a number from 0 to 1" };
-
