@@ -107,7 +107,7 @@ export const TEXT: ElementSpec[] = [
     doc: "A non-speech vocal event such as a laugh or a sigh.",
     content: "empty",
     attributes: [
-      { name: "kind", required: true, values: ["laugh", "sigh", "breath", "cough"], doc: "The action." },
+      { name: "kind", required: true, doc: "An action the model lists." },
       { name: "prompt", doc: "A free-text description." },
       { name: "text", doc: "Text to voice as the action." },
       { name: "alphabet", doc: "Phonetic alphabet of ph; both or neither." },

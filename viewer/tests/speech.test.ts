@@ -12,6 +12,21 @@ function context(features: string[]): LintContext {
   return { capabilities, model: "magda", voices: ["tinfer/magda"], speakers: [], languages: ["pl"] };
 }
 
+describe("model lists", () => {
+  it("rejects a value the model's manifest does not list for an attribute", () => {
+    const listed = context(["ssml.speak", "tts.style", "tts.do"]);
+    listed.capabilities!.constraints = {
+      ssml: [
+        { element: "{urn:speech:tts:1}style", attributes: { name: { enum: ["whispering"] } } },
+        { element: "{urn:speech:tts:1}do", attributes: { kind: { enum: ["laughter"] } } },
+      ],
+    };
+    const document = `${OPEN}<tts:style name="cheerful">a</tts:style><tts:style name="whispering">b</tts:style><tts:do kind="laugh"/><tts:do kind="laughter"/></speak>`;
+    const messages = lint(document, listed).problems.map((problem) => problem.message);
+    expect(messages).toEqual(["Model magda has no name “cheerful”. It has whispering.", "Model magda has no kind “laugh”. It has laughter."]);
+  });
+});
+
 describe("scan", () => {
   it("reports tags and attribute positions", () => {
     const text = '<a x="1"><b/></a>';

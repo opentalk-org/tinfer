@@ -4,13 +4,13 @@ import { xml } from "@codemirror/lang-xml";
 
 import { ELEMENTS, GLOBAL_ATTRIBUTES, type AttributeSpec, type ElementSpec } from "../speech/elements";
 import { supportOf } from "../speech/features";
-import type { LintContext } from "../speech/lint";
+import { listedValues, type LintContext } from "../speech/lint";
 
-function values(attribute: AttributeSpec, context: LintContext): string[] {
+function values(element: ElementSpec, attribute: AttributeSpec, context: LintContext): string[] {
   if (attribute.dynamic === "voices") return context.voices;
   if (attribute.dynamic === "speakers") return context.speakers;
   if (attribute.dynamic === "languages") return context.languages;
-  return attribute.values ?? [];
+  return listedValues(context.capabilities, element.name, attribute.name) ?? attribute.values ?? [];
 }
 
 /** Marks a completion with how the model handles its feature; unsupported ones sink in the list. */
@@ -20,7 +20,7 @@ function marked(feature: string, doc: string, context: LintContext): Partial<Com
 }
 
 function attribute(element: ElementSpec, spec: AttributeSpec, context: LintContext) {
-  return { name: spec.name, values: values(spec, context), completion: marked(spec.feature ?? element.feature, spec.doc, context) };
+  return { name: spec.name, values: values(element, spec, context), completion: marked(spec.feature ?? element.feature, spec.doc, context) };
 }
 
 /** XML language support whose completions follow the profile and the connected model. */

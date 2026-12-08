@@ -51,7 +51,7 @@ export const CORE: ElementSpec[] = [
     content: "mixed",
     anyOf: ["name", "prompt", "preset", "reference"],
     attributes: [
-      { name: "name", doc: "A named style, e.g. cheerful." },
+      { name: "name", doc: "A style the model lists." },
       { name: "strength", ...fraction, doc: "How strongly the style applies." },
       { name: "prompt", doc: "A free-text description of the delivery." },
       { name: "preset", doc: "A provider preset id." },

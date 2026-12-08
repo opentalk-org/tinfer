@@ -12,6 +12,30 @@ export interface LintContext {
   languages: string[];
 }
 
+const NAMESPACES: Record<string, string> = {
+  "http://www.w3.org/2001/10/synthesis": "",
+  "urn:speech:tts:1": "tts:",
+  "http://www.w3.org/XML/1998/namespace": "xml:",
+};
+
+/** A manifest name, `{namespace}local` or a bare attribute, as it is written in a document. */
+function written(name: string): string {
+  const match = /^\{(.*)\}(.*)$/.exec(name);
+  return match ? `${NAMESPACES[match[1]] ?? ""}${match[2]}` : name;
+}
+
+interface ElementConstraint {
+  element: string;
+  attributes: Record<string, { enum?: string[] }>;
+}
+
+/** The values the model's capability manifest lists for an attribute of an element, if it lists any. */
+export function listedValues(capabilities: Capabilities | null, element: string, attribute: string): string[] | undefined {
+  const elements = (capabilities?.constraints.ssml ?? []) as unknown as ElementConstraint[];
+  const attributes = elements.find((constraint) => written(constraint.element) === element)?.attributes ?? {};
+  return Object.entries(attributes).find(([name]) => written(name) === attribute)?.[1].enum;
+}
+
 export interface Problem {
   from: number;
   to: number;
@@ -48,7 +72,7 @@ function featuresOf(spec: ElementSpec, tag: TagToken): { feature: string; from: 
   return [{ feature: spec.feature, ...whole }, ...own];
 }
 
-function checkValue(spec: AttributeSpec, attribute: AttributeToken, context: LintContext): Problem | null {
+function checkValue(element: string, spec: AttributeSpec, attribute: AttributeToken, context: LintContext): Problem | null {
   const at = { from: attribute.valueFrom, to: Math.max(attribute.valueTo, attribute.valueFrom + 1) };
   if (spec.pattern && !spec.pattern.test(attribute.value)) {
     return { ...at, severity: "error", message: `Invalid ${spec.name} “${attribute.value}”: expected ${spec.expected}.` };
@@ -62,6 +86,10 @@ function checkValue(spec: AttributeSpec, attribute: AttributeToken, context: Lin
   if (spec.dynamic === "languages" && attribute.value !== "und" && context.languages.length > 0 && !languageSupported(context.languages, attribute.value)) {
     return { ...at, severity: "warning", message: `Model ${context.model} does not speak ${attribute.value}. It supports ${context.languages.join(", ")}.` };
   }
+  const listed = spec.dynamic ? undefined : listedValues(context.capabilities, element, spec.name);
+  if (listed && !listed.includes(attribute.value)) {
+    return { ...at, severity: "error", message: `Model ${context.model} has no ${spec.name} “${attribute.value}”. It has ${listed.join(", ")}.` };
+  }
   return null;
 }
 
@@ -74,7 +102,7 @@ function checkTag(spec: ElementSpec, tag: TagToken, context: LintContext): Probl
       problems.push({ from: attribute.from, to: attribute.to, severity: "error", message: `<${spec.name}> has no attribute “${attribute.name}”.` });
       continue;
     }
-    const problem = checkValue(known, attribute, context);
+    const problem = checkValue(spec.name, known, attribute, context);
     if (problem) problems.push(problem);
   }
   const present = new Set(tag.attributes.map((attribute) => attribute.name));
