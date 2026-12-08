@@ -20,7 +20,6 @@ pub fn config(models: Vec<ModelConfig>) -> Config {
     Config {
         engine: EngineSettings { engine_timeout_ms: 0, queue_capacity: 64 },
         defaults: SynthesisSettings {
-            chunk_length_schedule: vec![120, 160, 250, 290],
             inactivity_timeout_ms: 80,
             alignment_type: AlignmentType::Word,
         },

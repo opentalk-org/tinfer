@@ -116,7 +116,6 @@ async fn dispatch(
         "text",
         "context_id",
         "voice_settings",
-        "generation_config",
         "pronunciation_dictionary_locators",
         "xi_api_key",
         "authorization",
@@ -149,7 +148,7 @@ async fn dispatch(
         return Ok(());
     }
     if let Some(stream) =
-        contexts.current(&id).filter(|_| command.contains_key("voice_settings") || command.contains_key("generation_config"))
+        contexts.current(&id).filter(|_| command.contains_key("voice_settings"))
     {
         stream.finish().await.map_err(|error| error.to_string())?;
         create_context(command, &id, app, model, voice, query, output, contexts).await?;
@@ -189,10 +188,8 @@ async fn create_context(
 ) -> Result<(), String> {
     let mut speech = Map::new();
     speech.insert("text".into(), command.get("text").cloned().unwrap_or_else(|| Value::String(" ".into())));
-    for field in ["voice_settings", "generation_config"] {
-        if let Some(value) = command.get(field) {
-            speech.insert(field.into(), value.clone());
-        }
+    if let Some(settings) = command.get("voice_settings") {
+        speech.insert("voice_settings".into(), settings.clone());
     }
     let speech = parse_speech(Value::Object(speech)).map_err(validation_message)?;
     if !matches!(speech.text.as_str(), "" | " ") && !speech.text.ends_with(' ') {

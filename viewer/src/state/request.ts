@@ -49,7 +49,6 @@ export interface WebSettings {
   alpha: number | undefined;
   beta: number | undefined;
   speakerBoost: boolean | undefined;
-  chunkSchedule: string;
   seed: number | undefined;
   normalization: string;
   latency: number | undefined;
@@ -102,7 +101,6 @@ const WEB: WebSettings = {
   alpha: undefined,
   beta: undefined,
   speakerBoost: undefined,
-  chunkSchedule: "",
   seed: undefined,
   normalization: "",
   latency: undefined,

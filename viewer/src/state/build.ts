@@ -97,16 +97,8 @@ function voiceSettings(web: WebSettings): JsonObject {
   });
 }
 
-function schedule(web: WebSettings): number[] | undefined {
-  if (!web.chunkSchedule.trim()) return undefined;
-  const values = web.chunkSchedule.split(/[\s,]+/).filter(Boolean).map(Number);
-  if (values.some((value) => !Number.isInteger(value))) throw new SettingsError("chunk_length_schedule", "The chunk schedule is a list of whole numbers.");
-  return values;
-}
-
 function socketMessages(text: string, web: WebSettings): SocketMessage[] {
-  const chunks = schedule(web);
-  const first = defined({ text: " ", voice_settings: nonEmpty(voiceSettings(web)), generation_config: chunks && { chunk_length_schedule: chunks } });
+  const first = defined({ text: " ", voice_settings: nonEmpty(voiceSettings(web)) });
   const words = text.trim().split(/\s+/);
   const messages: SocketMessage[] = [{ payload: first, delayMs: 0 }];
   for (let index = 0; index < words.length; index += web.pieceWords) {
@@ -152,13 +144,11 @@ export function buildRun(text: string): Built {
     const stringified = Object.fromEntries(Object.entries(query).map(([key, value]) => [key, String(value)]));
     return { spec: { transport, endpoints, voice, query: stringified, messages: socketMessages(text, web) }, format: parseWebFormat(web.wsFormat) };
   }
-  const chunks = schedule(web);
   const body = defined({
     text,
     model_id: model,
     ...shared,
     voice_settings: nonEmpty(voiceSettings(web)),
-    generation_config: chunks && { chunk_length_schedule: chunks },
     previous_text: web.previousText,
     next_text: web.nextText,
   });

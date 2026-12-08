@@ -1,50 +1,61 @@
-use super::chunker::Chunker;
+use super::chunker::{Chunker, PreparedChunk};
 
-fn texts(chunks: &[super::chunker::PreparedChunk]) -> Vec<&str> {
+fn texts(chunks: &[PreparedChunk]) -> Vec<&str> {
     chunks.iter().map(|chunk| chunk.text.as_str()).collect()
 }
 
-#[test]
-fn next_schedule_entry_is_the_no_split_limit() {
-    let chunker = Chunker::new("en").unwrap();
-    let chunks = chunker.prepare("123456789", 0, 0, &[6, 10]).unwrap();
+const LONG: &str = "This sentence is written to be comfortably longer than the one hundred and twenty characters that let a chunk stand alone.";
 
-    assert_eq!(texts(&chunks), ["123456789"]);
-    assert_eq!(chunks[0].source, 0..9);
+#[test]
+fn short_sentences_join_until_the_chunk_is_long_enough() {
+    let chunker = Chunker::new("en").unwrap();
+    let text = format!("Hello. Thanks. {LONG} Bye.");
+    let chunks = chunker.prepare(&text, 0, true);
+
+    assert_eq!(texts(&chunks), [format!("Hello. Thanks. {LONG} ").as_str(), "Bye."]);
 }
 
 #[test]
-fn final_limit_is_derived_from_the_previous_delta() {
+fn a_long_sentence_stays_whole_up_to_the_limit() {
     let chunker = Chunker::new("en").unwrap();
-    let chunks = chunker.prepare("abcdefghijklmnopqrstu", 0, 1, &[4, 7]).unwrap();
+    let sentence = format!("{}, and {} end.", "word ".repeat(40).trim_end(), "more ".repeat(30));
+    assert!(sentence.chars().count() > 300 && sentence.chars().count() <= 400);
 
-    assert_eq!(texts(&chunks), ["abcdefg", "hijklmn", "opqrstu"]);
-    assert_eq!(chunks.last().unwrap().source, 14..21);
+    assert_eq!(texts(&chunker.prepare(&sentence, 0, true)), [sentence.as_str()]);
 }
 
 #[test]
-fn final_chunks_merge_under_the_derived_no_split_limit() {
+fn an_overlong_sentence_is_cut_at_a_comma_then_at_a_space() {
     let chunker = Chunker::new("en").unwrap();
-    let chunks = chunker.prepare("First sentence. Second sentence. Third.", 0, 0, &[18]).unwrap();
+    let clause = "word ".repeat(60);
+    let with_comma = format!("{}, {}end.", clause.trim_end(), clause);
+    let chunks = chunker.prepare(&with_comma, 0, true);
+    assert_eq!(texts(&chunks), [format!("{}, ", clause.trim_end()).as_str(), format!("{clause}end.").as_str()]);
 
-    assert_eq!(texts(&chunks), ["First sentence. ", "Second sentence. Third."]);
-    assert_eq!(chunks.iter().map(|chunk| chunk.text.as_str()).collect::<String>(), "First sentence. Second sentence. Third.");
+    let without = format!("{}end.", "word ".repeat(100));
+    let chunks = chunker.prepare(&without, 0, true);
+    assert_eq!(texts(&chunks), ["word ".repeat(80).as_str(), format!("{}end.", "word ".repeat(20)).as_str()]);
 }
 
 #[test]
-fn repeated_text_and_trailing_whitespace_keep_source_spans() {
+fn open_input_holds_the_last_sentence_and_a_short_chunk() {
     let chunker = Chunker::new("en").unwrap();
-    let chunks = chunker.prepare("go go go   ", 5, 0, &[3]).unwrap();
+    assert_eq!(chunker.prepare("Hello. Still typing", 0, false), []);
 
-    assert_eq!(texts(&chunks), ["go ", "go ", "go "]);
-    assert_eq!(chunks.iter().map(|chunk| chunk.source.clone()).collect::<Vec<_>>(), [5..8, 8..11, 11..16]);
+    let text = format!("{LONG} Hello. Still typing");
+    let chunks = chunker.prepare(&text, 0, false);
+    assert_eq!(texts(&chunks), [format!("{LONG} ").as_str()]);
 }
 
 #[test]
-fn schedule_lengths_count_characters_and_spans_count_bytes() {
-    let chunker = Chunker::new("en").unwrap();
-    let chunks = chunker.prepare("ąęółźćńąęółźćń", 2, 0, &[5]).unwrap();
+fn spans_are_contiguous_bytes_from_the_offset() {
+    let chunker = Chunker::new("pl").unwrap();
+    let first = "Zażółć gęślą jaźń i pchnij w tę łódź jeża lub ośm skrzyń fig, a potem idź dalej bez żadnego zatrzymywania się po drodze do domu.";
+    let text = format!("{first}  Koniec.  ");
+    let chunks = chunker.prepare(&text, 5, true);
 
-    assert_eq!(texts(&chunks), ["ąęółź", "ćńąęó", "łźćń"]);
-    assert_eq!(chunks.iter().map(|chunk| chunk.source.clone()).collect::<Vec<_>>(), [2..12, 12..22, 22..30]);
+    assert_eq!(chunks.iter().map(|chunk| chunk.text.as_str()).collect::<String>(), text);
+    assert_eq!(chunks[0].source.start, 5);
+    assert_eq!(chunks.last().unwrap().source.end, 5 + text.len());
+    assert!(chunks.windows(2).all(|pair| pair[0].source.end == pair[1].source.start));
 }

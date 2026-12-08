@@ -3,7 +3,6 @@ engine:
   queue_capacity: 64
 
 defaults:
-  chunk_length_schedule: [200]
   inactivity_timeout_ms: 80
   alignment_type: word
 

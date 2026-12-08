@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use pysbd::{Options, Segmenter};
 
-use super::boundary::{CLAUSE_END, SENTENCE_END};
+use super::boundary::CLAUSE_END;
 use crate::{Error, Result};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -13,11 +13,11 @@ pub(crate) struct PreparedChunk {
     pub source: Range<usize>,
 }
 
-#[derive(Clone, Copy)]
-struct Limits {
-    trigger: usize,
-    no_split: usize,
-}
+/// A chunk shorter than this takes the next sentence too: a short sentence rendered alone
+/// loses the intonation of its neighbours.
+const MERGE_BELOW: usize = 120;
+/// A sentence longer than this is cut, at a comma where one fits and at a space otherwise.
+const SENTENCE_MAX: usize = 400;
 
 pub(crate) struct Chunker {
     segmenter: Segmenter,
@@ -31,18 +31,33 @@ impl Chunker {
         Ok(Self { segmenter })
     }
 
-    /// `offset` is the byte position of `text` in the stream input.
-    pub fn prepare(&self, text: &str, offset: usize, index: usize, schedule: &[usize]) -> Result<Vec<PreparedChunk>> {
-        let chunks = if text.chars().count() <= limits(schedule, index).no_split {
-            vec![text.to_owned()]
-        } else {
-            let mut pieces = Vec::new();
-            for sentence in self.sentence_chunks(text) {
-                pieces.extend(self.split_oversized(&sentence, schedule, index + pieces.len()));
-            }
-            pack(pieces, schedule, index)
-        };
-        source_spans(text, chunks, offset)
+    /// The chunks of `text` that are ready to render; `offset` is the byte position of `text`
+    /// in the stream input. Sentences stay whole and short ones are joined. While more text may
+    /// still arrive (`ended` is false) the last sentence and a short last chunk are held back,
+    /// so the result covers a prefix of `text` and may be empty.
+    pub fn prepare(&self, text: &str, offset: usize, ended: bool) -> Vec<PreparedChunk> {
+        let mut sentences = self.sentence_chunks(text);
+        let open = if ended { None } else { sentences.pop() };
+        let mut pieces = sentences.iter().flat_map(|sentence| cut(sentence)).collect::<Vec<_>>();
+        if let Some(open) = open {
+            // Only an overlong open sentence gives up text early; its last piece is still growing.
+            let mut closed = cut(&open);
+            closed.pop();
+            pieces.extend(closed);
+        }
+        let mut chunks = join_short(pieces);
+        if !ended && chunks.last().is_some_and(|chunk| is_short(chunk)) {
+            chunks.pop();
+        }
+        let mut start = offset;
+        chunks
+            .into_iter()
+            .map(|text| {
+                let source = start..start + text.len();
+                start = source.end;
+                PreparedChunk { text, source }
+            })
+            .collect()
     }
 
     fn sentence_chunks(&self, text: &str) -> Vec<String> {
@@ -67,81 +82,6 @@ impl Chunker {
         }
         chunks.into_iter().filter(|chunk| !chunk.is_empty()).collect()
     }
-
-    fn split_oversized(&self, text: &str, schedule: &[usize], index: usize) -> Vec<String> {
-        let mut pending = vec![text.to_owned()];
-        for separator in [Separator::DoubleNewline, Separator::Newline, Separator::Sentence, Separator::Clause, Separator::Space] {
-            let mut next = Vec::new();
-            let mut changed = false;
-            for part in pending {
-                if part.chars().count() <= limits(schedule, index + next.len()).trigger {
-                    next.push(part);
-                    continue;
-                }
-                let split = separator.split(&part);
-                changed |= split.len() > 1;
-                next.extend(split);
-            }
-            pending = if changed { pack(next, schedule, index) } else { next };
-        }
-        let mut chunks = Vec::new();
-        for part in pending {
-            if part.chars().count() <= limits(schedule, index + chunks.len()).trigger {
-                chunks.push(part);
-            } else {
-                chunks.extend(split_by_limits(&part, schedule, index + chunks.len()));
-            }
-        }
-        chunks.into_iter().filter(|chunk| !chunk.is_empty()).collect()
-    }
-}
-
-#[derive(Clone, Copy)]
-enum Separator {
-    DoubleNewline,
-    Newline,
-    Sentence,
-    Clause,
-    Space,
-}
-
-impl Separator {
-    fn split(self, text: &str) -> Vec<String> {
-        match self {
-            Self::DoubleNewline => split_literal(text, "\n\n"),
-            Self::Newline => split_literal(text, "\n"),
-            Self::Sentence => split_after(text, SENTENCE_END),
-            Self::Clause => split_after(text, CLAUSE_END),
-            Self::Space => split_words(text),
-        }
-    }
-}
-
-fn limits(schedule: &[usize], index: usize) -> Limits {
-    let schedule_index = index.min(schedule.len() - 1);
-    let trigger = schedule[schedule_index];
-    let no_split = if let Some(next) = schedule.get(schedule_index + 1) {
-        *next
-    } else if schedule.len() > 1 {
-        trigger + (trigger - schedule[schedule.len() - 2]).max(1)
-    } else {
-        trigger + (trigger / 3).max(1)
-    };
-    Limits { trigger, no_split }
-}
-
-fn split_literal(text: &str, separator: &str) -> Vec<String> {
-    let mut output = Vec::new();
-    let mut cursor = 0;
-    while let Some(relative) = text[cursor..].find(separator) {
-        let end = cursor + relative + separator.len();
-        output.push(text[cursor..end].to_owned());
-        cursor = end;
-    }
-    if cursor < text.len() {
-        output.push(text[cursor..].to_owned());
-    }
-    output
 }
 
 fn split_after(text: &str, punctuation: &str) -> Vec<String> {
@@ -186,62 +126,48 @@ fn split_words(text: &str) -> Vec<String> {
     output
 }
 
-fn split_by_limits(text: &str, schedule: &[usize], index: usize) -> Vec<String> {
-    let mut output = Vec::new();
-    let mut remaining = text;
-    while !remaining.is_empty() {
-        let current = limits(schedule, index + output.len());
-        if remaining.chars().count() <= current.no_split {
-            output.push(remaining.to_owned());
-            break;
-        }
-        let byte = remaining.char_indices().nth(current.trigger).map_or(remaining.len(), |(byte, _)| byte);
-        output.push(remaining[..byte].to_owned());
-        remaining = &remaining[byte..];
+/// The pieces of one sentence: itself when it fits, else whole clauses up to the limit, with
+/// a clause that is itself too long given up word by word.
+fn cut(sentence: &str) -> Vec<String> {
+    if sentence.chars().count() <= SENTENCE_MAX {
+        return vec![sentence.to_owned()];
     }
-    output
-}
-
-fn pack(pieces: Vec<String>, schedule: &[usize], index: usize) -> Vec<String> {
-    let mut chunks = Vec::new();
-    let mut current = String::new();
-    for piece in pieces.into_iter().filter(|piece| !piece.is_empty()) {
-        let trigger = limits(schedule, index + chunks.len()).trigger;
-        if !current.is_empty() && current.chars().count() + piece.chars().count() > trigger {
-            chunks.push(std::mem::replace(&mut current, piece));
+    let mut parts = Vec::new();
+    for clause in split_after(sentence, CLAUSE_END) {
+        if clause.chars().count() <= SENTENCE_MAX {
+            parts.push(clause);
         } else {
-            current.push_str(&piece);
+            parts.extend(split_words(&clause).iter().flat_map(|word| cut_word(word)));
         }
     }
-    if !current.is_empty() {
-        chunks.push(current);
-    }
-    if chunks.len() > 1 {
-        let previous = index + chunks.len() - 2;
-        if chunks[chunks.len() - 2].chars().count() + chunks.last().expect("two chunks").chars().count()
-            <= limits(schedule, previous).no_split
-        {
-            let last = chunks.pop().expect("two chunks");
-            chunks.last_mut().expect("one chunk remains").push_str(&last);
+    let mut pieces: Vec<String> = Vec::new();
+    for part in parts {
+        match pieces.last_mut() {
+            Some(last) if last.chars().count() + part.chars().count() <= SENTENCE_MAX => last.push_str(&part),
+            _ => pieces.push(part),
         }
     }
-    chunks.into_iter().filter(|chunk| !chunk.trim().is_empty()).collect()
+    pieces
 }
 
-fn source_spans(text: &str, chunks: Vec<String>, offset: usize) -> Result<Vec<PreparedChunk>> {
-    let mut prepared: Vec<PreparedChunk> = Vec::new();
-    let mut cursor = 0;
-    for chunk in chunks {
-        let relative =
-            text[cursor..].find(&chunk).ok_or_else(|| Error::Validation("text chunker output does not match source text".into()))?;
-        let start = cursor + relative;
-        if let Some(previous) = prepared.last_mut() {
-            previous.source.end = offset + start;
+/// A word with no space to cut at, such as a long URL, in pieces of the limit.
+fn cut_word(word: &str) -> Vec<String> {
+    let characters = word.chars().collect::<Vec<_>>();
+    characters.chunks(SENTENCE_MAX).map(|piece| piece.iter().collect()).collect()
+}
+
+fn is_short(chunk: &str) -> bool {
+    chunk.trim().chars().count() < MERGE_BELOW
+}
+
+/// Joins each piece onto the chunk before it while that chunk is still short.
+fn join_short(pieces: Vec<String>) -> Vec<String> {
+    let mut chunks: Vec<String> = Vec::new();
+    for piece in pieces {
+        match chunks.last_mut() {
+            Some(last) if is_short(last) || piece.trim().is_empty() => last.push_str(&piece),
+            _ => chunks.push(piece),
         }
-        cursor = start + chunk.len();
-        prepared.push(PreparedChunk { text: chunk, source: offset + start..offset + cursor });
     }
-    let last = prepared.last_mut().ok_or_else(|| Error::Validation("text chunker produced an empty chunk".into()))?;
-    last.source.end = offset + text.len();
-    Ok(prepared)
+    chunks
 }

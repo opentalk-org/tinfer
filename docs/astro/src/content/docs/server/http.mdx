@@ -38,7 +38,6 @@ Only `text` is required. Omitted `model_id` selects Tinfer's configured loaded d
 | `model_id` | string, default `eleven_multilingual_v2` | **Supported.** Must name a loaded TTS model. |
 | `language_code` | ISO 639-1 string or null | **Supported.** Unsupported values select the model default. |
 | `voice_settings` | object or null | Supported/accepted per nested table below. |
-| `generation_config` | object, optional | **Tinfer extension.** Controls chunk scheduling for this request. |
 | `pronunciation_dictionary_locators` | locator array or null, reference maximum 3 | **Accepted/no effect.** Dictionaries are not applied. |
 | `seed` | integer or null, `0..4294967295` | **Mapped** to request-local diffusion sampling where supported. |
 | `previous_text` | string or null | **Accepted/no effect.** No generation-history stitching. |
@@ -60,7 +59,6 @@ Nested fields:
 | `voice_settings.speed` | number or null, default `1` | **Supported.** Mapped to model TTS parameters. |
 | `voice_settings.alpha` | number, optional | **Tinfer extension.** Model-specific expressiveness parameter. |
 | `voice_settings.beta` | number, optional | **Tinfer extension.** Model-specific expressiveness parameter. |
-| `generation_config.chunk_length_schedule` | positive integer array, default `[120,160,250,290]` | **Tinfer extension.** |
 | `pronunciation_dictionary_locators[].pronunciation_dictionary_id` | string, required | **Unsupported.** |
 | `pronunciation_dictionary_locators[].version_id` | string or null; omitted means latest in reference API | **Unsupported.** |
 

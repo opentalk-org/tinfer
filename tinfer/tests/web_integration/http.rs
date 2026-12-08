@@ -54,17 +54,3 @@ async fn catalog_and_speech_failures_are_explicit() {
     assert_eq!(empty.status(), 422);
     server.stop().await;
 }
-
-#[tokio::test]
-async fn decreasing_chunk_schedule_is_rejected() {
-    let server = TestServer::start().await;
-    let response = server
-        .client
-        .post(server.url("/v1/text-to-speech/default?output_format=pcm_24000"))
-        .json(&json!({"text":"Hello.","model_id":"stub","generation_config":{"chunk_length_schedule":[300,100]}}))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(response.status(), 422);
-    server.stop().await;
-}

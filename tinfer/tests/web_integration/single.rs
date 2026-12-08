@@ -66,7 +66,7 @@ async fn initialization_settings_are_strict_and_immutable() {
             .await
             .unwrap();
     socket
-        .send(Message::text(r#"{"text":" ","voice_settings":{"speed":1.1},"generation_config":{"chunk_length_schedule":[50]}}"#))
+        .send(Message::text(r#"{"text":" ","voice_settings":{"speed":1.1}}"#))
         .await
         .unwrap();
     socket.send(Message::text(r#"{"text":"Hello ","flush":"yes"}"#)).await.unwrap();

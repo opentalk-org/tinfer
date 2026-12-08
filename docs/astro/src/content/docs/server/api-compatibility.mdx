@@ -31,7 +31,6 @@ Every row applies to all four POST paths unless the applicability column says ot
 | Body | `model_id` | All HTTP | string, default `eleven_multilingual_v2` | **Supported.** Omission selects Tinfer's configured loaded default; unknown IDs are rejected. |
 | Body | `language_code` | All HTTP | ISO 639-1 string/null | **Supported.** Unsupported values select the model's default language. |
 | Body | `voice_settings` | All HTTP | object/null | **Supported;** explicit `null` selects model defaults. |
-| Body | `generation_config` | All HTTP | object, optional | **Tinfer extension.** Controls chunk scheduling for this request. |
 | Body | `pronunciation_dictionary_locators` | All HTTP | array/null, maximum 3 | **Accepted/no-effect.** Tinfer has no hosted dictionary store. |
 | Body | `seed` | All HTTP | integer/null `0..4294967295` | **Mapped.** PyTorch diffusion uses request-local deterministic generators; unsupported accelerators accept it with no effect. |
 | Body | `previous_text` | All HTTP | string/null | **Accepted/no-effect.** Tinfer has no generation-history stitching. |
@@ -48,7 +47,6 @@ Every row applies to all four POST paths unless the applicability column says ot
 | Nested | `voice_settings.speed` | All HTTP | number/null, default `1` | **Supported.** |
 | Nested | `voice_settings.alpha` | All HTTP | number, optional | **Tinfer extension.** |
 | Nested | `voice_settings.beta` | All HTTP | number, optional | **Tinfer extension.** |
-| Nested | `generation_config.chunk_length_schedule` | All HTTP | integer array, default `[120,160,250,290]`, each `50..500` | **Tinfer extension.** |
 | Nested | `pronunciation_dictionary_locators[].pronunciation_dictionary_id` | All HTTP | string, required | **Unsupported.** |
 | Nested | `pronunciation_dictionary_locators[].version_id` | All HTTP | string/null; omitted means latest | **Unsupported.** |
 
@@ -90,8 +88,6 @@ The WebSocket enum is `mp3_22050_32`, `mp3_44100_32`, `mp3_44100_64`, `mp3_44100
 | `voice_settings.speed` | Same | number, default `1`, range `0.7..1.2` | **Supported;** the reference range is enforced. |
 | `voice_settings.alpha` | Same | number, optional | **Tinfer extension.** |
 | `voice_settings.beta` | Same | number, optional | **Tinfer extension.** |
-| `generation_config.chunk_length_schedule` | Init and multi create | number array, default `[120,160,250,290]`, each `50..500` | **Supported.** |
-| `generator_config.chunk_length_schedule` | Single later message | number array, optional | **Supported** only if unchanged; changed setting is **rejected**. |
 | `pronunciation_dictionary_locators` | Init and multi create | locator array, optional | **Accepted/no-effect.** |
 | `pronunciation_dictionary_locators[].pronunciation_dictionary_id` | Init and multi create | string, required | **Accepted/no-effect.** |
 | `pronunciation_dictionary_locators[].version_id` | Init and multi create | string, required | **Accepted/no-effect.** |
@@ -102,14 +98,12 @@ The WebSocket enum is `mp3_22050_32`, `mp3_44100_32`, `mp3_44100_64`, `mp3_44100
 | --- | --- | --- | --- |
 | Initialize | `text` | literal `" "`, required | **Supported and required.** Other initial text is **rejected**. |
 | Initialize | `voice_settings` | object, optional | **Supported** container; nested fields as above. |
-| Initialize | `generation_config` | object, optional | **Supported.** |
 | Initialize | `pronunciation_dictionary_locators` | array, optional | **Accepted/no-effect.** |
 | Initialize | `xi-api-key` | string, first message only | **Accepted/no-effect.** Authentication is not verified. |
 | Initialize | `authorization` | string, first message only | **Accepted/no-effect.** Authentication is not verified. |
 | Send | `text` | string, required; non-empty text ends in one space | **Supported.** Invalid suffix/state is **rejected**. |
 | Send | `try_trigger_generation` | boolean, default `false` | **Supported:** signals the scheduler without forcing below-threshold generation. |
 | Send | `voice_settings` | object, optional | **Accepted** only unchanged; changed value is **rejected**. |
-| Send | `generator_config` | object, optional | **Accepted** only unchanged; changed value is **rejected**. |
 | Send | `flush` | boolean, default `false` | **Supported.** Forces audio and keeps socket open. |
 | Close | `text` | literal `""`, required | **Supported.** Drains, sends final, and closes. |
 
@@ -119,14 +113,12 @@ The WebSocket enum is `mp3_22050_32`, `mp3_44100_32`, `mp3_44100_64`, `mp3_44100
 | --- | --- | --- | --- |
 | First initialize | `text` | literal `" "`, required | **Supported and required.** |
 | First initialize | `voice_settings` | object, optional | **Supported** container. |
-| First initialize | `generation_config` | object, optional | **Supported.** |
 | First initialize | `pronunciation_dictionary_locators` | array, optional | **Accepted/no-effect.** |
 | First initialize | `xi_api_key` | string, optional | **Accepted/no-effect.** Authentication is not verified. |
 | First initialize | `authorization` | string, optional | **Accepted/no-effect.** Authentication is not verified. |
 | First initialize | `context_id` | string, optional | **Supported.** Omission selects default context. |
 | Create/reinitialize | `text` | string, required; ends in one space | **Supported.** Reinitializing a live ID drains it before replacement. |
 | Create/reinitialize | `voice_settings` | object, optional | **Supported** container. |
-| Create/reinitialize | `generation_config` | object, optional | **Supported.** |
 | Create/reinitialize | `pronunciation_dictionary_locators` | array, optional | **Accepted/no-effect.** |
 | Create/reinitialize | `xi_api_key` | string, optional | **Accepted/no-effect.** Authentication is not verified. |
 | Create/reinitialize | `authorization` | string, optional | **Accepted/no-effect.** Authentication is not verified. |

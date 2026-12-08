@@ -5,7 +5,6 @@ engine:
   engine_timeout_ms: 80
   queue_capacity: 64
 defaults:
-  chunk_length_schedule: [200]
   inactivity_timeout_ms: 80
   alignment_type: word
 grpc:
@@ -45,7 +44,6 @@ fn required_settings_deserialize_from_one_schema() {
     let config: Config = serde_yaml::from_str(CONFIG).unwrap();
 
     assert_eq!(config.engine.engine_timeout_ms, 80);
-    assert_eq!(config.defaults.chunk_length_schedule, [200]);
     assert_eq!(config.defaults.inactivity_timeout_ms, 80);
     assert_eq!(config.defaults.alignment_type, AlignmentType::Word);
     assert!(config.web.websocket_enabled);
@@ -68,7 +66,6 @@ fn config_rejects_legacy_or_invalid_shapes() {
     for yaml in [
         "automatic_models: []\nplacements: []",
         &CONFIG.replace("engine_timeout_ms", "timeout_ms"),
-        &CONFIG.replace("chunk_length_schedule: [200]", "chunk_length_schedule: []"),
         &CONFIG.replace("max_batch: 8", "max_batch: 0"),
         &CONFIG.replace("max_streams: 32", "max_streams: 0"),
     ] {

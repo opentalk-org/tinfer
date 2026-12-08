@@ -143,7 +143,7 @@ async fn initialize(
 async fn dispatch(raw: &str, stream: &AsyncStream, initial: &Speech) -> Result<bool, String> {
     let value = serde_json::from_str::<Value>(raw).map_err(|_| "message must be valid JSON")?;
     let object = value.as_object().ok_or("message must be a JSON object")?;
-    let allowed = ["text", "try_trigger_generation", "voice_settings", "generator_config", "flush"];
+    let allowed = ["text", "try_trigger_generation", "voice_settings", "flush"];
     if let Some(field) = object.keys().filter(|key| !allowed.contains(&key.as_str())).min() {
         return Err(format!("unsupported message field: {field}"));
     }
@@ -173,12 +173,6 @@ fn validate_settings(object: &Map<String, Value>, text: &str, initial: &Speech) 
         let parsed = parse_speech(json!({"text":text,"voice_settings":settings})).map_err(validation_message)?;
         if parsed.voice_settings != initial.voice_settings {
             return Err("voice_settings cannot change after initialization".into());
-        }
-    }
-    if let Some(config) = object.get("generator_config") {
-        let parsed = parse_speech(json!({"text":text,"generation_config":config})).map_err(validation_message)?;
-        if parsed.chunk_length_schedule != initial.chunk_length_schedule {
-            return Err("generator_config cannot change after initialization".into());
         }
     }
     Ok(())

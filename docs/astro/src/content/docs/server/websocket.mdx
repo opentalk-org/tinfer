@@ -46,7 +46,6 @@ Supported WebSocket formats are `mp3_22050_32`, `mp3_44100_32`, `mp3_44100_64`, 
 | `voice_settings.speed` | number, default `1`, reference range `0.7..1.2` | **Supported.** Mapped to model TTS parameters. |
 | `voice_settings.alpha` | number, optional | **Tinfer extension.** Model-specific expressiveness parameter. |
 | `voice_settings.beta` | number, optional | **Tinfer extension.** Model-specific expressiveness parameter. |
-| `generation_config.chunk_length_schedule` | number array, default `[120,160,250,290]`; each `50..500` | **Supported.** Controls generation thresholds. |
 | `pronunciation_dictionary_locators[].pronunciation_dictionary_id` | string, required by reference | **Unsupported.** Pronunciation dictionaries are not applied. |
 | `pronunciation_dictionary_locators[].version_id` | string, required by reference | **Unsupported.** Pronunciation dictionaries are not applied. |
 
@@ -59,8 +58,7 @@ The first message must be:
 ```json
 {
   "text": " ",
-  "voice_settings": { "speed": 1.0 },
-  "generation_config": { "chunk_length_schedule": [120, 160, 250, 290] }
+  "voice_settings": { "speed": 1.0 }
 }
 ```
 
@@ -68,7 +66,6 @@ The first message must be:
 | --- | --- | --- |
 | Initialization `text` | literal single space, required | **Supported and required.** |
 | `voice_settings` | shared object, optional | Supported/accepted as classified above. |
-| `generation_config` | shared object, optional | **Supported.** |
 | `pronunciation_dictionary_locators` | locator array, optional | **Unsupported.** |
 | `xi-api-key` | string, first message only | **Unsupported auth;** accepted with no effect. The reference AsyncAPI spells this `xi-api-key`. |
 | `authorization` | string, first message only | **Unsupported auth;** accepted with no effect. |
@@ -85,7 +82,6 @@ After initialization, append text with the following shape. `text` is required a
 | `try_trigger_generation` | boolean, default `false` | **Supported.** Attempts generation without closing. |
 | `flush` | boolean, default `false` | **Supported.** Forces buffered audio without closing. |
 | `voice_settings` | shared object, optional | Accepted only if unchanged; changes are **rejected**. |
-| `generator_config` | shared generation object, optional | Reference spelling; accepted only if unchanged. |
 
 Send `{"text":""}` to end the stream. Tinfer forces pending text, drains all audio, emits `{"isFinal":true}`, closes the WebSocket, and closes the underlying TTS stream exactly once. `flush:true` is not an end signal.
 
@@ -95,8 +91,8 @@ Client routing uses `context_id`. Omitting it selects the connection's default c
 
 | Message | Complete fields | Tinfer behavior |
 | --- | --- | --- |
-| First/default initialization | `text:" "` required; optional `context_id`, `voice_settings`, `generation_config`, `pronunciation_dictionary_locators`, `xi_api_key`, `authorization` | **Supported**, subject to the shared classifications. The underscore API-key spelling follows the multi-context reference. |
-| Create context | `text` required; optional `context_id`, `voice_settings`, `generation_config`, `pronunciation_dictionary_locators`, `xi_api_key`, `authorization` | **Supported.** Text should end with one space. A live ID is drained and replaced when settings are supplied again. |
+| First/default initialization | `text:" "` required; optional `context_id`, `voice_settings`, `pronunciation_dictionary_locators`, `xi_api_key`, `authorization` | **Supported**, subject to the shared classifications. The underscore API-key spelling follows the multi-context reference. |
+| Create context | `text` required; optional `context_id`, `voice_settings`, `pronunciation_dictionary_locators`, `xi_api_key`, `authorization` | **Supported.** Text should end with one space. A live ID is drained and replaced when settings are supplied again. |
 | Send text | `text` required; optional `context_id`, `flush=false` | **Supported.** Text should end with one space. |
 | Flush context | `context_id` and `flush` required; optional `text` | **Supported.** Use `flush:true`; the context remains open. |
 | Keep alive | `text:""` and `context_id` required | **Supported.** Resets only that context's inactivity timer. |

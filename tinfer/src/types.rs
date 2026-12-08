@@ -91,7 +91,6 @@ pub struct ModelInfo {
 
 #[derive(Clone, Debug)]
 pub struct StreamParams {
-    pub chunk_length_schedule: Vec<usize>,
     pub timeout: Duration,
     pub alignment_type: AlignmentType,
     /// Requested language; the model's default language when absent.

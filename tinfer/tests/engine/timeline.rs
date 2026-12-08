@@ -9,12 +9,10 @@ fn engine() -> Engine {
     Engine::new(common::config(vec![common::stub_model()])).unwrap()
 }
 
-fn incremental_engine(schedule: Vec<usize>) -> Engine {
+fn incremental_engine() -> Engine {
     let mut model = common::stub_model();
     model.model = "stub-incremental".into();
-    let mut config = common::config(vec![model]);
-    config.defaults.chunk_length_schedule = schedule;
-    Engine::new(config).unwrap()
+    Engine::new(common::config(vec![model])).unwrap()
 }
 
 /// Reads events through the end of the stream.
@@ -81,7 +79,7 @@ fn marks_report_the_clock_after_the_audio_before_them() {
 
 #[test]
 fn flush_is_acknowledged_after_earlier_audio_and_before_later_audio() {
-    let engine = incremental_engine(vec![120]);
+    let engine = incremental_engine();
     let stream = engine.create_stream("stub", "default", engine.stream_params()).unwrap();
     stream.add_text("one").unwrap();
     stream.flush(7).unwrap();
@@ -100,10 +98,8 @@ fn flush_is_acknowledged_after_earlier_audio_and_before_later_audio() {
 
 #[test]
 fn source_ranges_and_alignment_index_the_original_utf8_input() {
-    let text = "Zażółć gęślą jaźń. Pchnąć w tę łódź jeża.";
-    let mut config = common::config(vec![common::stub_model()]);
-    config.defaults.chunk_length_schedule = vec![10];
-    let engine = Engine::new(config).unwrap();
+    let text = "Zażółć gęślą jaźń, a potem pchnij w tę łódź jeża lub ośm skrzyń fig i idź dalej bez zatrzymywania się aż do samego domu. Pchnąć w tę łódź jeża.";
+    let engine = Engine::new(common::config(vec![common::stub_model()])).unwrap();
     let params = StreamParams { alignment_type: AlignmentType::Char, ..engine.stream_params() };
     let stream = engine.create_stream("stub", "default", params).unwrap();
     stream.add_text(text).unwrap();
@@ -124,7 +120,7 @@ fn source_ranges_and_alignment_index_the_original_utf8_input() {
 
 #[test]
 fn read_ahead_models_render_their_last_unit_once_input_ends() {
-    let engine = incremental_engine(vec![5]);
+    let engine = incremental_engine();
     let stream = engine.create_stream("stub", "default", engine.stream_params()).unwrap();
     stream.add_text("hello world").unwrap();
     std::thread::sleep(Duration::from_millis(20));
@@ -158,9 +154,7 @@ fn incremental_models_receive_text_while_earlier_units_render() {
 fn incremental_models_receive_committed_text_without_sentence_splitting() {
     let mut model = common::stub_model();
     model.model = "stub-incremental".into();
-    let mut config = common::config(vec![model]);
-    config.defaults.chunk_length_schedule = vec![18];
-    let engine = Engine::new(config).unwrap();
+    let engine = Engine::new(common::config(vec![model])).unwrap();
     let stream = engine.create_stream("stub", "default", engine.stream_params()).unwrap();
     stream.add_text("Dr. Smith went home. Another sentence follows.").unwrap();
     stream.force_generate().unwrap();

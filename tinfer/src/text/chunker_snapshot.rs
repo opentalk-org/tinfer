@@ -1,9 +1,9 @@
-//! Pins the chunker's output over varied text, schedules and languages: chunk boundaries are
+//! Pins the chunker's output over varied text and languages, for ended and open input: chunk boundaries are
 //! client-visible, so any change to them must show up here as a deliberate snapshot update.
 
 use super::chunker::Chunker;
 
-const TEXTS: [&str; 10] = [
+const TEXTS: [&str; 12] = [
     "Hello there. This is a test of the streaming chunker, which splits text; carefully! Does it work? Yes.",
     "Dr. Smith went to Washington D.C. on Jan. 5th, 2024 at 10:30 a.m. and paid $1,234.56 for it.",
     "First paragraph line one.\nLine two continues here without a period\n\nSecond paragraph starts here. And ends.",
@@ -14,22 +14,20 @@ const TEXTS: [&str; 10] = [
     "Short. Short. Short. Short. Short. Short. Short. Short.",
     "Wait... what?! Really?? Yes — truly — it is: \"quoted text\" (with parens) and more.",
     "   leading and trailing spaces   ",
+    "Kontaktuję się z Panem ponieważ chciałabym potwierdzić zbliżający się termin wpłaty raty w wysokości sto pięćdziesiąt dziewięć złotych i pięćdziesiąt pięć groszy, której termin płatności zgodnie z harmonogramem przypada na dzień trzydziestego pierwszego grudnia dwa tysiące dwudziestego piątego roku. Proszę o informację, kiedy dokona Pan wpłaty?",
+    "Dziękuję. Jestem wirtualnym doradcą firmy. Informuję, iż współadministratorem Pana danych osobowych jest firma z siedzibą w Gdyni, a więcej informacji o zasadach przetwarzania danych można uzyskać na stronie internetowej, w zakładce poświęconej ochronie danych osobowych, albo telefonicznie pod numerem infolinii czynnej od poniedziałku do piątku w godzinach od ósmej do osiemnastej, z wyłączeniem dni ustawowo wolnych od pracy oraz przerw technicznych ogłaszanych z wyprzedzeniem.",
 ];
 
-const SCHEDULES: [&[usize]; 4] = [&[50], &[20, 40], &[120, 160, 250, 290], &[5, 10, 15]];
-
-/// Every chunk as `index|start..end|text`, one per line, for each language, schedule and text.
+/// Every chunk as `start..end|text`, one per line, for each language, text and input state.
 fn render() -> String {
     let mut lines = Vec::new();
     for language in ["en", "pl"] {
         let chunker = Chunker::new(language).unwrap();
-        for (schedule_index, schedule) in SCHEDULES.iter().enumerate() {
-            for (text_index, text) in TEXTS.iter().enumerate() {
-                for index in [0, 2] {
-                    lines.push(format!("## {language} schedule {schedule_index} text {text_index} index {index}"));
-                    for chunk in chunker.prepare(text, 7, index, schedule).unwrap() {
-                        lines.push(format!("{}..{}|{:?}", chunk.source.start, chunk.source.end, chunk.text));
-                    }
+        for (text_index, text) in TEXTS.iter().enumerate() {
+            for ended in [true, false] {
+                lines.push(format!("## {language} text {text_index} ended {ended}"));
+                for chunk in chunker.prepare(text, 7, ended) {
+                    lines.push(format!("{}..{}|{:?}", chunk.source.start, chunk.source.end, chunk.text));
                 }
             }
         }

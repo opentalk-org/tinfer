@@ -100,8 +100,7 @@ fn styletts2_renders_a_chunk_longer_than_the_encoder_takes() {
     let (model, voice) = exported();
     let engine = Engine::new(common::config(vec![model])).unwrap();
     let text = format!("{} 4815162342 3141592653589793 2718281828459045", [LONG; 6].join(" "));
-    let params = tinfer::StreamParams { chunk_length_schedule: vec![100_000], ..engine.stream_params() };
-    let stream = engine.create_stream("styletts2", &voice, params).unwrap();
+    let stream = engine.create_stream("styletts2", &voice, engine.stream_params()).unwrap();
     stream.add_text(&text).unwrap();
     stream.force_generate().unwrap();
     let chunks = stream.collect_audio().unwrap();

@@ -3,9 +3,12 @@ title: Parameters
 description: Configuration and request settings in Rust.
 ---
 
-Server defaults live in the YAML `defaults` section. `chunk_length_schedule` controls
-text lengths, `inactivity_timeout_ms` controls the text deadline, and `alignment_type`
-selects alignment output.
+Server defaults live in the YAML `defaults` section. `inactivity_timeout_ms` controls the
+text deadline, and `alignment_type` selects alignment output.
+
+Text is rendered in whole sentences. A chunk shorter than 120 characters takes the next
+sentence too, and a sentence longer than 400 characters is cut at a comma, or at a space when
+no comma is in reach. These sizes are fixed; requests cannot change them.
 
 Model settings live in each configured model's `settings` object. Rust callers can
 override them through `StreamParams.model`; the engine merges overrides at stream creation.

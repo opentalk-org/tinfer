@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use tinfer::{Engine, Error, ModelConfig, StreamParams};
+use tinfer::{Engine, Error, ModelConfig};
 
 use crate::common;
 
@@ -36,8 +36,7 @@ fn a_stream_past_the_limit_is_refused_as_busy_until_one_closes() {
 #[test]
 fn text_longer_than_the_model_takes_is_cut_into_units_that_cover_it_in_order() {
     let engine = Engine::new(common::config(vec![stub_with_max_tokens(12)])).unwrap();
-    let params = StreamParams { chunk_length_schedule: vec![10_000], ..engine.stream_params() };
-    let stream = engine.create_stream("stub", "default", params).unwrap();
+    let stream = engine.create_stream("stub", "default", engine.stream_params()).unwrap();
     let text = "A sentence, then another one. And a 1234567890123456789 number";
     stream.add_text(text).unwrap();
     stream.force_generate().unwrap();

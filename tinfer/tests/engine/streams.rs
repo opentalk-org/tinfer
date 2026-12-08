@@ -77,7 +77,6 @@ fn model_continuations_yield_audio_without_blocking_the_stream() {
 fn a_new_stream_joins_between_acoustic_continuations() {
     let engine = engine();
     let params = StreamParams {
-        chunk_length_schedule: vec![10_000],
         model: serde_json::json!({"characters_per_call": 1}),
         ..engine.stream_params()
     };
@@ -167,16 +166,14 @@ fn pending_text_runs_when_its_generation_window_expires() {
 
 #[test]
 fn forced_long_text_uses_language_sentence_boundaries() {
-    let mut config = common::config(vec![common::stub_model()]);
-    config.defaults.chunk_length_schedule = vec![18];
-    let engine = Engine::new(config).unwrap();
+    let engine = Engine::new(common::config(vec![common::stub_model()])).unwrap();
     let stream = engine.create_stream("stub", "default", engine.stream_params()).unwrap();
-    stream.add_text("Dr. Smith went home. Another sentence follows.").unwrap();
+    let first = "Dr. Smith went home after a day that was long enough to fill a sentence of well over one hundred and twenty characters in all. ";
+    let text = format!("{first}Another sentence follows.");
+    stream.add_text(&text).unwrap();
     stream.force_generate().unwrap();
     let chunks = stream.collect_audio().unwrap();
-    assert_eq!(chunks.len(), 3);
-    assert_eq!(chunks[0].source, 0..21);
-    assert_eq!(chunks.last().unwrap().source.end, 46);
+    assert_eq!(chunks.iter().map(|chunk| chunk.source.clone()).collect::<Vec<_>>(), [0..first.len(), first.len()..text.len()]);
     engine.stop().unwrap();
 }
 

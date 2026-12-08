@@ -20,7 +20,6 @@ pub(crate) struct Speech {
     pub model_id: Option<String>,
     pub language_code: Option<String>,
     pub(crate) voice_settings: VoiceSettings,
-    pub(crate) chunk_length_schedule: Option<Vec<usize>>,
     pub(crate) seed: Option<u64>,
     pub(crate) apply_text_normalization: Option<String>,
 }
@@ -46,9 +45,6 @@ impl Speech {
         if let Some(normalization) = &self.apply_text_normalization {
             model.insert("apply_text_normalization".into(), json!(normalization));
         }
-        if let Some(schedule) = &self.chunk_length_schedule {
-            params.chunk_length_schedule.clone_from(schedule);
-        }
         params.alignment_type = alignment_type;
         params.model = Value::Object(model);
         params
@@ -62,7 +58,6 @@ pub(crate) fn parse_speech(value: Value) -> Result<Speech, WebError> {
         "model_id",
         "language_code",
         "voice_settings",
-        "generation_config",
         "seed",
         "use_pvc_as_ivc",
         "apply_text_normalization",
@@ -93,7 +88,6 @@ pub(crate) fn parse_speech(value: Value) -> Result<Speech, WebError> {
         model_id: optional_string(object, "model_id")?,
         language_code: optional_string(object, "language_code")?,
         voice_settings: parse_voice(optional_object(object, "voice_settings")?)?,
-        chunk_length_schedule: parse_schedule(optional_object(object, "generation_config")?)?,
         seed: bounded_integer(object, "seed", 0, u32::MAX as u64)?,
         apply_text_normalization: optional_normalization(object, "apply_text_normalization")?,
     })
@@ -110,30 +104,6 @@ fn parse_voice(object: &Map<String, Value>) -> Result<VoiceSettings, WebError> {
         style: bounded_float(object, "style", 0.0, 1.0)?,
         use_speaker_boost: optional_bool(object, "use_speaker_boost")?,
     })
-}
-
-fn parse_schedule(object: &Map<String, Value>) -> Result<Option<Vec<usize>>, WebError> {
-    reject_unknown(object, &["chunk_length_schedule"], "generation_config")?;
-    let Some(value) = object.get("chunk_length_schedule") else { return Ok(None) };
-    let array = value
-        .as_array()
-        .filter(|array| !array.is_empty())
-        .ok_or_else(|| WebError::Validation("chunk_length_schedule must be a non-empty array".into()))?;
-    let schedule = array
-        .iter()
-        .map(|item| {
-            let value = item.as_u64().ok_or_else(|| WebError::Validation("chunk_length_schedule values must be integers".into()))?;
-            if !(50..=500).contains(&value) {
-                return Err(WebError::Validation("chunk_length_schedule values must be 50 through 500".into()));
-            }
-            Ok(value as usize)
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    // The chunker derives split limits from differences between consecutive entries.
-    if schedule.windows(2).any(|pair| pair[0] > pair[1]) {
-        return Err(WebError::Validation("chunk_length_schedule values must not decrease".into()));
-    }
-    Ok(Some(schedule))
 }
 
 fn validate_dictionaries(object: &Map<String, Value>) -> Result<(), WebError> {

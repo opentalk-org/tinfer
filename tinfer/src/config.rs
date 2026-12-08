@@ -81,7 +81,6 @@ pub struct EngineSettings {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SynthesisSettings {
-    pub chunk_length_schedule: Vec<usize>,
     pub inactivity_timeout_ms: u64,
     pub alignment_type: AlignmentType,
 }
@@ -89,7 +88,6 @@ pub struct SynthesisSettings {
 impl SynthesisSettings {
     pub fn stream_params(&self) -> StreamParams {
         StreamParams {
-            chunk_length_schedule: self.chunk_length_schedule.clone(),
             timeout: std::time::Duration::from_millis(self.inactivity_timeout_ms),
             alignment_type: self.alignment_type,
             language: None,
@@ -150,9 +148,6 @@ pub struct Config {
 
 impl Config {
     pub fn validate(&self) -> Result<()> {
-        let invalid_schedule = self.defaults.chunk_length_schedule.is_empty()
-            || self.defaults.chunk_length_schedule.contains(&0)
-            || self.defaults.chunk_length_schedule.windows(2).any(|pair| pair[0] > pair[1]);
         let invalid_model = self.models.iter().any(|model| model.validate().is_err());
         let invalid_web = self.web.websocket_enabled && !self.web.enabled
             || !(1..=180).contains(&self.web.websocket_inactivity_timeout_seconds)
@@ -163,7 +158,6 @@ impl Config {
                 .contains(&0)
                 || grpc.idle_timeout_ms == 0;
         if self.engine.queue_capacity == 0
-            || invalid_schedule
             || invalid_model
             || invalid_web
             || invalid_grpc

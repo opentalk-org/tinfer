@@ -48,8 +48,6 @@ pub(crate) struct Request {
     pub events: VecDeque<(usize, Barrier)>,
     /// Units handed to the model; also the next unit id.
     pub text_index: u64,
-    /// Chunks committed so far: the chunk length schedule index of the next chunk.
-    pub chunk_index: usize,
     pub output_index: u64,
     /// Utterance clock in model samples, including inserted silence.
     pub samples: u64,
@@ -111,7 +109,6 @@ impl Request {
             committed: 0,
             events: VecDeque::new(),
             text_index: 0,
-            chunk_index: 0,
             output_index: 0,
             samples: 0,
             in_flight: false,
@@ -217,24 +214,23 @@ impl Request {
         }
         let limit = self.limit();
         let pending = &self.text[self.committed..limit];
-        let schedule = &self.params.chunk_length_schedule;
-        let index = self.chunk_index;
-        let trigger = schedule[index.min(schedule.len() - 1)];
         // Text before an event is complete: the event cannot take effect until it renders.
         let ended = self.forced || expired || !self.events.is_empty();
-        if !ended && pending.chars().count() <= trigger {
+        let whole = || vec![PreparedChunk { text: pending.to_owned(), source: self.committed..limit }];
+        let chunks = match (self.text_input, self.scope.controls.duration) {
+            (TextInput::Sentences, None) => self.chunker.prepare(pending, self.committed, ended),
+            // A duration is fitted to the whole span, so its text stays one chunk.
+            (TextInput::Sentences, Some(_)) if ended => whole(),
+            (TextInput::Sentences, Some(_)) => Vec::new(),
+            // An incremental model takes text as it arrives.
+            (TextInput::Incremental, _) => whole(),
+        };
+        if chunks.is_empty() {
             return Ok(());
         }
         self.forced = false;
         self.input_ended = ended;
-        self.chunks = match (self.text_input, self.scope.controls.duration) {
-            (TextInput::Sentences, None) => self.chunker.prepare(pending, self.committed, index, schedule)?,
-            // A duration is fitted to the whole span, so its text stays one chunk.
-            (TextInput::Sentences, Some(_)) | (TextInput::Incremental, _) => {
-                vec![PreparedChunk { text: pending.to_owned(), source: self.committed..limit }]
-            }
-        };
-        self.chunk_index += self.chunks.len();
+        self.chunks = chunks;
         Ok(())
     }
 

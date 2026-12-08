@@ -1,7 +1,7 @@
 import { WEB_FORMATS } from "../../audio/format";
 import { useTarget } from "../../state/connection";
 import { useRequest } from "../../state/request";
-import { Field, Input, NumberInput, TextArea } from "../../ui/Field";
+import { Field, NumberInput, TextArea } from "../../ui/Field";
 import { Mono } from "../../ui/layout";
 import { Section } from "../../ui/Section";
 import { Segmented } from "../../ui/Segmented";
@@ -31,7 +31,6 @@ export function WebPanel() {
   const set = useRequest((state) => state.setWeb);
   const { languages } = useTarget();
   const formatError = useFieldError("output_format");
-  const scheduleError = useFieldError("chunk_length_schedule");
   const formats = WEB_FORMATS.filter((format) => !socket || !SOCKET_EXCLUDED.test(format));
   const format = socket ? web.wsFormat : web.httpFormat;
   return (
@@ -83,14 +82,9 @@ export function WebPanel() {
         <Field label="Normalization">
           <Segmented stretch value={web.normalization} onChange={(normalization) => set({ normalization })} options={NORMALIZATION} />
         </Field>
-        <Pair>
-          <Field label="Chunk schedule" error={scheduleError}>
-            <Input $mono value={web.chunkSchedule} placeholder="120, 160, 250" onChange={(event) => set({ chunkSchedule: event.target.value })} />
-          </Field>
-          <Field label="Seed" error={useFieldError("seed")}>
-            <NumberInput value={web.seed} placeholder="random" min={0} onChange={(seed) => set({ seed })} />
-          </Field>
-        </Pair>
+        <Field label="Seed" error={useFieldError("seed")}>
+          <NumberInput value={web.seed} placeholder="random" min={0} onChange={(seed) => set({ seed })} />
+        </Field>
       </Section>
       {!socket && (
         <Section title="Context" defaultOpen={false}>

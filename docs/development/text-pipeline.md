@@ -33,12 +33,13 @@ client text -> Chunker -> Unit -> Tokenize -> Segmenter -> Scheduler -> Model st
                                   CPU pool
 ```
 
-### 1. Chunker: unchanged
+### 1. Chunker: whole sentences
 
-The chunker decides when text is committed and how much, from the client's
-`chunk_length_schedule` in characters. That is a latency policy with client-visible semantics,
-and it stays exactly as it is: no model limit leaks into it. Its tests pin its output, and
-nothing in this pipeline changes a chunk it produces.
+The chunker decides when text is committed and how much. It keeps sentences whole: a chunk
+shorter than 120 characters takes the next sentence too, and only a sentence longer than 400
+characters is cut, at a comma where one fits and at a space otherwise. While input is still
+arriving it holds back the last sentence and a short last chunk. No model limit leaks into
+it. Its tests pin its output, and nothing in this pipeline changes a chunk it produces.
 
 ### 2. Tokenize: the model converts a unit once
 
