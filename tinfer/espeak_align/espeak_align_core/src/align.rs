@@ -1,7 +1,6 @@
 use crate::phonemizer_pool::Phonemizer;
 use crate::tokenize::tokenize;
 use crate::utf8::utf8_next;
-use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
@@ -330,40 +329,30 @@ fn beam_search_chunk(words: &[String], chunk_phonemes: &str, transitions: &[[Vec
     let mut nodes: Vec<Node> = Vec::new();
     nodes.push(Node { cost: 0.0, word_i: 0, phon_i: 0, prev: None, step: None });
 
-    let mut beams: Vec<BeamKey> = vec![BeamKey { cost: 0.0, order: 0, node: 0 }];
+    // Candidates wait in the bucket of the word they have reached. Every step moves forward
+    // by at least one word, so a bucket is complete before it is expanded: the beam compares
+    // only candidates at the same word, and a state is never expanded before its best cost
+    // is known. Ranking candidates at different words against each other let a cheap skip
+    // push the true path out of the beam.
+    let mut buckets: Vec<Vec<BeamKey>> = vec![Vec::new(); words.len() + 1];
+    buckets[0].push(BeamKey { cost: 0.0, order: 0, node: 0 });
     let mut next_order: u64 = 1;
 
     let mut best_cost_for_state: HashMap<u64, f64> = HashMap::new();
-    best_cost_for_state.insert(((0u64) << 32) | 0u64, 0.0);
+    best_cost_for_state.insert(0, 0.0);
     let mut best_complete: Option<usize> = Some(seed_complete_cover_path(&mut nodes, words.len(), remaining_phon_words.len()));
 
-    while !beams.is_empty() {
-        beams.sort_by(|a, b| {
-            let c = a.cost.partial_cmp(&b.cost).unwrap_or(Ordering::Equal);
-            if c != Ordering::Equal {
-                return c;
-            }
-            a.order.cmp(&b.order)
-        });
+    for reached in 0..words.len() {
+        let mut beams = std::mem::take(&mut buckets[reached]);
+        beams.retain(|beam| best_cost_for_state[&(((reached as u64) << 32) | nodes[beam.node].phon_i as u64)] == beam.cost);
+        beams.sort_by(|a, b| a.cost.total_cmp(&b.cost).then(a.order.cmp(&b.order)));
 
-        let mut new_beams: Vec<BeamKey> = Vec::with_capacity(beams.len() * 8);
         for b in 0..beams.len().min(beam_width) {
             let BeamKey { node, .. } = beams[b];
             let (cost, word_i, phon_i) = {
                 let n = &nodes[node];
                 (n.cost, n.word_i, n.phon_i)
             };
-
-            if (word_i as usize) >= words.len() && (phon_i as usize) >= remaining_phon_words.len() {
-                if best_complete.map(|bi| cost < nodes[bi].cost).unwrap_or(true) {
-                    best_complete = Some(node);
-                }
-                continue;
-            }
-
-            if (word_i as usize) > words.len() || (phon_i as usize) > remaining_phon_words.len() {
-                continue;
-            }
 
             let wi = word_i as usize;
             let max_gram = 3usize.min(words.len().saturating_sub(wi));
@@ -406,13 +395,12 @@ fn beam_search_chunk(words: &[String], chunk_phonemes: &str, transitions: &[[Vec
                         {
                             best_complete = Some(new_node);
                         }
-                        new_beams.push(BeamKey { cost: new_cost, order: next_order, node: new_node });
+                        buckets[new_word_i as usize].push(BeamKey { cost: new_cost, order: next_order, node: new_node });
                         next_order += 1;
                     }
                 }
             }
         }
-        beams = new_beams;
     }
 
     let Some(mut node) = best_complete else {
