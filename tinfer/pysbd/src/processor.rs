@@ -1,6 +1,7 @@
-use fancy_regex::{Captures, Regex};
+use fancy_regex::Captures;
 
 use crate::{Error, Language, NumberMode, Result, Rule, Rules, abbreviation, lang, lists, punctuation};
+use crate::rules::fancy;
 
 const EXCLAMATION_WORDS: &[&str] = &[
     "!Xũ",
@@ -74,7 +75,7 @@ fn process_text(text: &str, rules: &Rules, language: Language) -> Result<Vec<Str
         prepared = prepared.replace(word, &punctuation::protect(word, true));
     }
     prepared = lang::between_punctuation(&prepared, language, rules.punctuation_mode)?;
-    let double = Regex::new(r"\?!|!\?|\?\?|!!").map_err(regex_error)?.find(&prepared).map_err(runtime_error)?;
+    let double = fancy(r"\?!|!\?|\?\?|!!").map_err(regex_error)?.find(&prepared).map_err(runtime_error)?;
     if double.is_none_or(|found| found.start() != 0) {
         for (pattern, replacement) in [(r"\?!", "☉"), (r"!\?", "☈"), (r"\?\?", "☇"), (r"!!", "☄")] {
             prepared = Rule::new(pattern, replacement).replace_all(&prepared)?;
@@ -110,7 +111,7 @@ fn replace_numbers(text: &str) -> Result<String> {
 
 fn replace_continuous_punctuation(text: &str) -> Result<String> {
     let pattern = r"(?<=\S)(!|\?){3,}(?=(\s|\z|$))";
-    let regex = Regex::new(pattern).map_err(regex_error)?;
+    let regex = fancy(pattern).map_err(regex_error)?;
     regex
         .try_replacen(text, 0, |captures: &Captures<'_>| captures[0].replace('!', "&ᓴ&").replace('?', "&ᓷ&"))
         .map(|value| value.into_owned())
@@ -119,7 +120,7 @@ fn replace_continuous_punctuation(text: &str) -> Result<String> {
 
 fn protect_parentheses_between_quotes(text: &str) -> Result<String> {
     let pattern = r#"["”]\s\(.*\)\s["“]"#;
-    let regex = Regex::new(pattern).map_err(regex_error)?;
+    let regex = fancy(pattern).map_err(regex_error)?;
     regex
         .try_replacen(text, 0, |captures: &Captures<'_>| {
             let value = Rule::new(r"\s(?=\()", "\r").replace_all(&captures[0]).expect("static regex");
@@ -130,7 +131,7 @@ fn protect_parentheses_between_quotes(text: &str) -> Result<String> {
 }
 
 fn sentence_boundaries(text: &str, pattern: &str) -> Result<Vec<String>> {
-    let regex = Regex::new(pattern).map_err(regex_error)?;
+    let regex = fancy(pattern).map_err(regex_error)?;
     let mut output = Vec::new();
     for result in regex.find_iter(text) {
         let found = result.map_err(runtime_error)?;
@@ -164,9 +165,9 @@ fn post_process(text: &str) -> Result<Vec<String>> {
     {
         output = Rule::new(pattern, replacement).replace_all(&output)?;
     }
-    let quote_end = Regex::new(r#"[!?\.-]["'“”]\s[A-Z]"#).map_err(regex_error)?.is_match(&output).map_err(runtime_error)?;
+    let quote_end = fancy(r#"[!?\.-]["'“”]\s[A-Z]"#).map_err(regex_error)?.is_match(&output).map_err(runtime_error)?;
     if quote_end {
-        let split = Regex::new(r#"(?<=[!?\.-]["'“”])\s(?=[A-Z])"#).map_err(regex_error)?;
+        let split = fancy(r#"(?<=[!?\.-]["'“”])\s(?=[A-Z])"#).map_err(regex_error)?;
         return split.split(&output).map(|part| part.map(str::to_owned).map_err(runtime_error)).collect();
     }
     Ok(vec![output.replace('\n', "").trim().to_owned()])

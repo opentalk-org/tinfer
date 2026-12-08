@@ -37,6 +37,32 @@ impl Rule {
     }
 }
 
+static FANCY_CACHE: OnceLock<Mutex<HashMap<String, FancyRegex>>> = OnceLock::new();
+static LINEAR_CACHE: OnceLock<Mutex<HashMap<String, Regex>>> = OnceLock::new();
+
+/// A backtracking regex compiled once per pattern: segmenting runs the same few dozen
+/// patterns over every text, and compiling one costs far more than running it.
+pub(crate) fn fancy(pattern: &str) -> std::result::Result<FancyRegex, fancy_regex::Error> {
+    let mut cache = FANCY_CACHE.get_or_init(|| Mutex::new(HashMap::new())).lock().expect("regex cache mutex poisoned");
+    if let Some(regex) = cache.get(pattern) {
+        return Ok(regex.clone());
+    }
+    let regex = FancyRegex::new(pattern)?;
+    cache.insert(pattern.to_owned(), regex.clone());
+    Ok(regex)
+}
+
+/// A linear-time regex compiled once per pattern, for the same reason as `fancy`.
+pub(crate) fn linear(pattern: &str) -> std::result::Result<Regex, regex::Error> {
+    let mut cache = LINEAR_CACHE.get_or_init(|| Mutex::new(HashMap::new())).lock().expect("regex cache mutex poisoned");
+    if let Some(regex) = cache.get(pattern) {
+        return Ok(regex.clone());
+    }
+    let regex = Regex::new(pattern)?;
+    cache.insert(pattern.to_owned(), regex.clone());
+    Ok(regex)
+}
+
 fn compiled_regex(pattern: &str) -> Result<CompiledRegex> {
     let cache = REGEX_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     let cached = {

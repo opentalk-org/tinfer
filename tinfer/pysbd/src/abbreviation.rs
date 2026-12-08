@@ -1,6 +1,7 @@
-use fancy_regex::{Captures, Regex};
+use fancy_regex::Captures;
 
 use crate::{AbbreviationMode, Error, Language, Result, Rule, Rules, lang};
+use crate::rules::{fancy, linear};
 
 pub(crate) fn replace(text: &str, rules: &Rules, language: Language) -> Result<String> {
     let mut output = Rule::new(r"\.(?='s\s)|\.(?='s$)|\.(?='s\z)", "∯").replace_all(text)?;
@@ -40,7 +41,7 @@ fn replace_line(text: &str, rules: &Rules) -> Result<String> {
         if rules.protect_all_abbreviation_periods {
             let placeholder_aware = escaped.replace(r"\.", "[.∯]");
             let pattern = format!(r"(?i)(^|\s)({placeholder_aware})\.");
-            let regex = regex::Regex::new(&pattern).map_err(|error| Error::Regex { pattern, message: error.to_string() })?;
+            let regex = linear(&pattern).map_err(|error| Error::Regex { pattern, message: error.to_string() })?;
             output = regex.replace_all(&output, |captures: &regex::Captures<'_>| captures[0].replace('.', "∯")).into_owned();
             continue;
         }
@@ -74,7 +75,7 @@ fn replace_line(text: &str, rules: &Rules) -> Result<String> {
 }
 
 fn replace_multi_periods(text: &str, pattern: &str) -> Result<String> {
-    let regex = Regex::new(&format!("(?i){pattern}")).map_err(|error| compile_error(pattern, error))?;
+    let regex = fancy(&format!("(?i){pattern}")).map_err(|error| compile_error(pattern, error))?;
     regex
         .try_replacen(text, 0, |captures: &Captures<'_>| captures[0].replace('.', "∯"))
         .map(|value| value.into_owned())

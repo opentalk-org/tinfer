@@ -1,14 +1,15 @@
-use regex::{Captures, Regex};
+use regex::Captures;
 
 use crate::{Error, ListMode, Result};
+use crate::rules::linear;
 
 const ROMAN: &[&str] =
     &["i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x", "xi", "xii", "xiii", "xiv", "xv", "xvi", "xvii", "xviii", "xix", "xx"];
 
 pub(crate) fn add_line_breaks(text: &str, mode: ListMode) -> Result<String> {
-    let bullet = Regex::new(r"\s([•⁃]\s*\d{1,2}\.)").map_err(regex_error)?;
+    let bullet = linear(r"\s([•⁃]\s*\d{1,2}\.)").map_err(regex_error)?;
     let output = bullet.replace_all(text, "\r$1").into_owned();
-    let attached = Regex::new(r"(⁃)(\d{1,2})\.(\s)").map_err(regex_error)?;
+    let attached = linear(r"(⁃)(\d{1,2})\.(\s)").map_err(regex_error)?;
     let output = attached.replace_all(&output, "$1$2∯$3").into_owned();
     let output = match mode {
         ListMode::Standard => protect_letter_lists(&output, false)?,
@@ -20,13 +21,13 @@ pub(crate) fn add_line_breaks(text: &str, mode: ListMode) -> Result<String> {
 }
 
 pub(crate) fn protect_roman_parens(text: &str) -> Result<String> {
-    let regex = Regex::new(r"(?i)\(([mdclxvi]+)\)(\s[A-Z])").map_err(regex_error)?;
+    let regex = linear(r"(?i)\(([mdclxvi]+)\)(\s[A-Z])").map_err(regex_error)?;
     Ok(regex.replace_all(text, "&✂&$1&⌬&$2").into_owned())
 }
 
 fn protect_numbered_lists(text: &str, delimiter: char) -> Result<String> {
     let pattern = if delimiter == '.' { r"(?m)(^|\s)(\d{1,2})(\.)(\s|\))" } else { r"(?m)(^|\s)(\d{1,2})(\))(\s)" };
-    let regex = Regex::new(pattern).map_err(regex_error)?;
+    let regex = linear(pattern).map_err(regex_error)?;
     let numbers: Vec<u8> = regex
         .captures_iter(text)
         .map(|caps| caps[2].parse::<u8>())
@@ -36,7 +37,7 @@ fn protect_numbered_lists(text: &str, delimiter: char) -> Result<String> {
     if !selected.iter().any(|value| *value) {
         return Ok(text.to_owned());
     }
-    let suppress_breaks = delimiter == '.' && Regex::new(r"(?i)\bfor\s\d{1,2}\.\s[a-z]").map_err(regex_error)?.is_match(text);
+    let suppress_breaks = delimiter == '.' && linear(r"(?i)\bfor\s\d{1,2}\.\s[a-z]").map_err(regex_error)?.is_match(text);
     let replacement = if delimiter == '.' { "∯" } else { "" };
     let mut first = true;
     let mut index = 0;
@@ -64,7 +65,7 @@ fn protect_numbered_lists(text: &str, delimiter: char) -> Result<String> {
 }
 
 fn protect_letter_lists(text: &str, roman: bool) -> Result<String> {
-    let regex = Regex::new(r"(?im)(^|\s)(\(?)([a-z]+)(\.?\)|\.)").map_err(regex_error)?;
+    let regex = linear(r"(?im)(^|\s)(\(?)([a-z]+)(\.?\)|\.)").map_err(regex_error)?;
     let items: Vec<String> = regex
         .captures_iter(text)
         .filter_map(|caps| {

@@ -1,6 +1,6 @@
-use fancy_regex::Regex;
 
 use crate::{DocType, Language, Result, Rule, apply_rules};
+use crate::rules::fancy;
 
 const HTML: &[(&str, &str)] = &[(r#"</?\w+((\s+\w+(\s*=\s*(?:\".*?\"|'.*?'|[\^'\">\s]+))?)+\s*|\s*)/?>"#, ""), (r"&lt;/?[^gt;]*gt;", "")];
 
@@ -41,7 +41,7 @@ fn clean_pdf(text: &str) -> Result<String> {
 }
 
 fn protect_bracket_questions(text: &str) -> Result<String> {
-    let regex = Regex::new(r"\[(?:[^\]])*\]").map_err(regex_error)?;
+    let regex = fancy(r"\[(?:[^\]])*\]").map_err(regex_error)?;
     regex
         .try_replacen(text, 0, |captures: &fancy_regex::Captures<'_>| captures[0].replace('?', "&ᓷ&"))
         .map(|value| value.into_owned())
@@ -54,10 +54,10 @@ fn separate_connected_sentences(text: &str) -> Result<String> {
         if word.contains(['@']) || ["http", ".com", "net", "www", "//"].iter().any(|part| word.contains(part)) {
             continue;
         }
-        if Regex::new(r"(?<=[a-z])\.(?=[A-Z])").map_err(regex_error)?.is_match(word).map_err(runtime_error)? {
+        if fancy(r"(?<=[a-z])\.(?=[A-Z])").map_err(regex_error)?.is_match(word).map_err(runtime_error)? {
             output = output.replace(word, &replace(word, r"(?<=[a-z])\.(?=[A-Z])", ". ")?);
         }
-        if Regex::new(r"(?<=\d)\.(?=[A-Z])").map_err(regex_error)?.is_match(word).map_err(runtime_error)? {
+        if fancy(r"(?<=\d)\.(?=[A-Z])").map_err(regex_error)?.is_match(word).map_err(runtime_error)? {
             output = output.replace(word, &replace(word, r"(?<=\d)\.(?=[A-Z])", ". ")?);
         }
     }

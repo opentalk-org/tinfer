@@ -1,6 +1,7 @@
-use fancy_regex::{Captures, Regex};
+use fancy_regex::Captures;
 
 use crate::{Error, PunctuationMode, Result};
+use crate::rules::{fancy, linear};
 
 const BETWEEN: &[&str] = &[
     r"(?<=\s)'(?:[^']|'[a-zA-Z])*'",
@@ -24,7 +25,7 @@ pub(crate) fn between_without_slanted_quotes(text: &str) -> Result<String> {
 fn between_patterns(text: &str, skip_slanted_quotes: bool, mode: PunctuationMode) -> Result<String> {
     let mut output = text.to_owned();
     let parentheses =
-        regex::Regex::new(r"\([^()]*\)").map_err(|error| Error::Regex { pattern: BETWEEN[4].into(), message: error.to_string() })?;
+        linear(r"\([^()]*\)").map_err(|error| Error::Regex { pattern: BETWEEN[4].into(), message: error.to_string() })?;
     for (index, pattern) in BETWEEN.iter().enumerate() {
         if index == 7 && (skip_slanted_quotes || !output.contains('”')) {
             continue;
@@ -35,7 +36,7 @@ fn between_patterns(text: &str, skip_slanted_quotes: bool, mode: PunctuationMode
         if index == 4 {
             output = parentheses.replace_all(&output, |captures: &regex::Captures<'_>| protect(&captures[0], true)).into_owned();
         } else {
-            let regex = Regex::new(pattern).map_err(|error| compile_error(pattern, error))?;
+            let regex = fancy(pattern).map_err(|error| compile_error(pattern, error))?;
             output = regex
                 .try_replacen(&output, 0, |captures: &Captures<'_>| protect(&captures[0], index != 0))
                 .map_err(|error| runtime_error(pattern, error))?
@@ -44,7 +45,7 @@ fn between_patterns(text: &str, skip_slanted_quotes: bool, mode: PunctuationMode
     }
     if mode == PunctuationMode::Slovak {
         let pattern = r#"„(?=(?P<tmp>[^“\\]+|\\{2}|\\.)*)(?P=tmp)“"#;
-        let regex = Regex::new(pattern).map_err(|error| compile_error(pattern, error))?;
+        let regex = fancy(pattern).map_err(|error| compile_error(pattern, error))?;
         output = regex
             .try_replacen(&output, 0, |captures: &Captures<'_>| protect(&captures[0], true))
             .map_err(|error| runtime_error(pattern, error))?
@@ -63,12 +64,12 @@ pub(crate) fn protect(text: &str, quotes: bool) -> String {
 }
 
 pub(crate) fn protect_pattern(text: &str, pattern: &str, quotes: bool) -> Result<String> {
-    let regex = regex::Regex::new(pattern).map_err(|error| Error::Regex { pattern: pattern.into(), message: error.to_string() })?;
+    let regex = linear(pattern).map_err(|error| Error::Regex { pattern: pattern.into(), message: error.to_string() })?;
     Ok(regex.replace_all(text, |captures: &regex::Captures<'_>| protect(&captures[0], quotes)).into_owned())
 }
 
 fn leading_apostrophe_word(text: &str) -> Result<bool> {
-    Regex::new(r"(?<=\s)'(?:[^']|'[a-zA-Z])*'\S")
+    fancy(r"(?<=\s)'(?:[^']|'[a-zA-Z])*'\S")
         .map_err(|error| compile_error("apostrophe", error))?
         .is_match(text)
         .map_err(|error| runtime_error("apostrophe", error))
