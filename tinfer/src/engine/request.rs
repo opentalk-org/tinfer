@@ -12,7 +12,7 @@ use super::text_map::TextMap;
 use super::timeline::Barrier;
 use crate::markup::Resolution;
 use crate::models::{Scope, StepInput, TextInput, Unit};
-use crate::text::{Chunker, PreparedChunk};
+use crate::text::{Chunker, Input, PreparedChunk};
 use crate::{Result, StreamParams};
 
 /// A unit handed to the model and not yet finished.
@@ -136,9 +136,8 @@ impl Request {
     /// their own appends.
     pub fn append(&mut self, text: String) {
         if !text.trim().is_empty() {
-            if self.drained() {
-                self.deadline = Some(Instant::now() + self.params.timeout);
-            }
+            // The deadline measures silence, so text that keeps arriving keeps pushing it back.
+            self.deadline = Some(Instant::now() + self.params.timeout);
             self.input_ended = false;
         }
         self.text.push_str(&text);
@@ -215,21 +214,30 @@ impl Request {
         let limit = self.limit();
         let pending = &self.text[self.committed..limit];
         // Text before an event is complete: the event cannot take effect until it renders.
-        let ended = self.forced || expired || !self.events.is_empty();
+        // A finished stream sends no more text, however many runs its events split it into.
+        let input = match (self.forced || self.finished || !self.events.is_empty(), expired) {
+            (true, _) => Input::Ended,
+            (false, true) => Input::Paused,
+            (false, false) => Input::Open,
+        };
         let whole = || vec![PreparedChunk { text: pending.to_owned(), source: self.committed..limit }];
         let chunks = match (self.text_input, self.scope.controls.duration) {
-            (TextInput::Sentences, None) => self.chunker.prepare(pending, self.committed, ended),
+            (TextInput::Sentences, None) => self.chunker.prepare(pending, self.committed, input),
             // A duration is fitted to the whole span, so its text stays one chunk.
-            (TextInput::Sentences, Some(_)) if ended => whole(),
-            (TextInput::Sentences, Some(_)) => Vec::new(),
+            (TextInput::Sentences, Some(_)) if input == Input::Open => Vec::new(),
+            (TextInput::Sentences, Some(_)) => whole(),
             // An incremental model takes text as it arrives.
             (TextInput::Incremental, _) => whole(),
         };
-        if chunks.is_empty() {
+        let Some(last) = chunks.last() else {
+            // A pause with nothing to give up is over; the next text starts a new one.
+            if expired {
+                self.deadline = None;
+            }
             return Ok(());
-        }
+        };
         self.forced = false;
-        self.input_ended = ended;
+        self.input_ended = input != Input::Open && last.source.end == limit;
         self.chunks = chunks;
         Ok(())
     }

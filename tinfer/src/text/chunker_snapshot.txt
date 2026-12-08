@@ -1,80 +1,130 @@
-## en text 0 ended true
+## en text 0 Ended
 7..109|"Hello there. This is a test of the streaming chunker, which splits text; carefully! Does it work? Yes."
-## en text 0 ended false
-## en text 1 ended true
+## en text 0 Paused
+7..109|"Hello there. This is a test of the streaming chunker, which splits text; carefully! Does it work? Yes."
+## en text 0 Open
+## en text 1 Ended
 7..99|"Dr. Smith went to Washington D.C. on Jan. 5th, 2024 at 10:30 a.m. and paid $1,234.56 for it."
-## en text 1 ended false
-## en text 2 ended true
+## en text 1 Paused
+7..99|"Dr. Smith went to Washington D.C. on Jan. 5th, 2024 at 10:30 a.m. and paid $1,234.56 for it."
+## en text 1 Open
+## en text 2 Ended
 7..114|"First paragraph line one.\nLine two continues here without a period\n\nSecond paragraph starts here. And ends."
-## en text 2 ended false
-## en text 3 ended true
+## en text 2 Paused
+7..114|"First paragraph line one.\nLine two continues here without a period\n\nSecond paragraph starts here. And ends."
+## en text 2 Open
+## en text 3 Ended
 7..105|"Supercalifragilisticexpialidocious_is_a_very_long_token_without_spaces_that_must_be_cut_somewhere."
-## en text 3 ended false
-## en text 4 ended true
+## en text 3 Paused
+7..105|"Supercalifragilisticexpialidocious_is_a_very_long_token_without_spaces_that_must_be_cut_somewhere."
+## en text 3 Open
+## en text 4 Ended
 7..108|"Numbers 12345678901234567890 and https://example.com/a/very/long/path?query=value&other=thing expand."
-## en text 4 ended false
-## en text 5 ended true
+## en text 4 Paused
+7..108|"Numbers 12345678901234567890 and https://example.com/a/very/long/path?query=value&other=thing expand."
+## en text 4 Open
+## en text 5 Ended
 7..114|"Zażółć gęślą jaźń. Pchnąć w tę łódź jeża lub ośm skrzyń fig, a potem iść dalej; koniec!"
-## en text 5 ended false
-## en text 6 ended true
+## en text 5 Paused
+7..114|"Zażółć gęślą jaźń. Pchnąć w tę łódź jeża lub ośm skrzyń fig, a potem iść dalej; koniec!"
+## en text 5 Open
+## en text 6 Ended
 7..98|"No punctuation at all just words flowing on and on and on without any stops whatsoever here"
-## en text 6 ended false
-## en text 7 ended true
+## en text 6 Paused
+## en text 6 Open
+## en text 7 Ended
 7..62|"Short. Short. Short. Short. Short. Short. Short. Short."
-## en text 7 ended false
-## en text 8 ended true
+## en text 7 Paused
+7..62|"Short. Short. Short. Short. Short. Short. Short. Short."
+## en text 7 Open
+## en text 8 Ended
 7..93|"Wait... what?! Really?? Yes — truly — it is: \"quoted text\" (with parens) and more."
-## en text 8 ended false
-## en text 9 ended true
+## en text 8 Paused
+7..93|"Wait... what?! Really?? Yes — truly — it is: \"quoted text\" (with parens) and more."
+## en text 8 Open
+## en text 9 Ended
 7..40|"   leading and trailing spaces   "
-## en text 9 ended false
-## en text 10 ended true
+## en text 9 Paused
+7..10|"   "
+## en text 9 Open
+## en text 10 Ended
 7..335|"Kontaktuję się z Panem ponieważ chciałabym potwierdzić zbliżający się termin wpłaty raty w wysokości sto pięćdziesiąt dziewięć złotych i pięćdziesiąt pięć groszy, której termin płatności zgodnie z harmonogramem przypada na dzień trzydziestego pierwszego grudnia dwa tysiące dwudziestego piątego roku. "
 335..383|"Proszę o informację, kiedy dokona Pan wpłaty?"
-## en text 10 ended false
-7..335|"Kontaktuję się z Panem ponieważ chciałabym potwierdzić zbliżający się termin wpłaty raty w wysokości sto pięćdziesiąt dziewięć złotych i pięćdziesiąt pięć groszy, której termin płatności zgodnie z harmonogramem przypada na dzień trzydziestego pierwszego grudnia dwa tysiące dwudziestego piątego roku. "
-## en text 11 ended true
-7..408|"Dziękuję. Jestem wirtualnym doradcą firmy. Informuję, iż współadministratorem Pana danych osobowych jest firma z siedzibą w Gdyni, a więcej informacji o zasadach przetwarzania danych można uzyskać na stronie internetowej, w zakładce poświęconej ochronie danych osobowych, albo telefonicznie pod numerem infolinii czynnej od poniedziałku do piątku w godzinach od ósmej do osiemnastej, "
-408..508|"z wyłączeniem dni ustawowo wolnych od pracy oraz przerw technicznych ogłaszanych z wyprzedzeniem."
-## en text 11 ended false
-7..408|"Dziękuję. Jestem wirtualnym doradcą firmy. Informuję, iż współadministratorem Pana danych osobowych jest firma z siedzibą w Gdyni, a więcej informacji o zasadach przetwarzania danych można uzyskać na stronie internetowej, w zakładce poświęconej ochronie danych osobowych, albo telefonicznie pod numerem infolinii czynnej od poniedziałku do piątku w godzinach od ósmej do osiemnastej, "
-## pl text 0 ended true
-7..109|"Hello there. This is a test of the streaming chunker, which splits text; carefully! Does it work? Yes."
-## pl text 0 ended false
-## pl text 1 ended true
-7..99|"Dr. Smith went to Washington D.C. on Jan. 5th, 2024 at 10:30 a.m. and paid $1,234.56 for it."
-## pl text 1 ended false
-## pl text 2 ended true
-7..114|"First paragraph line one.\nLine two continues here without a period\n\nSecond paragraph starts here. And ends."
-## pl text 2 ended false
-## pl text 3 ended true
-7..105|"Supercalifragilisticexpialidocious_is_a_very_long_token_without_spaces_that_must_be_cut_somewhere."
-## pl text 3 ended false
-## pl text 4 ended true
-7..108|"Numbers 12345678901234567890 and https://example.com/a/very/long/path?query=value&other=thing expand."
-## pl text 4 ended false
-## pl text 5 ended true
-7..114|"Zażółć gęślą jaźń. Pchnąć w tę łódź jeża lub ośm skrzyń fig, a potem iść dalej; koniec!"
-## pl text 5 ended false
-## pl text 6 ended true
-7..98|"No punctuation at all just words flowing on and on and on without any stops whatsoever here"
-## pl text 6 ended false
-## pl text 7 ended true
-7..62|"Short. Short. Short. Short. Short. Short. Short. Short."
-## pl text 7 ended false
-## pl text 8 ended true
-7..93|"Wait... what?! Really?? Yes — truly — it is: \"quoted text\" (with parens) and more."
-## pl text 8 ended false
-## pl text 9 ended true
-7..40|"   leading and trailing spaces   "
-## pl text 9 ended false
-## pl text 10 ended true
+## en text 10 Paused
 7..335|"Kontaktuję się z Panem ponieważ chciałabym potwierdzić zbliżający się termin wpłaty raty w wysokości sto pięćdziesiąt dziewięć złotych i pięćdziesiąt pięć groszy, której termin płatności zgodnie z harmonogramem przypada na dzień trzydziestego pierwszego grudnia dwa tysiące dwudziestego piątego roku. "
 335..383|"Proszę o informację, kiedy dokona Pan wpłaty?"
-## pl text 10 ended false
+## en text 10 Open
 7..335|"Kontaktuję się z Panem ponieważ chciałabym potwierdzić zbliżający się termin wpłaty raty w wysokości sto pięćdziesiąt dziewięć złotych i pięćdziesiąt pięć groszy, której termin płatności zgodnie z harmonogramem przypada na dzień trzydziestego pierwszego grudnia dwa tysiące dwudziestego piątego roku. "
-## pl text 11 ended true
+## en text 11 Ended
 7..408|"Dziękuję. Jestem wirtualnym doradcą firmy. Informuję, iż współadministratorem Pana danych osobowych jest firma z siedzibą w Gdyni, a więcej informacji o zasadach przetwarzania danych można uzyskać na stronie internetowej, w zakładce poświęconej ochronie danych osobowych, albo telefonicznie pod numerem infolinii czynnej od poniedziałku do piątku w godzinach od ósmej do osiemnastej, "
 408..508|"z wyłączeniem dni ustawowo wolnych od pracy oraz przerw technicznych ogłaszanych z wyprzedzeniem."
-## pl text 11 ended false
+## en text 11 Paused
+7..408|"Dziękuję. Jestem wirtualnym doradcą firmy. Informuję, iż współadministratorem Pana danych osobowych jest firma z siedzibą w Gdyni, a więcej informacji o zasadach przetwarzania danych można uzyskać na stronie internetowej, w zakładce poświęconej ochronie danych osobowych, albo telefonicznie pod numerem infolinii czynnej od poniedziałku do piątku w godzinach od ósmej do osiemnastej, "
+408..508|"z wyłączeniem dni ustawowo wolnych od pracy oraz przerw technicznych ogłaszanych z wyprzedzeniem."
+## en text 11 Open
+7..408|"Dziękuję. Jestem wirtualnym doradcą firmy. Informuję, iż współadministratorem Pana danych osobowych jest firma z siedzibą w Gdyni, a więcej informacji o zasadach przetwarzania danych można uzyskać na stronie internetowej, w zakładce poświęconej ochronie danych osobowych, albo telefonicznie pod numerem infolinii czynnej od poniedziałku do piątku w godzinach od ósmej do osiemnastej, "
+## pl text 0 Ended
+7..109|"Hello there. This is a test of the streaming chunker, which splits text; carefully! Does it work? Yes."
+## pl text 0 Paused
+7..109|"Hello there. This is a test of the streaming chunker, which splits text; carefully! Does it work? Yes."
+## pl text 0 Open
+## pl text 1 Ended
+7..99|"Dr. Smith went to Washington D.C. on Jan. 5th, 2024 at 10:30 a.m. and paid $1,234.56 for it."
+## pl text 1 Paused
+7..99|"Dr. Smith went to Washington D.C. on Jan. 5th, 2024 at 10:30 a.m. and paid $1,234.56 for it."
+## pl text 1 Open
+## pl text 2 Ended
+7..114|"First paragraph line one.\nLine two continues here without a period\n\nSecond paragraph starts here. And ends."
+## pl text 2 Paused
+7..114|"First paragraph line one.\nLine two continues here without a period\n\nSecond paragraph starts here. And ends."
+## pl text 2 Open
+## pl text 3 Ended
+7..105|"Supercalifragilisticexpialidocious_is_a_very_long_token_without_spaces_that_must_be_cut_somewhere."
+## pl text 3 Paused
+7..105|"Supercalifragilisticexpialidocious_is_a_very_long_token_without_spaces_that_must_be_cut_somewhere."
+## pl text 3 Open
+## pl text 4 Ended
+7..108|"Numbers 12345678901234567890 and https://example.com/a/very/long/path?query=value&other=thing expand."
+## pl text 4 Paused
+7..108|"Numbers 12345678901234567890 and https://example.com/a/very/long/path?query=value&other=thing expand."
+## pl text 4 Open
+## pl text 5 Ended
+7..114|"Zażółć gęślą jaźń. Pchnąć w tę łódź jeża lub ośm skrzyń fig, a potem iść dalej; koniec!"
+## pl text 5 Paused
+7..114|"Zażółć gęślą jaźń. Pchnąć w tę łódź jeża lub ośm skrzyń fig, a potem iść dalej; koniec!"
+## pl text 5 Open
+## pl text 6 Ended
+7..98|"No punctuation at all just words flowing on and on and on without any stops whatsoever here"
+## pl text 6 Paused
+## pl text 6 Open
+## pl text 7 Ended
+7..62|"Short. Short. Short. Short. Short. Short. Short. Short."
+## pl text 7 Paused
+7..62|"Short. Short. Short. Short. Short. Short. Short. Short."
+## pl text 7 Open
+## pl text 8 Ended
+7..93|"Wait... what?! Really?? Yes — truly — it is: \"quoted text\" (with parens) and more."
+## pl text 8 Paused
+7..93|"Wait... what?! Really?? Yes — truly — it is: \"quoted text\" (with parens) and more."
+## pl text 8 Open
+## pl text 9 Ended
+7..40|"   leading and trailing spaces   "
+## pl text 9 Paused
+7..10|"   "
+## pl text 9 Open
+## pl text 10 Ended
+7..335|"Kontaktuję się z Panem ponieważ chciałabym potwierdzić zbliżający się termin wpłaty raty w wysokości sto pięćdziesiąt dziewięć złotych i pięćdziesiąt pięć groszy, której termin płatności zgodnie z harmonogramem przypada na dzień trzydziestego pierwszego grudnia dwa tysiące dwudziestego piątego roku. "
+335..383|"Proszę o informację, kiedy dokona Pan wpłaty?"
+## pl text 10 Paused
+7..335|"Kontaktuję się z Panem ponieważ chciałabym potwierdzić zbliżający się termin wpłaty raty w wysokości sto pięćdziesiąt dziewięć złotych i pięćdziesiąt pięć groszy, której termin płatności zgodnie z harmonogramem przypada na dzień trzydziestego pierwszego grudnia dwa tysiące dwudziestego piątego roku. "
+335..383|"Proszę o informację, kiedy dokona Pan wpłaty?"
+## pl text 10 Open
+7..335|"Kontaktuję się z Panem ponieważ chciałabym potwierdzić zbliżający się termin wpłaty raty w wysokości sto pięćdziesiąt dziewięć złotych i pięćdziesiąt pięć groszy, której termin płatności zgodnie z harmonogramem przypada na dzień trzydziestego pierwszego grudnia dwa tysiące dwudziestego piątego roku. "
+## pl text 11 Ended
+7..408|"Dziękuję. Jestem wirtualnym doradcą firmy. Informuję, iż współadministratorem Pana danych osobowych jest firma z siedzibą w Gdyni, a więcej informacji o zasadach przetwarzania danych można uzyskać na stronie internetowej, w zakładce poświęconej ochronie danych osobowych, albo telefonicznie pod numerem infolinii czynnej od poniedziałku do piątku w godzinach od ósmej do osiemnastej, "
+408..508|"z wyłączeniem dni ustawowo wolnych od pracy oraz przerw technicznych ogłaszanych z wyprzedzeniem."
+## pl text 11 Paused
+7..408|"Dziękuję. Jestem wirtualnym doradcą firmy. Informuję, iż współadministratorem Pana danych osobowych jest firma z siedzibą w Gdyni, a więcej informacji o zasadach przetwarzania danych można uzyskać na stronie internetowej, w zakładce poświęconej ochronie danych osobowych, albo telefonicznie pod numerem infolinii czynnej od poniedziałku do piątku w godzinach od ósmej do osiemnastej, "
+408..508|"z wyłączeniem dni ustawowo wolnych od pracy oraz przerw technicznych ogłaszanych z wyprzedzeniem."
+## pl text 11 Open
 7..408|"Dziękuję. Jestem wirtualnym doradcą firmy. Informuję, iż współadministratorem Pana danych osobowych jest firma z siedzibą w Gdyni, a więcej informacji o zasadach przetwarzania danych można uzyskać na stronie internetowej, w zakładce poświęconej ochronie danych osobowych, albo telefonicznie pod numerem infolinii czynnej od poniedziałku do piątku w godzinach od ósmej do osiemnastej, "

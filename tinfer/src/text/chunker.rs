@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use pysbd::{Options, Segmenter};
 
-use super::boundary::CLAUSE_END;
+use super::boundary::{CLAUSE_END, SENTENCE_END};
 use crate::{Error, Result};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -19,6 +19,17 @@ const MERGE_BELOW: usize = 120;
 /// A sentence longer than this is cut, at a comma where one fits and at a space otherwise.
 const SENTENCE_MAX: usize = 400;
 
+/// How much more of the text may still arrive.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Input {
+    /// The client is still sending.
+    Open,
+    /// The client has gone quiet without ending the text.
+    Paused,
+    /// Nothing more follows this text.
+    Ended,
+}
+
 pub(crate) struct Chunker {
     segmenter: Segmenter,
 }
@@ -32,12 +43,15 @@ impl Chunker {
     }
 
     /// The chunks of `text` that are ready to render; `offset` is the byte position of `text`
-    /// in the stream input. Sentences stay whole and short ones are joined. While more text may
-    /// still arrive (`ended` is false) the last sentence and a short last chunk are held back,
-    /// so the result covers a prefix of `text` and may be empty.
-    pub fn prepare(&self, text: &str, offset: usize, ended: bool) -> Vec<PreparedChunk> {
+    /// in the stream input. Sentences stay whole and short ones are joined. Open input holds
+    /// back its last sentence, which may be unfinished, and a short last chunk, which the next
+    /// sentence may join. A pause gives up the short chunk, and the last sentence too when it
+    /// ends in sentence punctuation; a sentence cut off mid-way waits for its rest. So the
+    /// result covers a prefix of `text` and may be empty.
+    pub fn prepare(&self, text: &str, offset: usize, input: Input) -> Vec<PreparedChunk> {
         let mut sentences = self.sentence_chunks(text);
-        let open = if ended { None } else { sentences.pop() };
+        let finished = input == Input::Ended || (input == Input::Paused && text.trim_end().ends_with(|last| SENTENCE_END.contains(last)));
+        let open = if finished { None } else { sentences.pop() };
         let mut pieces = sentences.iter().flat_map(|sentence| cut(sentence)).collect::<Vec<_>>();
         if let Some(open) = open {
             // Only an overlong open sentence gives up text early; its last piece is still growing.
@@ -46,7 +60,7 @@ impl Chunker {
             pieces.extend(closed);
         }
         let mut chunks = join_short(pieces);
-        if !ended && chunks.last().is_some_and(|chunk| is_short(chunk)) {
+        if input == Input::Open && chunks.last().is_some_and(|chunk| is_short(chunk)) {
             chunks.pop();
         }
         let mut start = offset;

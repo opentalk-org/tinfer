@@ -1,7 +1,7 @@
 //! Pins the chunker's output over varied text and languages, for ended and open input: chunk boundaries are
 //! client-visible, so any change to them must show up here as a deliberate snapshot update.
 
-use super::chunker::Chunker;
+use super::chunker::{Chunker, Input};
 
 const TEXTS: [&str; 12] = [
     "Hello there. This is a test of the streaming chunker, which splits text; carefully! Does it work? Yes.",
@@ -24,9 +24,9 @@ fn render() -> String {
     for language in ["en", "pl"] {
         let chunker = Chunker::new(language).unwrap();
         for (text_index, text) in TEXTS.iter().enumerate() {
-            for ended in [true, false] {
-                lines.push(format!("## {language} text {text_index} ended {ended}"));
-                for chunk in chunker.prepare(text, 7, ended) {
+            for input in [Input::Ended, Input::Paused, Input::Open] {
+                lines.push(format!("## {language} text {text_index} {input:?}"));
+                for chunk in chunker.prepare(text, 7, input) {
                     lines.push(format!("{}..{}|{:?}", chunk.source.start, chunk.source.end, chunk.text));
                 }
             }

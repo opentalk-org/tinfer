@@ -154,13 +154,17 @@ fn full_generation_merges_chunks() {
 }
 
 #[test]
-fn pending_text_runs_when_its_generation_window_expires() {
+fn a_pause_renders_finished_sentences_and_keeps_an_unfinished_one() {
     let mut config = common::config(vec![common::stub_model()]);
     config.defaults.inactivity_timeout_ms = 5;
     let engine = Engine::new(config).unwrap();
     let stream = engine.create_stream("stub", "default", engine.stream_params()).unwrap();
-    stream.add_text("short").unwrap();
-    assert!(!stream.collect_audio().unwrap()[0].audio.is_empty());
+    stream.add_text("Short one. And an unfin").unwrap();
+    assert_eq!(stream.recv().unwrap().unwrap().source, 0..11);
+    std::thread::sleep(Duration::from_millis(30));
+    assert!(stream.get_audio().unwrap().is_empty());
+    stream.add_text("ished one.").unwrap();
+    assert_eq!(stream.collect_audio().unwrap().last().unwrap().source.end, 33);
     engine.stop().unwrap();
 }
 
