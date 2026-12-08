@@ -1,0 +1,133 @@
+import { Play, Square } from "lucide-react";
+import { useMemo } from "react";
+import styled from "styled-components";
+
+import { useCalls } from "../../state/calls";
+import { Button } from "../../ui/Button";
+import { Card, Mono, Muted, Scroll } from "../../ui/layout";
+import { LatencyChart } from "./LatencyChart";
+import { Script } from "./Script";
+import { buckets, summary, type Summary } from "./stats";
+
+const Page = styled.div`
+  display: grid;
+  grid-template-columns: 440px minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1.2fr) minmax(0, 1fr);
+  gap: ${({ theme }) => theme.space(3)};
+  height: 100%;
+  padding: ${({ theme }) => theme.space(3)};
+`;
+
+const Pane = styled(Card)`
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+`;
+
+const Head = styled.div`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 44px;
+  padding: 0 ${({ theme }) => theme.space(3)} 0 ${({ theme }) => theme.space(4)};
+  border-bottom: 1px solid ${({ theme }) => theme.line};
+  font-weight: 600;
+  flex: none;
+`;
+
+const Tiles = styled(Card)`
+  display: flex;
+  gap: ${({ theme }) => theme.space(8)};
+  padding: ${({ theme }) => theme.space(3)} ${({ theme }) => theme.space(4)};
+`;
+
+const Tile = styled.div<{ $tone?: "bad" | "warn" }>`
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: ${({ theme }) => theme.size.sm};
+  color: ${({ theme }) => theme.muted};
+  b { font-family: ${({ theme }) => theme.font.mono}; font-size: ${({ theme }) => theme.size.xl}; font-variant-numeric: tabular-nums; color: ${({ theme, $tone }) => ($tone ? theme[$tone] : theme.fg)}; }
+`;
+
+const Table = styled.table`
+  width: 100%;
+  border-collapse: collapse;
+  font-size: ${({ theme }) => theme.size.sm};
+  th, td { padding: ${({ theme }) => theme.space(1.5)} ${({ theme }) => theme.space(4)}; text-align: right; white-space: nowrap; }
+  th { color: ${({ theme }) => theme.muted}; font-weight: 500; position: sticky; top: 0; background: ${({ theme }) => theme.surface}; }
+  th:first-child, td:first-child { text-align: left; }
+  tbody tr { border-top: 1px solid ${({ theme }) => theme.line}; }
+`;
+
+const ms = (value: number | null) => (value === null ? "—" : value.toFixed(0));
+
+function StepRow({ label, of }: { label: string; of: Summary }) {
+  return (
+    <tr>
+      <td>{label}</td>
+      {[String(of.requests), ms(of.p50), ms(of.p95), ms(of.max), String(of.stalled), String(of.errors)].map((value, index) => (
+        <td key={index}><Mono>{value}</Mono></td>
+      ))}
+    </tr>
+  );
+}
+
+/** Simulated phone calls against the server, and how fast their audio starts. */
+export function CallsView() {
+  const { settings, running, samples, labels, startedAt, endedAt, start, stop } = useCalls();
+  const all = useMemo(() => summary(samples), [samples]);
+  const series = useMemo(() => buckets(samples, Math.max(1, Math.round(settings.seconds / 120))), [samples, settings.seconds]);
+  const steps = useMemo(() => labels.map((label, step) => ({ label, of: summary(samples.filter((sample) => sample.step === step)) })), [samples, labels]);
+  const elapsed = ((endedAt ?? performance.now()) - startedAt) / 1000;
+  const tiles: [string, string, ("bad" | "warn")?][] = [
+    ["Requests", String(all.requests)],
+    ["Per second", all.requests > 0 ? (all.requests / elapsed).toFixed(1) : "—"],
+    ["First audio p50, ms", ms(all.p50)],
+    ["First audio p95, ms", ms(all.p95)],
+    ["Slower than playback", String(all.stalled), all.stalled > 0 ? "warn" : undefined],
+    ["Errors", String(all.errors), all.errors > 0 ? "bad" : undefined],
+  ];
+  return (
+    <Page>
+      <Pane style={{ gridRow: "1 / -1" }}>
+        <Head>
+          Calls
+          {running ? (
+            <Button $variant="danger" $size="sm" onClick={stop}><Square size={11} fill="currentColor" /> Stop</Button>
+          ) : (
+            <Button $variant="primary" $size="sm" onClick={start}><Play size={11} fill="currentColor" /> Start</Button>
+          )}
+        </Head>
+        <Scroll style={{ padding: 16 }}>
+          <Script />
+        </Scroll>
+      </Pane>
+      <Tiles>
+        {tiles.map(([name, value, tone]) => (
+          <Tile key={name} $tone={tone}>
+            {name}
+            <b>{value}</b>
+          </Tile>
+        ))}
+      </Tiles>
+      <Pane>
+        <Head>First audio <Muted style={{ fontWeight: 400 }}>ms, by request start</Muted></Head>
+        <LatencyChart buckets={series} seconds={settings.seconds} />
+      </Pane>
+      <Pane>
+        <Scroll>
+          <Table>
+            <thead>
+              <tr>{["Request", "Count", "p50 ms", "p95 ms", "Max ms", "Slow", "Errors"].map((name) => <th key={name}>{name}</th>)}</tr>
+            </thead>
+            <tbody>
+              {steps.map((step, index) => <StepRow key={index} label={`${index + 1}. ${step.label}`} of={step.of} />)}
+            </tbody>
+          </Table>
+        </Scroll>
+      </Pane>
+    </Page>
+  );
+}

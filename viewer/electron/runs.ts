@@ -1,11 +1,9 @@
-import type { WebContents } from "electron";
-
-import type { RunEvent } from "../shared/protocol";
+import type { RunEvent, RunMessage } from "../shared/protocol";
 
 /** `Omit` that keeps each member of the event union separate. */
 type Untimed<T> = T extends unknown ? Omit<T, "t"> : never;
 
-/** One synthesis in flight: stamps events with the time since the request and forwards them. */
+/** One synthesis in flight: stamps events with the time since the request and hands them on. */
 export class Run {
   private readonly started = performance.now();
   private closed = false;
@@ -14,14 +12,14 @@ export class Run {
 
   constructor(
     readonly id: number,
-    private readonly target: WebContents,
+    private readonly send: (message: RunMessage) => void,
     private readonly finished: (id: number) => void,
   ) {}
 
   emit(event: Untimed<RunEvent>): void {
     if (this.closed) return;
     const timed = { ...event, t: performance.now() - this.started } as RunEvent;
-    if (!this.target.isDestroyed()) this.target.send("run:event", { runId: this.id, event: timed });
+    this.send({ runId: this.id, event: timed });
   }
 
   fail(code: string, message: string): void {

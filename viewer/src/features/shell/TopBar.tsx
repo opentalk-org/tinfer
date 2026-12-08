@@ -80,6 +80,7 @@ export function TopBar() {
         onChange={setView}
         options={[
           { value: "studio", label: "Studio" },
+          { value: "calls", label: "Calls" },
           { value: "models", label: "Models" },
         ]}
       />

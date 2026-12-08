@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import styled, { ThemeProvider } from "styled-components";
 
+import { CallsView } from "./features/calls/CallsView";
 import { ModelsView } from "./features/models/ModelsView";
 import { ConnectionForm } from "./features/shell/ConnectionForm";
 import { TopBar } from "./features/shell/TopBar";
@@ -53,7 +54,7 @@ export function App() {
       {entered && status !== "idle" ? (
         <Frame>
           <TopBar />
-          <Body>{view === "studio" ? <Studio /> : <ModelsView />}</Body>
+          <Body>{view === "studio" ? <Studio /> : view === "calls" ? <CallsView /> : <ModelsView />}</Body>
         </Frame>
       ) : (
         <Welcome />

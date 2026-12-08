@@ -3,7 +3,8 @@ import path from "node:path";
 
 import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
 
-import type { RunSpec } from "../shared/protocol";
+import type { CallPlan, RunSpec } from "../shared/protocol";
+import { Calls } from "./calls";
 import { capabilities, runGrpc } from "./grpc-run";
 import { runHttp } from "./http-run";
 import { catalog, instances, loadModel, probe, reloadModel, unloadModel } from "./rest";
@@ -13,16 +14,27 @@ import { runSocket } from "./ws-run";
 const runs = new Map<number, Run>();
 let nextRun = 1;
 
+let calls: Calls | null = null;
+
+function launch(run: Run, spec: RunSpec): void {
+  if (spec.transport === "grpc") runGrpc(run, spec);
+  else if (spec.transport === "http") runHttp(run, spec);
+  else runSocket(run, spec);
+}
+
 function startRun(event: Electron.IpcMainInvokeEvent, spec: RunSpec): number {
-  const run = new Run(nextRun++, event.sender, (id) => runs.delete(id));
+  const target = event.sender;
+  const run = new Run(nextRun++, (message) => !target.isDestroyed() && target.send("run:event", message), (id) => runs.delete(id));
   runs.set(run.id, run);
   // The renderer learns the id from this call's reply, so events must not precede it.
-  setImmediate(() => {
-    if (spec.transport === "grpc") runGrpc(run, spec);
-    else if (spec.transport === "http") runHttp(run, spec);
-    else runSocket(run, spec);
-  });
+  setImmediate(() => launch(run, spec));
   return run.id;
+}
+
+function startCalls(event: Electron.IpcMainInvokeEvent, plan: CallPlan): void {
+  const target = event.sender;
+  calls?.stop();
+  calls = new Calls(plan, launch, (message) => !target.isDestroyed() && target.send("calls:event", message));
 }
 
 async function saveFile(name: string, bytes: Uint8Array): Promise<boolean> {
@@ -42,6 +54,8 @@ function register(): void {
   ipcMain.handle("unloadModel", (_event, endpoints, id, drainMs) => unloadModel(endpoints, id, drainMs));
   ipcMain.handle("startRun", startRun);
   ipcMain.handle("cancelRun", (_event, runId: number) => runs.get(runId)?.cancel());
+  ipcMain.handle("startCalls", startCalls);
+  ipcMain.handle("stopCalls", () => calls?.stop());
   ipcMain.handle("saveFile", (_event, name, bytes) => saveFile(name, bytes));
 }
 

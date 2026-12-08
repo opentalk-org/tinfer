@@ -187,6 +187,44 @@ export interface RunMessage {
   event: RunEvent;
 }
 
+/** A request a simulated call may send at one step of its script. */
+export interface CallPrompt {
+  chars: number;
+  spec: RunSpec;
+}
+
+/** Simulated phone calls: each sends the script's requests in order, one at a time. After a
+ * request the agent's audio plays and then the caller talks, so the next request starts a
+ * while after the audio's length; a call that ends its script starts over as a new call. */
+export interface CallPlan {
+  calls: number;
+  seconds: number;
+  /** The share of the time between two requests that is the caller's, after the agent's audio. */
+  callerShare: number;
+  /** Calls start at random moments within this long, so they do not arrive as one burst. */
+  staggerMs: number;
+  /** Bytes of a second of audio, to tell its length; zero when the stream's Ready event says. */
+  bytesPerSecond: number;
+  /** Each step's prompts; a step with several sends one of them, picked at random. */
+  script: CallPrompt[][];
+}
+
+export interface CallSample {
+  call: number;
+  step: number;
+  /** Milliseconds from the start of the simulation to the request. */
+  at: number;
+  chars: number;
+  firstMs: number | null;
+  totalMs: number;
+  audioMs: number;
+  /** How long a listener who plays the audio as it arrives would have waited for more. */
+  stallMs: number;
+  error: string | null;
+}
+
+export type CallEvent = { type: "sample"; sample: CallSample } | { type: "done" };
+
 export interface AdminResult<T> {
   ok: boolean;
   status: number;
@@ -207,5 +245,8 @@ export interface Bridge {
   startRun(spec: RunSpec): Promise<number>;
   cancelRun(runId: number): Promise<void>;
   onRunEvent(listener: (message: RunMessage) => void): () => void;
+  startCalls(plan: CallPlan): Promise<void>;
+  stopCalls(): Promise<void>;
+  onCallEvent(listener: (event: CallEvent) => void): () => void;
   saveFile(name: string, bytes: Uint8Array): Promise<boolean>;
 }

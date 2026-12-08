@@ -2,7 +2,7 @@ import { create } from "zustand";
 
 import { load, save } from "./persist";
 
-export type View = "studio" | "models";
+export type View = "studio" | "calls" | "models";
 
 interface UiState {
   view: View;

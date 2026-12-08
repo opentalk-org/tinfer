@@ -18,6 +18,7 @@ import { IconButton } from "../../ui/Button";
 import { Mono, Muted, Spacer } from "../../ui/layout";
 import { Segmented } from "../../ui/Segmented";
 import { Tooltip } from "../../ui/Tooltip";
+import { PresetMenu } from "./PresetMenu";
 import { useLintContext } from "./use-lint-context";
 
 const Panel = styled.section`
@@ -151,6 +152,7 @@ export function Composer() {
         {transport === "http" && <Segmented value={web.httpEndpoint} onChange={(httpEndpoint) => setWeb({ httpEndpoint })} options={ENDPOINTS} />}
         <Spacer />
         <Muted style={{ fontSize: 12 }}>{markup ? "SSML" : "Plain text"}</Muted>
+        <PresetMenu markup={markup} />
         {markup ? (
           <Tooltip content="Starter document">
             <IconButton $variant="ghost" $size="sm" aria-label="Starter document" onClick={() => document.setSsml(starterDocument(defaultLanguage))}>

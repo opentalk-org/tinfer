@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from "electron";
 
-import type { Bridge, RunMessage } from "../shared/protocol";
+import type { Bridge, CallEvent, RunMessage } from "../shared/protocol";
 
 const bridge: Bridge = {
   platform: process.platform,
@@ -17,6 +17,13 @@ const bridge: Bridge = {
     const handler = (_event: unknown, message: RunMessage) => listener(message);
     ipcRenderer.on("run:event", handler);
     return () => ipcRenderer.removeListener("run:event", handler);
+  },
+  startCalls: (plan) => ipcRenderer.invoke("startCalls", plan),
+  stopCalls: () => ipcRenderer.invoke("stopCalls"),
+  onCallEvent: (listener) => {
+    const handler = (_event: unknown, message: CallEvent) => listener(message);
+    ipcRenderer.on("calls:event", handler);
+    return () => ipcRenderer.removeListener("calls:event", handler);
   },
   saveFile: (name, bytes) => ipcRenderer.invoke("saveFile", name, bytes),
 };
