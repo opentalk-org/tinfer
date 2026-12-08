@@ -1,6 +1,6 @@
 /**
- * Design tokens. Neutrals are a warm ink ramp (inset < canvas < surface < raised); edges
- * come from visible borders. The accent marks interactive selection only; support states
+ * Design tokens. Neutrals are a warm ink ramp (inset < canvas < rail < surface < raised);
+ * panels float on a lit backdrop, so depth comes from tone and shadow as well as borders. The accent marks interactive selection only; support states
  * and timeline lanes have their own colours so they never read as selection.
  */
 const shared = {
@@ -20,12 +20,15 @@ const shared = {
 const dark = {
   ...shared,
   name: "dark" as "dark" | "light",
-  canvas: "#191816",
-  inset: "#121110",
-  surface: "#22211e",
-  raised: "#2b2a26",
-  hover: "#33312c",
-  line: "#35322d",
+  canvas: "#100f0e",
+  inset: "#0b0a09",
+  rail: "#161513",
+  surface: "#1e1d1a",
+  raised: "#292724",
+  hover: "#32302b",
+  line: "#2d2b27",
+  backdrop: "radial-gradient(1100px 520px at 50% -160px, rgb(143 180 255 / 0.17), transparent 70%), radial-gradient(900px 600px at 100% 100%, rgb(245 154 168 / 0.09), transparent 70%)",
+  lift: "inset 0 1px 0 rgb(255 255 255 / 0.05), 0 14px 36px rgb(0 0 0 / 0.38)",
   strong: "#57524a",
   fg: "#ece8e1",
   secondary: "#c5c0b7",
@@ -52,9 +55,12 @@ const dark = {
 const light: typeof dark = {
   ...shared,
   name: "light",
-  canvas: "#efece6",
-  inset: "#e6e2da",
-  surface: "#f8f6f1",
+  canvas: "#e9e5dd",
+  inset: "#ebe7df",
+  rail: "#f1eee8",
+  surface: "#fbfaf7",
+  backdrop: "radial-gradient(1100px 520px at 50% -160px, rgb(47 98 200 / 0.09), transparent 70%), radial-gradient(900px 600px at 100% 100%, rgb(191 106 11 / 0.05), transparent 70%)",
+  lift: "inset 0 1px 0 rgb(255 255 255 / 0.9), 0 10px 28px rgb(40 34 20 / 0.09)",
   raised: "#ffffff",
   hover: "#ece8e0",
   line: "#dcd7cd",

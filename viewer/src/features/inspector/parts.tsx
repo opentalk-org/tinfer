@@ -108,7 +108,7 @@ export const Pair = styled.div`
 export const Chips = styled.div`
   display: flex;
   flex-wrap: wrap;
-  gap: ${({ theme }) => theme.space(1.5)};
+  gap: ${({ theme }) => theme.space(1)} ${({ theme }) => theme.space(4)};
 `;
 
 export { Problem };

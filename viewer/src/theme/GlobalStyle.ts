@@ -6,7 +6,7 @@ export const GlobalStyle = createGlobalStyle`
   body {
     margin: 0;
     overflow: hidden;
-    background: ${({ theme }) => theme.canvas};
+    background: ${({ theme }) => theme.backdrop}, ${({ theme }) => theme.canvas};
     color: ${({ theme }) => theme.fg};
     font: 400 ${({ theme }) => theme.size.md}/1.45 ${({ theme }) => theme.font.sans};
     font-feature-settings: "cv11", "ss01", "calt";

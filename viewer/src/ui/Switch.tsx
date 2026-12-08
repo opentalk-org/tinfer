@@ -36,20 +36,28 @@ export function Switch({ checked, onChange, disabled, label }: Props) {
   return <Track type="button" role="switch" aria-checked={checked} aria-label={label} $on={checked} disabled={disabled} onClick={() => onChange(!checked)} />;
 }
 
-/** A pill that is either on or off; used for picking several items from a short set. */
+/** One item of a short multi-pick set: plain text with a marker that fills when picked. */
 export const ToggleChip = styled.button<{ $on: boolean; $tone?: "bad" | "warn" }>`
   display: inline-flex;
   align-items: center;
   gap: ${({ theme }) => theme.space(1.5)};
-  height: 24px;
-  padding: 0 ${({ theme }) => theme.space(2.5)};
-  border: 1px solid ${({ theme, $on }) => ($on ? theme.accent : theme.line)};
-  border-radius: ${({ theme }) => theme.radius.pill};
-  background: ${({ theme, $on }) => ($on ? theme.accentSoft : "transparent")};
-  color: ${({ theme, $on, $tone }) => ($on ? theme.accent : $tone ? theme.disabled : theme.secondary)};
+  height: 22px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: ${({ theme, $on, $tone }) => ($on ? theme.fg : $tone ? theme.disabled : theme.muted)};
   font-size: ${({ theme }) => theme.size.sm};
-  font-weight: 500;
+  font-weight: ${({ $on }) => ($on ? 600 : 400)};
   text-decoration: ${({ $tone, $on }) => ($tone === "bad" && !$on ? "line-through" : "none")};
-  transition: background 120ms, border-color 120ms, color 120ms;
-  &:hover { border-color: ${({ theme, $on }) => ($on ? theme.accentHover : theme.strong)}; }
+  transition: color 120ms;
+  &::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: 2px;
+    background: ${({ theme, $on }) => ($on ? theme.accent : "transparent")};
+    box-shadow: ${({ theme, $on }) => ($on ? "none" : `inset 0 0 0 1px ${theme.strong}`)};
+    transition: background 120ms;
+  }
+  &:hover { color: ${({ theme }) => theme.fg}; }
 `;

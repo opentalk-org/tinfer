@@ -19,7 +19,7 @@ const Rail = styled.aside<{ $side: "left" | "right" }>`
   display: flex;
   flex-direction: column;
   min-height: 0;
-  background: ${({ theme }) => theme.surface};
+  background: ${({ theme }) => theme.rail};
   border-${({ $side }) => ($side === "left" ? "right" : "left")}: 1px solid ${({ theme }) => theme.line};
 `;
 

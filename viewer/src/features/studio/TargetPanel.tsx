@@ -105,7 +105,7 @@ export function TargetPanel() {
         />
         <Row $gap={1} $wrap>
           {languages.map((language) => (
-            <Badge key={language} $tone={language === defaultLanguage ? "accent" : "idle"} $outline={language !== defaultLanguage}>
+            <Badge key={language} $tone={language === defaultLanguage ? "accent" : "idle"}>
               {language}
             </Badge>
           ))}

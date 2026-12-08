@@ -28,6 +28,7 @@ const Panel = styled.section`
   background: ${({ theme }) => theme.surface};
   border: 1px solid ${({ theme }) => theme.line};
   border-radius: ${({ theme }) => theme.radius.lg};
+  box-shadow: ${({ theme }) => theme.lift};
   overflow: hidden;
   transition: border-color 160ms;
   &:focus-within { border-color: ${({ theme }) => theme.strong}; }
@@ -55,7 +56,7 @@ const Foot = styled.div`
 
 const Used = styled.div`
   display: flex;
-  gap: ${({ theme }) => theme.space(1)};
+  gap: ${({ theme }) => theme.space(3)};
   min-width: 0;
   overflow: hidden;
   mask-image: linear-gradient(to right, black calc(100% - 28px), transparent);
@@ -181,7 +182,7 @@ export function Composer() {
           {lint.used.map((feature) => {
             const { support } = supportOf(capabilities, feature);
             return (
-              <Badge key={feature} $tone={SUPPORT_TONE[support]} $outline title={support}>
+              <Badge key={feature} $tone={SUPPORT_TONE[support]} title={support}>
                 <Mono>{feature}</Mono>
               </Badge>
             );

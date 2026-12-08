@@ -54,6 +54,7 @@ export const Card = styled.div`
   background: ${({ theme }) => theme.surface};
   border: 1px solid ${({ theme }) => theme.line};
   border-radius: ${({ theme }) => theme.radius.lg};
+  box-shadow: ${({ theme }) => theme.lift};
 `;
 
 export const selectable = css`

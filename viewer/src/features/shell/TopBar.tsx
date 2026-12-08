@@ -18,7 +18,7 @@ const Bar = styled.header<{ $inset: boolean }>`
   gap: ${({ theme }) => theme.space(3)};
   height: 46px;
   padding: 0 ${({ theme }) => theme.space(3)} 0 ${({ theme, $inset }) => ($inset ? "84px" : theme.space(3.5))};
-  background: ${({ theme }) => theme.surface};
+  background: ${({ theme }) => theme.rail};
   border-bottom: 1px solid ${({ theme }) => theme.line};
   flex: none;
   -webkit-app-region: drag;
@@ -39,13 +39,13 @@ const Server = styled.button`
   align-items: center;
   gap: ${({ theme }) => theme.space(3)};
   height: 30px;
-  padding: 0 ${({ theme }) => theme.space(3)};
-  border: 1px solid ${({ theme }) => theme.line};
-  border-radius: ${({ theme }) => theme.radius.pill};
-  background: ${({ theme }) => theme.inset};
+  padding: 0 ${({ theme }) => theme.space(2)};
+  border: 0;
+  border-radius: ${({ theme }) => theme.radius.md};
+  background: transparent;
   font-size: ${({ theme }) => theme.size.sm};
-  transition: border-color 120ms;
-  &:hover { border-color: ${({ theme }) => theme.strong}; }
+  transition: background 120ms;
+  &:hover { background: ${({ theme }) => theme.hover}; }
 `;
 
 const Port = styled.span`
