@@ -1,6 +1,6 @@
 import type { PcmStore } from "./pcm-store";
 
-/** Scheduling this far ahead of the clock keeps playback gapless without delaying a seek. */
+/** Scheduling this far ahead of the clock leaves time to hand a piece over without delaying a seek. */
 const LEAD = 0.03;
 
 /**
@@ -21,6 +21,8 @@ export class Player {
   private scheduled = 0;
   /** Clock time at which the scheduled audio ends. */
   private until = 0;
+  /** Clock time and sample position where the current unbroken stretch began. */
+  private anchor = { time: 0, sample: 0 };
   /** Position, in seconds, where playback rests while paused. */
   private rest = 0;
   private listeners = new Set<() => void>();
@@ -55,8 +57,11 @@ export class Player {
 
   play(from?: number): void {
     if (!this.store) return;
-    this.context ??= new AudioContext({ latencyHint: "interactive" });
-    if (!this.gain) {
+    // The context runs at the audio's own rate: pieces are then never resampled one by
+    // one, which would click at every seam, and each lands on an exact sample of the clock.
+    if (this.context?.sampleRate !== this.store.sampleRate) {
+      void this.context?.close();
+      this.context = new AudioContext({ latencyHint: "interactive", sampleRate: this.store.sampleRate });
       this.gain = this.context.createGain();
       this.gain.connect(this.context.destination);
     }
@@ -108,7 +113,7 @@ export class Player {
   /** Hands newly arrived samples to the audio clock. */
   private pump(): void {
     const { store, context, gain } = this;
-    if (!this.playing || !store || !context || !gain) return;
+    if (!this.playing || !store || !context || !gain || context.sampleRate !== store.sampleRate) return;
     if (store.length > this.scheduled) {
       const piece = store.data.slice(this.scheduled);
       const buffer = context.createBuffer(1, piece.length, store.sampleRate);
@@ -116,7 +121,10 @@ export class Player {
       const source = context.createBufferSource();
       source.buffer = buffer;
       source.connect(gain);
-      const at = Math.max(context.currentTime + LEAD, this.until);
+      // After an underrun the stretch starts over; otherwise the piece is placed by sample
+      // count from the anchor, so rounding never opens a gap or an overlap between pieces.
+      if (context.currentTime + LEAD > this.until) this.anchor = { time: context.currentTime + LEAD, sample: this.scheduled };
+      const at = this.anchor.time + (this.scheduled - this.anchor.sample) / store.sampleRate;
       source.start(at);
       source.onended = () => this.ended(source);
       this.sources.push(source);
