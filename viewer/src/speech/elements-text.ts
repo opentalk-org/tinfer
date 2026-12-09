@@ -71,7 +71,8 @@ export const TEXT: ElementSpec[] = [
       { name: "uri", expected: "an asset: or request:lexicon/ URI", doc: "request:lexicon/<key> names an entry of config.lexicons." },
       { name: "type", doc: "Always application/pls+xml." },
     ],
-    snippet: '<lexicon xml:id="$2" uri="request:lexicon/$3"/>',
+    empty: true,
+    snippet: '<lexicon xml:id="$2" uri="request:lexicon/$3">',
   },
   {
     name: "lookup",
@@ -89,7 +90,8 @@ export const TEXT: ElementSpec[] = [
     title: "Audio clip",
     doc: "Plays a stored recording in the stream.",
     attributes: [{ name: "src", expected: "an asset: URI", doc: "The recording, as an asset: URI." }],
-    snippet: '<audio src="asset:$2"/>',
+    empty: true,
+    snippet: '<audio src="asset:$2">',
   },
   {
     name: "do",
@@ -104,7 +106,8 @@ export const TEXT: ElementSpec[] = [
       { name: "alphabet", doc: "Phonetic alphabet of ph; both or neither." },
       { name: "ph", doc: "The phoneme string of the action." },
     ],
-    snippet: '<do kind="$2"/>',
+    empty: true,
+    snippet: '<do kind="$2">',
   },
   {
     name: "options",

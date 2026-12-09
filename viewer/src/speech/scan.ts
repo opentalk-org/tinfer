@@ -1,5 +1,7 @@
 /** A forgiving SSML tokenizer: it reports tags and attributes with their positions and never throws. */
 
+import { EMPTY_ELEMENTS } from "./elements";
+
 export interface AttributeToken {
   name: string;
   value: string;
@@ -68,7 +70,7 @@ export function scan(text: string): Scan {
     NAME.lastIndex = at + (closing ? 2 : 1);
     const name = NAME.exec(text);
     if (name) {
-      const empty = text[end - 1] === "/";
+      const empty = text[end - 1] === "/" || EMPTY_ELEMENTS.has(name[0]);
       tags.push({
         kind: closing ? "close" : empty ? "empty" : "open",
         name: name[0],

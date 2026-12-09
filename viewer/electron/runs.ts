@@ -12,6 +12,8 @@ export class Run {
 
   constructor(
     readonly id: number,
+    /** The connection it goes over: 0 for the studio, a simulated call's own otherwise. */
+    readonly line: number,
     private readonly send: (message: RunMessage) => void,
     private readonly finished: (id: number) => void,
   ) {}

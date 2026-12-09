@@ -9,6 +9,7 @@ import { ByteMap } from "../speech/bytes";
 import { toast } from "../ui/Toast";
 import { bridge } from "./bridge";
 import { buildRun, SettingsError } from "./build";
+import { useConnection } from "./connection";
 import { useDocument } from "./document";
 import { useRequest } from "./request";
 import { detailOf, summarise, type Run } from "./run-model";
@@ -152,7 +153,7 @@ export const useRuns = create<RunsState>((set, get) => ({
     document.editor?.report(null);
     let built;
     try {
-      built = buildRun(source);
+      built = buildRun(source, useConnection.getState().voice);
     } catch (error) {
       if (!(error instanceof SettingsError)) throw error;
       useRequest.getState().setFieldError({ field: error.field, message: error.message });

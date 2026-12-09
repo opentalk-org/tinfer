@@ -30,20 +30,24 @@ const definition = loader.loadSync(path.join(__dirname, "speech.proto"), {
 const speech = grpc.loadPackageDefinition(definition).speech as { v1: { SpeechService: grpc.ServiceClientConstructor } };
 const clients = new Map<string, grpc.Client>();
 
-/** The audio the server may send ahead of what the channel has read. Every call shares the
- * channel, and with the library's 64 kB the server waits a round trip for each of them, which
- * holds many streams at once to less than they play. */
+/** The audio the server may send ahead of what the channel has read. With the library's
+ * 64 kB the server waits a round trip for each window, which holds a stream on a slow link
+ * to less than it plays. */
 const FLOW_CONTROL_WINDOW = 32 * 1024 * 1024;
 
-/** One channel per server, kept open so calls after the first skip the handshake. */
-export function client(endpoints: Endpoints): grpc.Client {
-  const key = `${endpoints.tls}/${endpoints.host}:${endpoints.grpcPort}`;
+/** A channel to the server for `line`, kept open so calls after the first skip the handshake.
+ * Line 0 is the studio's; every simulated call has its own, as real callers do not share a
+ * connection, and on a shared one a new stream's first audio queues behind the others'. */
+export function client(endpoints: Endpoints, line: number): grpc.Client {
+  const key = `${endpoints.tls}/${endpoints.host}:${endpoints.grpcPort}/${line}`;
   const known = clients.get(key);
   if (known) return known;
   const credentials = endpoints.tls ? grpc.credentials.createSsl() : grpc.credentials.createInsecure();
   const created = new speech.v1.SpeechService(`${endpoints.host}:${endpoints.grpcPort}`, credentials, {
     "grpc.max_receive_message_length": 64 * 1024 * 1024,
     "grpc-node.flow_control_window": FLOW_CONTROL_WINDOW,
+    // Without it the library gives channels with the same settings one shared connection.
+    "grpc.use_local_subchannel_pool": 1,
   });
   clients.set(key, created);
   return created;

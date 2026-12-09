@@ -2,13 +2,14 @@ import { ArrowDown, ArrowUp, Plus, X } from "lucide-react";
 import styled from "styled-components";
 
 import { Editor } from "../../editor/Editor";
-import { useTarget } from "../../state/connection";
+import { useConnection, useTarget } from "../../state/connection";
 import { expectedRate, sendsMarkup, textsOf, useCalls, type CallSettings, type Step } from "../../state/calls";
 import { useRequest } from "../../state/request";
 import { Button, IconButton } from "../../ui/Button";
 import { Input, NumberInput } from "../../ui/Field";
 import { Col, Eyebrow, Mono, Muted, Row, Spacer } from "../../ui/layout";
 import { Segmented } from "../../ui/Segmented";
+import { Select } from "../../ui/Select";
 import { PresetMenu } from "../studio/PresetMenu";
 import { useLintContext } from "../studio/use-lint-context";
 
@@ -72,7 +73,7 @@ const Setting = styled.label`
 /** A card's editor reports nothing to the rest of the view. */
 const ignore = () => undefined;
 
-type Numeric = Exclude<keyof CallSettings, "script">;
+type Numeric = Exclude<keyof CallSettings, "script" | "randomVoice">;
 
 const SETTINGS: { key: Numeric; label: string; min: number; max: number; step: number }[] = [
   { key: "calls", label: "Calls at once", min: 1, max: 500, step: 1 },
@@ -85,7 +86,10 @@ const SETTINGS: { key: Numeric; label: string; min: number; max: number; step: n
 /** What a call sends, in order, and how many calls run for how long. */
 export function Script() {
   const { settings, change, running } = useCalls();
-  const { defaultLanguage } = useTarget();
+  const { model, voice, voices, defaultLanguage } = useTarget();
+  const models = useConnection((state) => state.catalog.models);
+  const setModel = useConnection((state) => state.setModel);
+  const setVoice = useConnection((state) => state.setVoice);
   const context = useLintContext();
   // Read so the cards follow the endpoint the requests go to.
   useRequest((state) => state.transport);
@@ -134,6 +138,16 @@ export function Script() {
         <Button $variant="secondary" $size="sm" disabled={running} style={{ alignSelf: "flex-start" }} onClick={() => change({ script: [...script, { label: "Reply", random: true, ssml: "", plain: "", times: 1 }] })}>
           <Plus size={12} /> Request
         </Button>
+      </Col>
+      <Col $gap={2.5}>
+        <Eyebrow>Model and voice</Eyebrow>
+        <Select value={model} onChange={(next) => !running && setModel(next)} options={models.map((candidate) => ({ value: candidate.id, label: <Mono>{candidate.id}</Mono> }))} />
+        <Row>
+          <Segmented value={settings.randomVoice ? "random" : "single"} onChange={(kind) => !running && change({ randomVoice: kind === "random" })} options={[{ value: "single", label: "Single voice" }, { value: "random", label: "Random voice" }]} />
+          <Spacer />
+          {settings.randomVoice && <Muted style={{ fontSize: 12 }}>{voices.length} voices</Muted>}
+        </Row>
+        {!settings.randomVoice && <Select value={voice} onChange={(next) => !running && setVoice(next)} options={voices.map((candidate) => ({ value: candidate, label: <Mono>{candidate}</Mono> }))} />}
       </Col>
       <Col $gap={2.5}>
         <Row $justify="space-between">

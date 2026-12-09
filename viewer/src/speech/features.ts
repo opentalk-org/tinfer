@@ -13,8 +13,6 @@ export const FEATURES: FeatureInfo[] = [
   { id: "stream.flush", group: "Streaming", title: "Flush a prefix mid-stream" },
   { id: "completion.generated", group: "Streaming", title: "Completion confirmed by the generator" },
   { id: "ssml.speak", group: "Structure", title: "Document root" },
-  { id: "ssml.p", group: "Structure", title: "Paragraphs" },
-  { id: "ssml.s", group: "Structure", title: "Sentences" },
   { id: "tts.turn", group: "Structure", title: "Dialogue turns" },
   { id: "voice.id", group: "Voice", title: "Saved voices by id" },
   { id: "ssml.voice", group: "Voice", title: "Voice switching" },

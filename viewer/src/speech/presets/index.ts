@@ -3,7 +3,7 @@ import { EN } from "./en";
 import { PL } from "./pl";
 
 /** What a group of presets shows. */
-export type PresetGroup = "Short" | "Long" | "Styles" | "Sounds" | "Pauses" | "Marks" | "Prosody" | "Text" | "Structure" | "Combined";
+export type PresetGroup = "Short" | "Long" | "Styles" | "Sounds" | "Pauses" | "Marks" | "Prosody" | "Text" | "Combined";
 
 /** A text to try at once. `body` is what goes inside `speak`; it has markup unless its
  * group is one of the plain ones. */
@@ -12,7 +12,7 @@ export interface Preset {
   body: string;
 }
 
-export const PRESET_GROUPS: PresetGroup[] = ["Short", "Long", "Styles", "Sounds", "Pauses", "Marks", "Prosody", "Text", "Structure", "Combined"];
+export const PRESET_GROUPS: PresetGroup[] = ["Short", "Long", "Styles", "Sounds", "Pauses", "Marks", "Prosody", "Text", "Combined"];
 
 const PLAIN = new Set<PresetGroup>(["Short", "Long"]);
 

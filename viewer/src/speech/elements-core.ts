@@ -11,8 +11,6 @@ export const CORE: ElementSpec[] = [
     attributes: [{ name: "xml:lang", expected: "a language the model speaks", doc: "Language of the document, as a BCP-47 tag. Without it the model's default." }],
     snippet: "<speak>$1</speak>",
   },
-  { name: "p", group: "Structure", feature: "ssml.p", title: "Paragraph", doc: "A paragraph. Its edges separate prosodic units.", attributes: [], snippet: "<p>$1</p>" },
-  { name: "s", group: "Structure", feature: "ssml.s", title: "Sentence", doc: "A sentence. Its edges separate prosodic units.", attributes: [], snippet: "<s>$1</s>" },
   {
     name: "turn",
     group: "Structure",
@@ -83,7 +81,8 @@ export const CORE: ElementSpec[] = [
       { name: "time", feature: "ssml.break", values: ["200ms", "500ms", "1s", "2s"], expected: "a time such as 300ms or 1.5s", doc: "Exact silence, up to 30s." },
       { name: "strength", feature: "ssml.break.strength", expected: "none, x-weak, weak, medium, strong or x-strong", doc: "How strong a boundary the pause marks." },
     ],
-    snippet: '<break time="$2"/>',
+    empty: true,
+    snippet: '<break time="$2">',
   },
   {
     name: "pause",
@@ -95,7 +94,8 @@ export const CORE: ElementSpec[] = [
       { name: "min", expected: "a time such as 300ms or 1.5s", doc: "Shortest silence." },
       { name: "max", expected: "a time such as 300ms or 1.5s", doc: "Longest silence, up to 30s." },
     ],
-    snippet: '<pause min="$2" max="$3"/>',
+    empty: true,
+    snippet: '<pause min="$2" max="$3">',
   },
   {
     name: "mark",
@@ -104,7 +104,8 @@ export const CORE: ElementSpec[] = [
     title: "Mark",
     doc: "A named point. With the mark annotation on, the server reports when playback reaches it.",
     attributes: [{ name: "name", doc: "Unique within the document." }],
-    snippet: '<mark name="$2"/>',
+    empty: true,
+    snippet: '<mark name="$2">',
   },
 ];
 

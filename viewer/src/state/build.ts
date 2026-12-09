@@ -123,9 +123,9 @@ export interface Built {
   format: StreamFormat | null;
 }
 
-/** The request the current settings describe, for the given document. */
-export function buildRun(text: string): Built {
-  const { endpoints, model, voice } = useConnection.getState();
+/** The request the current settings describe, for the given document said by `voice`. */
+export function buildRun(text: string, voice: string): Built {
+  const { endpoints, model } = useConnection.getState();
   const { transport, grpc, web } = useRequest.getState();
   if (transport === "grpc") {
     const steps = grpc.method === "incremental" ? incrementalSteps(text, grpc) : [];

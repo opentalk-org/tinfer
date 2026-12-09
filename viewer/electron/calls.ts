@@ -47,7 +47,7 @@ export class Calls {
         const prompt = prompts[Math.floor(Math.random() * prompts.length)];
         const begun = performance.now();
         this.send({ type: "begin", call, step });
-        const outcome = await this.request(prompt);
+        const outcome = await this.request(call, prompt);
         this.send({ type: "sample", sample: { call, step, at: begun - this.started, chars: prompt.chars, ...outcome } });
         // The gap runs from the request's start: the audio, then the caller's time, which
         // is their share of the gap on average.
@@ -60,7 +60,7 @@ export class Calls {
     }
   }
 
-  private request(prompt: CallPrompt): Promise<Outcome> {
+  private request(call: number, prompt: CallPrompt): Promise<Outcome> {
     return new Promise((resolve) => {
       const outcome: Outcome = { firstMs: null, totalMs: 0, audioMs: 0, stallMs: 0, error: null };
       let bytesPerSecond = this.plan.bytesPerSecond;
@@ -68,6 +68,7 @@ export class Calls {
       let dry = 0;
       const run = new Run(
         this.nextRun++,
+        call + 1,
         ({ event }) => {
           if (event.type === "ready") bytesPerSecond = ((event.config.output as { sampleRateHz: number }).sampleRateHz) * 2;
           if (event.type === "error") outcome.error = `${event.code}: ${event.message}`;

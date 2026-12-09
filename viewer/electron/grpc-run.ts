@@ -8,8 +8,8 @@ type Wire = Record<string, unknown>;
 type Done = (error: grpc.ServiceError | null, reply: Wire) => void;
 
 /** The generated client has one method per RPC; each call site states the shape it uses. */
-function method<T>(endpoints: Endpoints, name: string): T {
-  const target = client(endpoints) as unknown as Record<string, (...args: unknown[]) => unknown>;
+function method<T>(endpoints: Endpoints, line: number, name: string): T {
+  const target = client(endpoints, line) as unknown as Record<string, (...args: unknown[]) => unknown>;
   return target[name].bind(target) as T;
 }
 
@@ -90,7 +90,7 @@ function listen(run: Run, stream: grpc.ClientReadableStream<Wire>): void {
 
 function unary(run: Run, spec: GrpcRunSpec): void {
   const request = { config: wireConfig(spec.config), ssml: spec.ssml };
-  const synthesize = method<(request: Wire, done: Done) => grpc.ClientUnaryCall>(spec.endpoints, "Synthesize");
+  const synthesize = method<(request: Wire, done: Done) => grpc.ClientUnaryCall>(spec.endpoints, run.line, "Synthesize");
   const pending = synthesize(request, (error, reply) => {
     if (error) return fail(run, error);
     if (reply.ready) ready(run, reply.ready as Wire);
@@ -103,7 +103,7 @@ function unary(run: Run, spec: GrpcRunSpec): void {
 }
 
 async function incremental(run: Run, spec: GrpcRunSpec): Promise<void> {
-  const stream = method<() => grpc.ClientDuplexStream<Wire, Wire>>(spec.endpoints, "SynthesizeIncremental")();
+  const stream = method<() => grpc.ClientDuplexStream<Wire, Wire>>(spec.endpoints, run.line, "SynthesizeIncremental")();
   const abort = new AbortController();
   let sequence = 1;
   run.cancel = () => {
@@ -134,7 +134,7 @@ export function runGrpc(run: Run, spec: GrpcRunSpec): void {
     return;
   }
   const request = { config: wireConfig(spec.config), ssml: spec.ssml };
-  const stream = method<(request: Wire) => grpc.ClientReadableStream<Wire>>(spec.endpoints, "SynthesizeStream")(request);
+  const stream = method<(request: Wire) => grpc.ClientReadableStream<Wire>>(spec.endpoints, run.line, "SynthesizeStream")(request);
   run.cancel = () => stream.cancel();
   listen(run, stream);
 }
@@ -143,7 +143,7 @@ const METHODS = { unary: "Synthesize", stream: "SynthesizeStream", incremental: 
 
 export function capabilities(endpoints: Endpoints, config: GrpcConfig): Promise<Capabilities> {
   return new Promise((resolve, reject) => {
-    const describe = method<(request: Wire, options: grpc.CallOptions, done: Done) => void>(endpoints, "GetCapabilities");
+    const describe = method<(request: Wire, options: grpc.CallOptions, done: Done) => void>(endpoints, 0, "GetCapabilities");
     describe(wireConfig(config), { deadline: Date.now() + 5000 }, (error, reply) => {
       if (error) return reject(new Error(readable(error)));
       resolve({
@@ -158,6 +158,6 @@ export function capabilities(endpoints: Endpoints, config: GrpcConfig): Promise<
 /** Whether the gRPC port answers, and how fast. */
 export function reach(endpoints: Endpoints): Promise<void> {
   return new Promise((resolve, reject) => {
-    client(endpoints).waitForReady(Date.now() + 2500, (error) => (error ? reject(new Error("no gRPC server answered")) : resolve()));
+    client(endpoints, 0).waitForReady(Date.now() + 2500, (error) => (error ? reject(new Error("no gRPC server answered")) : resolve()));
   });
 }

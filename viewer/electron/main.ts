@@ -24,7 +24,7 @@ function launch(run: Run, spec: RunSpec): void {
 
 function startRun(event: Electron.IpcMainInvokeEvent, spec: RunSpec): number {
   const target = event.sender;
-  const run = new Run(nextRun++, (message) => !target.isDestroyed() && target.send("run:event", message), (id) => runs.delete(id));
+  const run = new Run(nextRun++, 0, (message) => !target.isDestroyed() && target.send("run:event", message), (id) => runs.delete(id));
   runs.set(run.id, run);
   // The renderer learns the id from this call's reply, so events must not precede it.
   setImmediate(() => launch(run, spec));

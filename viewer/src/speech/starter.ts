@@ -1,12 +1,8 @@
 const BODIES: Record<string, string> = {
-  en: `  <p>
-    <s>Welcome to tinfer. <mark name="intro"/>Audio starts streaming before the sentence is finished.</s>
-    <s>You can <prosody volume="-6dB">lower the volume</prosody>, pause <break time="400ms"/> for effect, and mark any point in time.</s>
-  </p>`,
-  pl: `  <p>
-    <s>Witaj w tinfer. <mark name="intro"/>Dźwięk zaczyna płynąć, zanim zdanie dobiegnie końca.</s>
-    <s>Możesz <prosody volume="-6dB">ściszyć głos</prosody>, zrobić pauzę <break time="400ms"/> dla efektu i oznaczyć dowolny moment.</s>
-  </p>`,
+  en: `  Welcome to tinfer. <mark name="intro">Audio starts streaming before the sentence is finished.
+  You can <prosody volume="-6dB">lower the volume</prosody>, pause <break time="400ms"> for effect, and mark any point in time.`,
+  pl: `  Witaj w tinfer. <mark name="intro">Dźwięk zaczyna płynąć, zanim zdanie dobiegnie końca.
+  Możesz <prosody volume="-6dB">ściszyć głos</prosody>, zrobić pauzę <break time="400ms"> dla efektu i oznaczyć dowolny moment.`,
 };
 
 /** The document a new session starts with, in the model's language when one is written. */

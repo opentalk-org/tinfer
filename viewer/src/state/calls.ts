@@ -36,6 +36,8 @@ export interface CallSettings {
   /** Percent: how much the caller's time varies, as the sigma of a log-normal factor. */
   callerSpread: number;
   staggerSeconds: number;
+  /** Each request is said by a voice of the model picked at random, in place of the selected one. */
+  randomVoice: boolean;
 }
 
 const GREETING = "Dzień dobry, tu wirtualna asystentka biura obsługi. W czym mogę pomóc?";
@@ -52,6 +54,7 @@ const DEFAULTS: CallSettings = {
   callerShare: 50,
   callerSpread: 80,
   staggerSeconds: 6,
+  randomVoice: false,
 };
 
 /** Where one simulated call is. */
@@ -82,8 +85,8 @@ export function sendsMarkup(): boolean {
 }
 
 /** The request the current settings make for `text`, with the bytes a second of its audio takes. */
-function prompt(text: string): { prompt: CallPrompt; bytesPerSecond: number } {
-  const built = buildRun(text);
+function prompt(text: string, voice: string): { prompt: CallPrompt; bytesPerSecond: number } {
+  const built = buildRun(text, voice);
   if (built.format && !isLinear(built.format)) throw new SettingsError("output_format", "Calls need a PCM or WAV format, to tell how long the audio is.");
   const bytesPerSecond = built.format ? bytesPerSample(built.format) * built.format.sampleRate : 0;
   return { prompt: { chars: spoken(text), spec: built.spec }, bytesPerSecond };
@@ -130,14 +133,16 @@ export const useCalls = create<CallsState>((set, get) => ({
 
   start: (context) => {
     const { settings } = get();
-    const { model, catalog } = useConnection.getState();
+    const { model, voice, catalog } = useConnection.getState();
+    const all = catalog.voices.filter((candidate) => candidate.model === model).map((candidate) => candidate.id);
+    const voices = settings.randomVoice ? all : [voice];
     const language = catalog.models.find((candidate) => candidate.id === model)?.defaultLanguage ?? "";
     const steps = settings.script.flatMap((step) => Array.from({ length: step.times }, () => step));
     const blank = steps.find((step) => !step.random && spoken(textsOf(step, language, context)[0]) === 0);
     if (blank) return toast("bad", `${blank.label} has no text.`);
     try {
-      const built = steps.map((step) => textsOf(step, language, context).map(prompt));
-      if (built.length === 0) return;
+      const built = steps.map((step) => textsOf(step, language, context).flatMap((text) => voices.map((each) => prompt(text, each))));
+      if (voices.length === 0) return toast("bad", "The model has no voices.");
       pending.length = 0;
       lines = Array.from({ length: settings.calls }, () => ({ step: null, last: null }));
       set({ running: true, samples: [], lines, labels: steps.map((step) => step.label), startedAt: performance.now(), endedAt: null });

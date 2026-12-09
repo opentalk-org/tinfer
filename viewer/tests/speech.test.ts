@@ -57,9 +57,9 @@ describe("scan", () => {
 
 describe("lint", () => {
   it("accepts a document that uses supported features", () => {
-    const result = lint(`${OPEN}<s>Raz <break time="300ms"/> dwa</s></speak>`, context(["ssml.speak", "ssml.s", "ssml.break"]));
+    const result = lint(`${OPEN}Raz <break time="300ms"/> dwa</speak>`, context(["ssml.speak", "ssml.break"]));
     expect(result.problems).toEqual([]);
-    expect(result.used).toEqual(["ssml.speak", "ssml.s", "ssml.break"]);
+    expect(result.used).toEqual(["ssml.speak", "ssml.break"]);
   });
 
   it("flags a feature the model lacks, on the attribute that needs it", () => {
@@ -116,5 +116,13 @@ describe("built-in presets", () => {
       expect(presets.length).toBeGreaterThanOrEqual(50);
       for (const preset of presets) expect(lint(presetText(preset, true), offline).problems, preset.body).toEqual([]);
     }
+  });
+});
+
+describe("elements without content", () => {
+  it("need no closing slash", () => {
+    const document = '<speak>a<break time="1s">b<mark name="m"><do kind="laughter">c</speak>';
+    expect(scan(document).tags.map((tag) => tag.kind)).toEqual(["open", "empty", "empty", "empty", "close"]);
+    expect(lint(document, { capabilities: null, model: "", speakers: [] }).problems).toEqual([]);
   });
 });

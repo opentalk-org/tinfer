@@ -23,6 +23,8 @@ export interface ElementSpec {
   title: string;
   doc: string;
   attributes: AttributeSpec[];
+  /** It has no content: its tag is complete alone, with or without a closing slash. */
+  empty?: true;
   /** Inserted from the palette; `$1` is where the selection or the cursor goes. */
   snippet: string;
 }

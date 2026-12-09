@@ -12,3 +12,6 @@ export const ELEMENT_BY_NAME = new Map(ELEMENTS.map((element) => [element.name, 
 export const GLOBAL_ATTRIBUTES: AttributeSpec[] = [{ name: "xml:id", doc: "An id unique in the document; annotations name the nearest one." }];
 
 export const GROUPS: Group[] = ["Structure", "Voice", "Prosody", "Timing", "Text", "Provider"];
+
+/** The elements whose tag is complete alone. */
+export const EMPTY_ELEMENTS = new Set(ELEMENTS.filter((element) => element.empty).map((element) => element.name));
