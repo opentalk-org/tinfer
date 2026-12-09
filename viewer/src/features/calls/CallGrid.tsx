@@ -33,6 +33,39 @@ const Detail = styled.div`
   line-height: 1.5;
 `;
 
+const Key = styled.div`
+  display: flex;
+  flex-wrap: wrap;
+  gap: ${({ theme }) => theme.space(1.5)} ${({ theme }) => theme.space(4)};
+  padding: ${({ theme }) => theme.space(2.5)} ${({ theme }) => theme.space(3)};
+  border-bottom: 1px solid ${({ theme }) => theme.line};
+  font-size: ${({ theme }) => theme.size.sm};
+  color: ${({ theme }) => theme.secondary};
+  flex: none;
+  span { display: inline-flex; align-items: center; gap: ${({ theme }) => theme.space(1.5)}; }
+`;
+
+const Swatch = styled.i<{ $tone: Tone; $busy?: boolean }>`
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  border: 1px solid ${({ theme, $busy, $tone }) => ($busy ? theme.accent : theme[$tone])};
+  background: ${({ theme, $tone }) => theme[`${$tone}Soft`]};
+`;
+
+/** What a box's number and colours say. */
+export function CallKey() {
+  return (
+    <Key>
+      <span><Swatch $tone="good" /> First audio of the last request, ms</span>
+      <span><Swatch $tone="warn" /> Audio came slower than it plays</span>
+      <span><Swatch $tone="bad" /> Error</span>
+      <span><Swatch $tone="idle" /> No request finished yet</span>
+      <span><Swatch $tone="idle" $busy /> Request in flight</span>
+    </Key>
+  );
+}
+
 /** How a call's last request went: what the box says and the colour that goes with it. */
 function state(line: Line): { tone: Tone; text: string } {
   const { last } = line;

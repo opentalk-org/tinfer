@@ -5,7 +5,7 @@ import styled, { useTheme } from "styled-components";
 import { useCalls } from "../../state/calls";
 import { Button } from "../../ui/Button";
 import { Card, Mono, Muted, Scroll } from "../../ui/layout";
-import { CallGrid } from "./CallGrid";
+import { CallGrid, CallKey } from "./CallGrid";
 import { TimeChart, type Series } from "./TimeChart";
 import { Script } from "./Script";
 import { buckets, summary, type Summary } from "./stats";
@@ -139,6 +139,7 @@ export function CallsView() {
         <TimeChart buckets={series} seconds={settings.seconds} series={rate} unit="/s" floor={1} label="Requests per second" />
       </Pane>
       <Pane>
+        <CallKey />
         <Scroll>
           <CallGrid lines={lines} labels={labels} />
         </Scroll>
