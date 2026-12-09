@@ -87,9 +87,9 @@ pub struct ModelInfo {
     pub sample_rate: u32,
     /// Features the model renders itself; see `markup::Resolution`.
     pub features: Vec<Feature>,
-    /// The style names it renders, when it renders styles: a `tts:style` names one of them.
+    /// The style names it renders, when it renders styles: a `style` names one of them.
     pub styles: Vec<String>,
-    /// The vocalization kinds it renders, when it renders actions: a `tts:do` names one.
+    /// The vocalization kinds it renders, when it renders actions: a `do` names one.
     pub actions: Vec<String>,
 }
 

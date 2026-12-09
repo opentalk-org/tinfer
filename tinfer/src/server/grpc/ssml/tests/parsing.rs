@@ -10,7 +10,7 @@ fn text_maps_to_its_original_bytes() {
     let items = parse(&[&source]).unwrap();
     let start = OPEN.len();
 
-    assert_eq!(items[0], Item::Open { scope: Scope::Speak { language: Language::Tag("en-US".into()) }, source: 0..start });
+    assert_eq!(items[0], Item::Open { scope: Scope::Speak { language: Some(Language::Tag("en-US".into())) }, source: 0..start });
     let Item::Text(decoded) = &items[1] else { panic!("expected text") };
     assert_eq!(decoded.text, "Zażółć & jaźń");
     assert_eq!(decoded.spans[1], Span { text: 11..12, source: start + 11..start + 16, exact: false });
@@ -82,7 +82,9 @@ fn malformed_documents_are_invalid() {
         document("x</voice>"),
         format!("{}<speak/>", document("x")),
         format!("{} trailing", document("x")),
-        "<speak version=\"1.1\" xml:lang=\"en\">x</speak>".into(),
+        "<speak xmlns=\"http://www.w3.org/2001/10/synthesis\">x</speak>".into(),
+        "<speak version=\"1.1\">x</speak>".into(),
+        document("<tts:style name=\"x\">x</tts:style>"),
         format!("<!DOCTYPE speak>{}", document("x")),
     ];
     for case in cases {
@@ -92,8 +94,14 @@ fn malformed_documents_are_invalid() {
 }
 
 #[test]
+fn the_root_needs_no_attributes() {
+    let items = parse(&["<speak>x</speak>"]).unwrap();
+    assert!(matches!(items[0], Item::Open { scope: Scope::Speak { language: None }, .. }));
+}
+
+#[test]
 fn limits_fail_as_resource_exhausted() {
-    let mut parser = Parser::new(Limits { xml_bytes: 150, ..LIMITS });
+    let mut parser = Parser::new(Limits { xml_bytes: 100, ..LIMITS });
     parser.push(OPEN).unwrap();
     assert_eq!(parser.push(&"x".repeat(100)).unwrap_err().code, Code::ResourceExhausted);
 
@@ -104,7 +112,7 @@ fn limits_fail_as_resource_exhausted() {
 
 #[test]
 fn separators_keep_blocks_apart_without_source_bytes() {
-    let items = Parser::new(LIMITS).push(&document("<s>One.</s><s>Two.</s><tts:turn speaker=\"a\">Three.</tts:turn>Four.")).unwrap();
+    let items = Parser::new(LIMITS).push(&document("<s>One.</s><s>Two.</s><turn speaker=\"a\">Three.</turn>Four.")).unwrap();
 
     assert_eq!(texts(&items), "One. Two. Three. Four.");
     assert!(items.contains(&Item::Text(Decoded { text: " ".into(), spans: Vec::new() })));

@@ -8,7 +8,7 @@ use crate::support::{Incremental, OPEN, Server, config, document, source};
 async fn substitutions_turns_and_pause_ranges_render_natively() {
     let mut server = Server::start().await;
     let ssml = document(
-        "<tts:turn speaker=\"quiet\">Hi.</tts:turn><tts:pause min=\"100ms\" max=\"300ms\"/>Pay <sub alias=\"one dollar\">$1</sub> now.",
+        "<turn speaker=\"quiet\">Hi.</turn><pause min=\"100ms\" max=\"300ms\"/>Pay <sub alias=\"one dollar\">$1</sub> now.",
     );
     let config = pb::Config { annotations: vec!["word".into(), "break".into()], ..config() };
 
@@ -21,7 +21,7 @@ async fn substitutions_turns_and_pause_ranges_render_natively() {
     assert_eq!(substituted.map(|item| item.value.as_str()).collect::<String>(), "onedollar");
     let pause = items.iter().find(|item| item.kind == "break").unwrap();
     assert_eq!(pause.end_us.unwrap() - pause.start_us.unwrap(), 200_000);
-    assert_eq!(source(&ssml, &pause.sources[0]), "<tts:pause min=\"100ms\" max=\"300ms\"/>");
+    assert_eq!(source(&ssml, &pause.sources[0]), "<pause min=\"100ms\" max=\"300ms\"/>");
     server.stop().await;
 }
 
@@ -37,8 +37,8 @@ async fn a_turn_speaks_with_its_speaker_and_restores_the_voice() {
     };
 
     let plain = loudest(&mut server, "Hello there.").await;
-    let turn = loudest(&mut server, "<tts:turn speaker=\"quiet\">Hello there.</tts:turn>").await;
-    let restored = loudest(&mut server, "<tts:turn speaker=\"quiet\">Hi.</tts:turn>Hello there.").await;
+    let turn = loudest(&mut server, "<turn speaker=\"quiet\">Hello there.</turn>").await;
+    let restored = loudest(&mut server, "<turn speaker=\"quiet\">Hi.</turn>Hello there.").await;
     assert!(turn < plain, "{turn} < {plain}");
     assert_eq!(restored, plain);
     server.stop().await;
@@ -49,7 +49,7 @@ async fn unsupported_scopes_fail_at_their_start_tag() {
     let mut server = Server::start().await;
     let mut call = Incremental::open(&mut server, config()).await.unwrap();
     let Event::Ready(_) = call.output.message().await.unwrap().unwrap().event.unwrap() else { panic!("expected ready") };
-    call.chunk(&format!("{OPEN}Hello <tts:style name=\"calm\">Hel")).await;
+    call.chunk(&format!("{OPEN}Hello <style name=\"calm\">Hel")).await;
 
     let status = call.events().await.unwrap_err();
     assert_eq!(status.code(), Code::Unimplemented);

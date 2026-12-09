@@ -29,7 +29,7 @@ pub enum Item {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Scope {
     Speak {
-        language: Language,
+        language: Option<Language>,
     },
     Paragraph,
     Sentence,

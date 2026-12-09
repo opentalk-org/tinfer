@@ -17,7 +17,7 @@ message Request {
 }
 message Config {
   string model = 1; // Qualified provider/model/revision identifier.
-  map<string, Voice> speakers = 2; // Aliases used by voice/@name and tts:turn/@speaker.
+  map<string, Voice> speakers = 2; // Aliases used by voice/@name and turn/@speaker.
   optional string default_voice = 3; // Alias or qualified saved-voice ID.
   Context previous = 4;
   Context next = 5;

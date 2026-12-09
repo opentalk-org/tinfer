@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use super::attributes::{Attributes, Element, Resolved, TTS, XML, element};
+use super::attributes::{Attributes, Element, element};
 use super::lexer::Attribute;
 use super::profile::{Item, Scope};
 use super::{Code, Parser, Root, SsmlError, values};
@@ -31,7 +31,6 @@ pub(super) struct Frame {
     /// The tag name as written, which its end tag must repeat.
     pub name: String,
     pub start: usize,
-    pub namespaces: Vec<(String, String)>,
     pub blocks: Blocks,
     /// Nothing inside renders before this element closes.
     pub atomic: bool,
@@ -42,24 +41,15 @@ pub(super) struct Frame {
 impl Parser {
     pub(super) fn start(&mut self, name: &str, attributes: Vec<Attribute>, empty: bool, source: Range<usize>) -> Result<(), SsmlError> {
         let offset = source.start;
-        let (declarations, attributes): (Vec<_>, Vec<_>) =
-            attributes.into_iter().partition(|attribute| attribute.name == "xmlns" || attribute.name.starts_with("xmlns:"));
-        let namespaces = declarations
-            .into_iter()
-            .map(|declaration| (declaration.name.trim_start_matches("xmlns").trim_start_matches(':').to_owned(), declaration.value))
-            .collect::<Vec<_>>();
-        let (prefix, local) = split(name);
-        let namespace = self.namespace(prefix, &namespaces, offset)?;
-        let resolved = attributes.into_iter().map(|attribute| self.resolve(attribute, &namespaces)).collect::<Result<Vec<_>, _>>()?;
-        let mut attributes = Attributes(resolved);
+        let mut attributes = Attributes(attributes);
         match self.stack.last().map(|frame| &frame.kind) {
             Some(Kind::Empty(_)) => return Err(SsmlError::new(Code::InvalidArgument, offset, "empty elements cannot contain elements")),
             Some(Kind::Text) => return Err(SsmlError::new(Code::InvalidArgument, offset, "this element accepts character data only")),
             _ => {}
         }
         let id = self.id(attributes.take("xml:id"))?;
-        let element = element(&namespace, local, attributes, id, offset)?;
-        let frame = self.contain(element, name, source.clone(), namespaces, empty)?;
+        let element = element(name, attributes, id, offset)?;
+        let frame = self.contain(element, name, source.clone(), empty)?;
         match empty {
             true => self.close(frame, source.end..source.end),
             false => self.stack.push(frame),
@@ -68,21 +58,13 @@ impl Parser {
     }
 
     /// Checks where the element may appear and opens it.
-    fn contain(
-        &mut self,
-        element: Element,
-        name: &str,
-        source: Range<usize>,
-        namespaces: Vec<(String, String)>,
-        empty: bool,
-    ) -> Result<Frame, SsmlError> {
+    fn contain(&mut self, element: Element, name: &str, source: Range<usize>, empty: bool) -> Result<Frame, SsmlError> {
         let invalid = |message: &str| Err(SsmlError::new(Code::InvalidArgument, source.start, message));
         let parent = self.stack.last();
         let inherited = parent.map_or(Blocks::default(), |frame| frame.blocks);
         let timed = parent.is_some_and(|frame| frame.timed);
         let start = source.start;
-        let mut frame =
-            Frame { kind: Kind::Scope, name: name.to_owned(), start, namespaces, blocks: Blocks::default(), atomic: false, timed };
+        let mut frame = Frame { kind: Kind::Scope, name: name.to_owned(), start, blocks: Blocks::default(), atomic: false, timed };
         let scope = match element {
             Element::Scope(Scope::Speak { .. }) if self.root != Root::Before => return invalid("one speak root per document"),
             Element::Scope(scope @ Scope::Speak { .. }) => {
@@ -114,7 +96,7 @@ impl Parser {
             Scope::Paragraph | Scope::Sentence if empty => return invalid("p and s must wrap content"),
             Scope::Paragraph if !inherited.paragraph => return invalid("p is not allowed here"),
             Scope::Sentence if !inherited.sentence => return invalid("s is not allowed here"),
-            Scope::Turn { .. } if !inherited.turn => return invalid("tts:turn is not allowed here"),
+            Scope::Turn { .. } if !inherited.turn => return invalid("turn is not allowed here"),
             Scope::Paragraph => frame.blocks.sentence = true,
             Scope::Turn { .. } => (frame.blocks.paragraph, frame.blocks.sentence) = (true, true),
             Scope::Voice { .. } | Scope::Control(Control::Style(_) | Control::Normalize(_)) => frame.blocks = inherited,
@@ -138,7 +120,7 @@ impl Parser {
         Ok(frame)
     }
 
-    fn id(&mut self, attribute: Option<Resolved>) -> Result<Option<String>, SsmlError> {
+    fn id(&mut self, attribute: Option<Attribute>) -> Result<Option<String>, SsmlError> {
         let Some(attribute) = attribute else { return Ok(None) };
         if !values::xml_id(&attribute.value) {
             return Err(SsmlError::new(Code::InvalidArgument, attribute.offset, format!("invalid xml:id: {:?}", attribute.value)));
@@ -148,33 +130,4 @@ impl Parser {
         }
         Ok(Some(attribute.value))
     }
-
-    fn resolve(&self, attribute: Attribute, declared: &[(String, String)]) -> Result<Resolved, SsmlError> {
-        let (prefix, local) = split(&attribute.name);
-        let name = match prefix {
-            "" => local.to_owned(),
-            prefix => match self.namespace(prefix, declared, attribute.offset)?.as_str() {
-                XML => format!("xml:{local}"),
-                TTS => format!("tts:{local}"),
-                namespace => format!("{{{namespace}}}{local}"),
-            },
-        };
-        Ok(Resolved { name, value: attribute.value, offset: attribute.offset })
-    }
-
-    fn namespace(&self, prefix: &str, declared: &[(String, String)], offset: usize) -> Result<String, SsmlError> {
-        if prefix == "xml" {
-            return Ok(XML.into());
-        }
-        declared
-            .iter()
-            .chain(self.stack.iter().rev().flat_map(|frame| frame.namespaces.iter()))
-            .find(|(declared, _)| declared == prefix)
-            .map(|(_, uri)| uri.clone())
-            .ok_or_else(|| SsmlError::new(Code::InvalidArgument, offset, format!("undeclared namespace prefix: {prefix:?}")))
-    }
-}
-
-fn split(name: &str) -> (&str, &str) {
-    name.split_once(':').unwrap_or(("", name))
 }

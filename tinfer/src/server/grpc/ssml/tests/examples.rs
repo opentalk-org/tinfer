@@ -26,7 +26,7 @@ fn every_example_parses_at_every_split_point() {
 #[test]
 fn examples_yield_their_elements() {
     let advanced = assert_split_invariant(ADVANCED);
-    assert!(matches!(scopes(&advanced)[0], Scope::Speak { language: Language::Detect }));
+    assert!(matches!(scopes(&advanced)[0], Scope::Speak { language: Some(Language::Detect) }));
     assert!(scopes(&advanced).iter().any(
         |scope| matches!(scope, Scope::Control(Control::Options { schema, value }) if schema == "urn:speech:provider:vocu:1" && value["randomSeed"] == -1)
     ));

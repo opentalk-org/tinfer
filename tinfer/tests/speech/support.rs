@@ -12,7 +12,7 @@ use tonic::{Status, Streaming};
 
 use crate::common;
 
-pub const OPEN: &str = r#"<speak xmlns="http://www.w3.org/2001/10/synthesis" xmlns:tts="urn:speech:tts:1" version="1.1" xml:lang="en-US">"#;
+pub const OPEN: &str = r#"<speak xml:lang="en-US">"#;
 
 pub struct Server {
     pub client: SpeechServiceClient<Channel>,

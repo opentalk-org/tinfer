@@ -92,15 +92,15 @@ impl Feeder {
     fn open(&self, scope: Scope, offset: usize) -> Result<Vec<Input>, Status> {
         let invalid = |message: String| ssml_status(&SsmlError::new(Code::InvalidArgument, offset, message));
         Ok(match scope {
-            Scope::Speak { language } => vec![Input::Open(Control::Language(language))],
+            Scope::Speak { language } => language.into_iter().map(|language| Input::Open(Control::Language(language))).collect(),
             Scope::Paragraph | Scope::Sentence => Vec::new(),
             Scope::Turn { speaker } => {
                 let voice = self.setup.speakers.get(&speaker);
-                let voice = voice.ok_or_else(|| invalid(format!("tts:turn speaker is not a Config.speakers alias: {speaker}")))?;
+                let voice = voice.ok_or_else(|| invalid(format!("turn speaker is not a Config.speakers alias: {speaker}")))?;
                 vec![Input::Open(Control::Voice(voice.clone()))]
             }
             Scope::Voice { .. } if self.opened.iter().any(|opened| opened.turn) => {
-                let message = "voice switches inside tts:turn are not supported";
+                let message = "voice switches inside turn are not supported";
                 return Err(ssml_status(&SsmlError::new(Code::Unimplemented, offset, message)));
             }
             Scope::Voice { name, stability } => {

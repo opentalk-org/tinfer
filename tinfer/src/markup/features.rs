@@ -195,7 +195,7 @@ impl Resolution {
         Feature::ALL.into_iter().filter(|feature| self.handling(*feature).is_some())
     }
 
-    /// The style names a `tts:style` may ask for.
+    /// The style names a `style` may ask for.
     pub fn styles(&self) -> &[String] {
         &self.styles
     }
@@ -205,7 +205,7 @@ impl Resolution {
         &self.languages
     }
 
-    /// The kinds a `tts:do` may ask for.
+    /// The kinds a `do` may ask for.
     pub fn actions(&self) -> &[String] {
         &self.actions
     }

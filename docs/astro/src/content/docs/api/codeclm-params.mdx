@@ -44,19 +44,19 @@ halves the memory a step reads.
 ## Control tags
 
 The model's tags are asked for through the shared markup, and the names it lists are in
-its capabilities: `tts:style` takes a `name` from its emotion and style tags, `tts:do` a
+its capabilities: `style` takes a `name` from its emotion and style tags, `do` a
 `kind` from its sound tags. A name it does not list is refused.
 
 ```xml
-<tts:style name="whispering">Proszę mówić ciszej.</tts:style>
-To było zabawne <tts:do kind="laughter"/> naprawdę.
-<tts:style name="elation" strength="0.8">Wygrała pani nagrodę!</tts:style>
+<style name="whispering">Proszę mówić ciszej.</style>
+To było zabawne <do kind="laughter"/> naprawdę.
+<style name="elation" strength="0.8">Wygrała pani nagrodę!</style>
 ```
 
 | Markup | Tags | Where |
 | --- | --- | --- |
-| `tts:style name` | `emotion:*`, `style:*` | Where the style opens, and at the start of each later sentence inside it; nested styles add up |
-| `tts:do kind` | `sfx:*` | Where the element stands in the text |
+| `style name` | `emotion:*`, `style:*` | Where the style opens, and at the start of each later sentence inside it; nested styles add up |
+| `do kind` | `sfx:*` | Where the element stands in the text |
 
 A style cuts no sentence. With `carry`, a sentence continues from the one before only when
 it starts in the same voice with the same styles open as that one ended.

@@ -23,7 +23,7 @@ use tokio_tungstenite::tungstenite::Message;
 
 mod common;
 
-const OPEN: &str = r#"<speak xmlns="http://www.w3.org/2001/10/synthesis" xmlns:tts="urn:speech:tts:1" version="1.1" xml:lang="en-US">"#;
+const OPEN: &str = r#"<speak xml:lang="en-US">"#;
 
 struct Servers {
     engine: Engine,

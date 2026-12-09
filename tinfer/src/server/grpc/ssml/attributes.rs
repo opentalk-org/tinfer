@@ -1,31 +1,20 @@
 use super::profile::Scope;
+use super::lexer::Attribute;
 use super::values;
 use super::{Code, SsmlError};
 use crate::markup::{Action, Control, DateOrder, Event, Language, Level, Mode, Normalize, Prosody, Strength, Style};
-
-pub(super) const SSML: &str = "http://www.w3.org/2001/10/synthesis";
-pub(super) const TTS: &str = "urn:speech:tts:1";
-pub(super) const XML: &str = "http://www.w3.org/XML/1998/namespace";
 
 pub(super) enum Element {
     Scope(Scope),
     Event(Event),
 }
 
-/// An attribute named by its conventional prefix (`xml:`, `tts:`), or by its expanded
-/// namespace for any other.
-pub(super) struct Resolved {
-    pub name: String,
-    pub value: String,
-    pub offset: usize,
-}
-
 /// The attributes of one start tag. Each element takes the ones it defines; any left over
 /// is not in the profile.
-pub(super) struct Attributes(pub Vec<Resolved>);
+pub(super) struct Attributes(pub Vec<Attribute>);
 
 impl Attributes {
-    pub fn take(&mut self, name: &str) -> Option<Resolved> {
+    pub fn take(&mut self, name: &str) -> Option<Attribute> {
         let index = self.0.iter().position(|attribute| attribute.name == name)?;
         Some(self.0.remove(index))
     }
@@ -61,61 +50,51 @@ impl Attributes {
 }
 
 /// Reads one element's attributes. `id` is its `xml:id`, which every element may carry.
-pub(super) fn element(
-    namespace: &str,
-    local: &str,
-    mut attributes: Attributes,
-    id: Option<String>,
-    offset: usize,
-) -> Result<Element, SsmlError> {
+pub(super) fn element(name: &str, mut attributes: Attributes, id: Option<String>, offset: usize) -> Result<Element, SsmlError> {
     let invalid = |message: String| SsmlError::new(Code::InvalidArgument, offset, message);
-    let language =
-        |attributes: &mut Attributes| required(attributes.parse("xml:lang", values::language, "a BCP-47 tag or und")?, "xml:lang", offset);
-    let element = match (namespace, local) {
-        (SSML, "speak") => {
-            required(attributes.check("version", |version| version == "1.1", "1.1")?, "version", offset)?;
-            Element::Scope(Scope::Speak { language: language(&mut attributes)? })
-        }
-        (SSML, "p") => Element::Scope(Scope::Paragraph),
-        (SSML, "s") => Element::Scope(Scope::Sentence),
-        (SSML, "voice") => Element::Scope(Scope::Voice {
+    let language = |attributes: &mut Attributes| attributes.parse("xml:lang", values::language, "a BCP-47 tag or und");
+    let element = match name {
+        "speak" => Element::Scope(Scope::Speak { language: language(&mut attributes)? }),
+        "p" => Element::Scope(Scope::Paragraph),
+        "s" => Element::Scope(Scope::Sentence),
+        "voice" => Element::Scope(Scope::Voice {
             name: required(attributes.nonempty("name")?, "name", offset)?,
-            stability: attributes.parse("tts:stability", values::fraction, "a number in [0, 1]")?,
+            stability: attributes.parse("stability", values::fraction, "a number in [0, 1]")?,
         }),
-        (SSML, "lang") => Element::Scope(Scope::Control(Control::Language(language(&mut attributes)?))),
-        (SSML, "prosody") => Element::Scope(Scope::Control(Control::Prosody(prosody(&mut attributes, offset)?))),
-        (SSML, "emphasis") => Element::Scope(Scope::Control(Control::Emphasis(
+        "lang" => Element::Scope(Scope::Control(Control::Language(required(language(&mut attributes)?, "xml:lang", offset)?))),
+        "prosody" => Element::Scope(Scope::Control(Control::Prosody(prosody(&mut attributes, offset)?))),
+        "emphasis" => Element::Scope(Scope::Control(Control::Emphasis(
             attributes.parse("level", level, "strong, moderate, none or reduced")?.unwrap_or(Level::Moderate),
         ))),
-        (SSML, "break") => Element::Event(Event::Break {
+        "break" => Element::Event(Event::Break {
             time: attributes.parse("time", values::time, "a nonnegative time in ms or s")?,
             strength: attributes.parse("strength", strength, "none, x-weak, weak, medium, strong or x-strong")?,
         }),
-        (SSML, "mark") => Element::Event(Event::Mark(required(attributes.nonempty("name")?, "name", offset)?)),
-        (SSML, "say-as") => Element::Scope(Scope::Control(Control::SayAs {
+        "mark" => Element::Event(Event::Mark(required(attributes.nonempty("name")?, "name", offset)?)),
+        "say-as" => Element::Scope(Scope::Control(Control::SayAs {
             interpret_as: required(attributes.nonempty("interpret-as")?, "interpret-as", offset)?,
             format: attributes.nonempty("format")?,
             detail: attributes.nonempty("detail")?,
         })),
-        (SSML, "sub") => Element::Scope(Scope::Control(Control::Substitute(required(attributes.text("alias"), "alias", offset)?))),
-        (SSML, "phoneme") => Element::Scope(Scope::Control(Control::Phoneme {
+        "sub" => Element::Scope(Scope::Control(Control::Substitute(required(attributes.text("alias"), "alias", offset)?))),
+        "phoneme" => Element::Scope(Scope::Control(Control::Phoneme {
             alphabet: required(attributes.nonempty("alphabet")?, "alphabet", offset)?,
             ph: required(attributes.nonempty("ph")?, "ph", offset)?,
         })),
-        (SSML, "lexicon") => {
+        "lexicon" => {
             let uri = required(attributes.check("uri", values::lexicon_uri, "an asset: or request:lexicon/ URI")?, "uri", offset)?;
             attributes.check("type", |kind| kind == "application/pls+xml", "application/pls+xml")?;
             Element::Event(Event::Lexicon { id: required(id, "xml:id", offset)?, uri })
         }
-        (SSML, "lookup") => Element::Scope(Scope::Control(Control::Lookup(required(attributes.nonempty("ref")?, "ref", offset)?))),
-        (SSML, "audio") => Element::Event(Event::Audio(required(attributes.check("src", values::asset, "an asset: URI")?, "src", offset)?)),
-        (TTS, "style") => Element::Scope(Scope::Control(Control::Style(style(&mut attributes, offset)?))),
-        (TTS, "normalize") => Element::Scope(Scope::Control(Control::Normalize(normalize(&mut attributes, offset)?))),
-        (TTS, "turn") => Element::Scope(Scope::Turn {
+        "lookup" => Element::Scope(Scope::Control(Control::Lookup(required(attributes.nonempty("ref")?, "ref", offset)?))),
+        "audio" => Element::Event(Event::Audio(required(attributes.check("src", values::asset, "an asset: URI")?, "src", offset)?)),
+        "style" => Element::Scope(Scope::Control(Control::Style(style(&mut attributes, offset)?))),
+        "normalize" => Element::Scope(Scope::Control(Control::Normalize(normalize(&mut attributes, offset)?))),
+        "turn" => Element::Scope(Scope::Turn {
             speaker: required(attributes.check("speaker", values::alias, "a speaker alias")?, "speaker", offset)?,
         }),
-        (TTS, "do") => Element::Event(Event::Action(action(&mut attributes, offset)?)),
-        (TTS, "pause") => {
+        "do" => Element::Event(Event::Action(action(&mut attributes, offset)?)),
+        "pause" => {
             let min = required(attributes.parse("min", values::time, "a nonnegative time in ms or s")?, "min", offset)?;
             let max = required(attributes.parse("max", values::time, "a nonnegative time in ms or s")?, "max", offset)?;
             if min > max {
@@ -123,15 +102,15 @@ pub(super) fn element(
             }
             Element::Event(Event::Pause { min, max })
         }
-        (TTS, "options") => {
+        "options" => {
             let schema = required(attributes.check("schema", values::urn, "a provider namespace URN")?, "schema", offset)?;
             let value = required(attributes.take("value"), "value", offset)?;
             let value = values::json_object(&value.value)
                 .map_err(|error| SsmlError::new(Code::InvalidArgument, value.offset, format!("invalid options value: {error}")))?;
             Element::Scope(Scope::Control(Control::Options { schema, value }))
         }
-        (TTS, "native") => Element::Scope(Scope::Control(Control::Native(required(attributes.nonempty("dialect")?, "dialect", offset)?))),
-        (namespace, local) => return Err(invalid(format!("element is not in the profile: {{{namespace}}}{local}"))),
+        "native" => Element::Scope(Scope::Control(Control::Native(required(attributes.nonempty("dialect")?, "dialect", offset)?))),
+        name => return Err(invalid(format!("element is not in the profile: {name}"))),
     };
     attributes.finish()?;
     Ok(element)
@@ -148,7 +127,7 @@ fn prosody(attributes: &mut Attributes, offset: usize) -> Result<Prosody, SsmlEr
         pitch: attributes.parse("pitch", values::pitch, "signed semitones such as -2st, or default")?,
         volume: attributes.parse("volume", values::volume, "signed decibels such as -6dB, silent or default")?,
         duration: attributes.parse("duration", values::positive_time, time)?,
-        tolerance: attributes.parse("tts:tolerance", values::time, "a nonnegative time in ms or s")?,
+        tolerance: attributes.parse("tolerance", values::time, "a nonnegative time in ms or s")?,
     };
     let invalid = |message: &str| Err(SsmlError::new(Code::InvalidArgument, offset, message));
     match prosody {
@@ -156,7 +135,7 @@ fn prosody(attributes: &mut Attributes, offset: usize) -> Result<Prosody, SsmlEr
             invalid("prosody requires rate, pitch, volume or duration")
         }
         Prosody { rate: Some(_), duration: Some(_), .. } => invalid("prosody rate and duration are mutually exclusive"),
-        Prosody { duration: None, tolerance: Some(_), .. } => invalid("tts:tolerance requires duration"),
+        Prosody { duration: None, tolerance: Some(_), .. } => invalid("tolerance requires duration"),
         prosody => Ok(prosody),
     }
 }
@@ -171,7 +150,7 @@ fn style(attributes: &mut Attributes, offset: usize) -> Result<Style, SsmlError>
     };
     match (&style.name, &style.prompt, &style.preset, &style.reference) {
         (None, None, None, None) => {
-            Err(SsmlError::new(Code::InvalidArgument, offset, "tts:style requires name, prompt, preset or reference"))
+            Err(SsmlError::new(Code::InvalidArgument, offset, "style requires name, prompt, preset or reference"))
         }
         _ => Ok(style),
     }
@@ -203,7 +182,7 @@ fn action(attributes: &mut Attributes, offset: usize) -> Result<Action, SsmlErro
     let phonemes = match (attributes.nonempty("alphabet")?, attributes.nonempty("ph")?) {
         (Some(alphabet), Some(ph)) => Some((alphabet, ph)),
         (None, None) => None,
-        _ => return Err(SsmlError::new(Code::InvalidArgument, offset, "tts:do alphabet and ph must appear together")),
+        _ => return Err(SsmlError::new(Code::InvalidArgument, offset, "do alphabet and ph must appear together")),
     };
     Ok(Action { kind, prompt, text, phonemes })
 }

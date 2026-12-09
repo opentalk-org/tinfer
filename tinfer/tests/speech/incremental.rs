@@ -11,8 +11,8 @@ async fn incremental_chunks_split_markup_and_flushes_are_ordered_barriers() {
     let Event::Ready(ready) = call.output.message().await.unwrap().unwrap().event.unwrap() else { panic!("expected ready") };
     assert!(ready.generation_id.starts_with("tinfer-"));
 
-    call.chunk(&OPEN[..30]).await;
-    call.chunk(&format!("{}<voice na", &OPEN[30..])).await;
+    call.chunk(&OPEN[..10]).await;
+    call.chunk(&format!("{}<voice na", &OPEN[10..])).await;
     call.chunk("me=\"quiet\">Hel").await;
     call.chunk("lo &am").await;
     call.chunk("p; welcome.").await;

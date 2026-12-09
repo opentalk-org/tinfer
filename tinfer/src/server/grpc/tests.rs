@@ -43,16 +43,16 @@ fn setup(features: Vec<Feature>, styles: &[&str], timing: Option<Timing>) -> Set
 #[test]
 fn the_manifest_lists_each_rendered_element_with_the_attributes_that_render() {
     let listed = elements(&setup(vec![Feature::Style, Feature::Rate], &["whispering"], None));
-    let named = |name: &str| listed.iter().find(|element| element["element"].as_str().unwrap().ends_with(name)).unwrap_or(&Value::Null);
-    assert_eq!(named("}style")["attributes"]["name"], json!({"enum": ["whispering"]}));
-    assert_eq!(named("}style")["required_attributes"], json!(["name"]));
+    let named = |name: &str| listed.iter().find(|element| element["element"] == name).unwrap_or(&Value::Null);
+    assert_eq!(named("style")["attributes"]["name"], json!({"enum": ["whispering"]}));
+    assert_eq!(named("style")["required_attributes"], json!(["name"]));
     // The model renders rate and the engine volume; nothing renders pitch or a duration.
-    let prosody = named("}prosody")["attributes"].as_object().unwrap().keys().map(String::as_str).collect::<Vec<_>>();
-    assert_eq!(prosody, ["rate", "volume", "{http://www.w3.org/XML/1998/namespace}id"]);
-    assert_eq!(named("}prosody")["attributes"]["rate"]["feature"], "ssml.prosody.rate");
-    assert_eq!(named("}prosody")["any_of_attributes"], json!(["rate", "volume"]));
-    assert_eq!(named("}speak")["attributes"]["{http://www.w3.org/XML/1998/namespace}lang"]["pattern"], "^([eE][nN]-[uU][sS]|[pP][lL](-[A-Za-z0-9]{1,8})*)$");
-    assert!(named("}emphasis").is_null() && named("}do").is_null());
+    let prosody = named("prosody")["attributes"].as_object().unwrap().keys().map(String::as_str).collect::<Vec<_>>();
+    assert_eq!(prosody, ["rate", "volume", "xml:id"]);
+    assert_eq!(named("prosody")["attributes"]["rate"]["feature"], "ssml.prosody.rate");
+    assert_eq!(named("prosody")["any_of_attributes"], json!(["rate", "volume"]));
+    assert_eq!(named("speak")["attributes"]["xml:lang"]["pattern"], "^([eE][nN]-[uU][sS]|[pP][lL](-[A-Za-z0-9]{1,8})*)$");
+    assert!(named("emphasis").is_null() && named("do").is_null());
 }
 
 fn writer(kind: &'static str, alignment: AlignmentType) -> (Writer, Arc<Mutex<Book>>) {

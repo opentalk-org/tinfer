@@ -25,31 +25,42 @@ than ignoring it, so anything outside the subset below fails with a gRPC error.
 
 ## SSML
 
+A document is a `speak` element; nothing else is needed:
+
+```xml
+<speak>Dzień dobry. <style name="whispering">Proszę mówić ciszej.</style></speak>
+```
+
+Elements and attributes are written by their plain names. There are no namespaces and no
+version: an `xmlns` declaration, a `version` or a prefixed name such as `tts:style` fails
+`INVALID_ARGUMENT`. `xml:lang` on `speak` is optional; without it the document is in the
+model's default language. `xml:lang` and `xml:id` keep their standard names.
+
 The parser checks the whole revision 1 profile: every element, attribute value grammar
 (times, percentages, semitones, decibels, fractions, language tags, `xml:id`, asset and
-lexicon URIs, normalizer profiles, time zones, dates, strict JSON for `tts:options`),
+lexicon URIs, normalizer profiles, time zones, dates, strict JSON for `options`),
 containment rule, lexicon position, and mark and `xml:id` uniqueness. A malformed or
 misplaced element fails `INVALID_ARGUMENT` even when its feature is unsupported; a valid
 element this server does not render fails `UNIMPLEMENTED` at its start tag, naming the feature.
 
 | Rendered | Behavior |
 | --- | --- |
-| `speak`, `p`, `s` | Blocks are separate prosodic units; whitespace between them is not spoken |
+| `speak`, `p`, `s` | Blocks are separate prosodic units; whitespace between them is not spoken. `speak xml:lang` sets the document's language |
 | `voice name` | A `Config.speakers` alias or `tinfer/<voice id>` |
 | `lang xml:lang` | Matched case-insensitively; a model language without a region (`pl`) serves every region of it (`pl-PL`) |
-| `tts:style name` | For models that list styles: a name from the model's list, with an optional `strength`; `prompt`, `preset` and `reference` fail `UNIMPLEMENTED` |
-| `tts:do kind` | For models that list actions: a kind from the model's list, made where the element stands; `prompt`, `text` and `ph` fail `UNIMPLEMENTED` |
+| `style name` | For models that list styles: a name from the model's list, with an optional `strength`; `prompt`, `preset` and `reference` fail `UNIMPLEMENTED` |
+| `do kind` | For models that list actions: a kind from the model's list, made where the element stands; `prompt`, `text` and `ph` fail `UNIMPLEMENTED` |
 | `break time` | Exact silence on the utterance clock, at most 30 s (longer fails `UNIMPLEMENTED`) |
 | `break strength` | Silence of x-weak 100, weak 200, medium 400, strong 700, x-strong 1000 ms; `none` adds no pause; a `break` with neither is strong; `time` wins |
 | `prosody rate` | Scales the predicted durations; nested rates multiply |
 | `prosody pitch` | Shifts the predicted F0 by semitones; nested shifts add |
 | `prosody volume` | Gain in dB on the audio; `silent` keeps the timing |
 | `prosody duration` | The span renders as one unit fitted to the duration in whole 25 ms frames; a `tolerance` it cannot meet fails |
-| `voice tts:stability` | Blends each unit's style with the previous unit's, as the HTTP `stability` setting does |
+| `voice stability` | Blends each unit's style with the previous unit's, as the HTTP `stability` setting does |
 | `mark name` | Always reported as a `mark` annotation |
 | `sub alias` | The alias is spoken; its annotations map to the replaced text; an empty alias is silent |
-| `tts:turn speaker` | Speaks with the speaker's voice and restores the previous voice after the turn |
-| `tts:pause min max` | Exact silence of the midpoint of the range, reported as a `break` annotation; `max` at most 30 s |
+| `turn speaker` | Speaks with the speaker's voice and restores the previous voice after the turn |
+| `pause min max` | Exact silence of the midpoint of the range, reported as a `break` annotation; `max` at most 30 s |
 
 `GetCapabilities` lists, under `constraints.ssml`, every element this server renders for the
 configuration with every attribute it accepts: each attribute's value as a JSON Schema (`enum`,
@@ -60,8 +71,8 @@ This frontend only translates SSML into engine input; the engine decides what re
 the features the model declares and those the engine renders for any model, and
 `GetCapabilities` lists the result. With the current models, these are not rendered
 (`UNIMPLEMENTED`): `emphasis`, `say-as`, `phoneme`, `lexicon`, `lookup`, `audio`,
-`voice` inside `tts:turn`, `tts:normalize`, `tts:options`,
-`tts:native`, and `xml:lang="und"`, because no model detects language.
+`voice` inside `turn`, `normalize`, `options`,
+`native`, and `xml:lang="und"`, because no model detects language.
 
 Voice and language changes, turns, breaks, marks, and flushes are engine barriers: text is not
 packed across them and later text waits for the audio before them. Errors name the SSML byte
@@ -72,7 +83,7 @@ offset where they were detected.
 The first event is `config` with sequence 1; every later event increments the sequence.
 `ssml_chunk` may split tags and entities anywhere. `flush` is rejected with
 `FAILED_PRECONDITION` before the root opens, inside incomplete markup, inside an empty element,
-or inside an atomic region (`sub`, `say-as`, `phoneme`, `tts:native`, or a `prosody duration` subtree);
+or inside an atomic region (`sub`, `say-as`, `phoneme`, `native`, or a `prosody duration` subtree);
 it is acknowledged with `flushed` after the audio before it. `finish` or client half-close requires
 a closed document. `cancel` ends with `End(cancelled=true)`. `update` and `clear_pending` fail
 `UNIMPLEMENTED`. An idle client fails `DEADLINE_EXCEEDED` after `idle_timeout_ms`.

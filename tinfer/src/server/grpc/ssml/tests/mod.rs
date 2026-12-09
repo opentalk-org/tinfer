@@ -5,7 +5,7 @@ mod validation;
 use super::{Item, Limits, Parser, Span, SsmlError};
 
 const LIMITS: Limits = Limits { xml_bytes: 1 << 20, incomplete_markup_bytes: 1 << 12, element_depth: 16 };
-const OPEN: &str = r#"<speak xmlns="http://www.w3.org/2001/10/synthesis" xmlns:tts="urn:speech:tts:1" version="1.1" xml:lang="en-US">"#;
+const OPEN: &str = r#"<speak xml:lang="en-US">"#;
 
 fn document(body: &str) -> String {
     format!("{OPEN}{body}</speak>")

@@ -1,7 +1,7 @@
-<speak xmlns="http://www.w3.org/2001/10/synthesis" xmlns:tts="urn:speech:tts:1" version="1.1" xml:lang="und">
-  <tts:style prompt="Restrained grief, trying not to cry" strength="0.3">I'm fine.</tts:style>
-  <tts:do kind="vocalization" text="hmm" alphabet="ipa" ph="mː"/>
-  <tts:normalize profile="code-example/1">a  b
-c  d</tts:normalize>
-  <tts:options schema="urn:speech:provider:vocu:1" value='{"emotionBlend":{"sadness":8},"randomSeed":-1}'>A native-style passage.</tts:options>
+<speak xml:lang="und">
+  <style prompt="Restrained grief, trying not to cry" strength="0.3">I'm fine.</style>
+  <do kind="vocalization" text="hmm" alphabet="ipa" ph="mː"/>
+  <normalize profile="code-example/1">a  b
+c  d</normalize>
+  <options schema="urn:speech:provider:vocu:1" value='{"emotionBlend":{"sadness":8},"randomSeed":-1}'>A native-style passage.</options>
 </speak>
