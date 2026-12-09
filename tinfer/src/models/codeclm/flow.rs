@@ -220,7 +220,7 @@ impl CodecLm {
             // continues from it to point into.
             words: draft.words.clone().unwrap_or_default(),
             // Every take whose words are known follows them, so that it cannot end before
-            // the last of them.
+            // the last of them is said.
             timed: draft.words.is_some(),
             until,
             schedule: steering.later,

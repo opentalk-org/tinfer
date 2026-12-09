@@ -23,12 +23,6 @@ use crate::trace::stamp;
 /// leaves its table room for its own audio.
 pub(super) const CARRY_ROWS: usize = 750;
 
-/// The most text tokens a take may have left to say when it ends. The model ends some takes
-/// with little or none of their text said, most often one that continues a unit in a voice
-/// whose reference breaks off, and their words would be missing from the audio. So a take
-/// that follows its words cannot sample the end code before the last of them.
-const LEAST: usize = 6;
-
 pub(super) struct Carry {
     /// The unit's voice and the styles open where it ended.
     delivery: (String, Vec<String>),
@@ -98,8 +92,8 @@ impl Serve {
 
     /// Moves the takes' pointers on by the rows `turn` recorded, as `snapshot` counts them,
     /// and acts on where they are: a take pauses once the words it was to say are said, its
-    /// steering changes where a style opens or closes, and it may end once it is at the last
-    /// of its text.
+    /// steering changes where a style opens or closes, and it may end once its last word is
+    /// said.
     pub(super) fn follow(&mut self, turn: &Turn, snapshot: &[Slot]) -> Result<()> {
         let pointed = |step: usize, row: usize| &turn.pointed[step].values()[row * POINTER..][..POINTER];
         for (take, token, row) in &turn.keys {
@@ -124,9 +118,11 @@ impl Serve {
                     self.state.set_live(&mut self.lm, track.slot, false)?;
                 }
             }
-            // The end code comes into reach at the last of the text; while more text is to
-            // come the take pauses there instead.
-            let free = take.held && take.until.is_none() && pointer.left() <= LEAST;
+            // The model ends some takes with their last words unsaid or cut, most often when
+            // it is steered to speak fast or continues a unit in a voice whose reference breaks
+            // off. So the end code comes into reach only once the last word is said; while
+            // more text is to come the take pauses before that instead.
+            let free = take.held && take.until.is_none() && pointer.left() == 0;
             take.held &= !free;
             for track in take.tracks.iter().filter(|_| free) {
                 self.state.set_open(&mut self.lm, track.slot, false)?;

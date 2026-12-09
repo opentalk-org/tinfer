@@ -74,7 +74,7 @@ pub(super) struct Take {
     pub schedule: VecDeque<(usize, f32)>,
     /// Words of the text to say before pausing for more of it; none says it all.
     pub until: Option<usize>,
-    /// Kept from ending until its pointer is at the last of its text.
+    /// Kept from ending until its pointer is at its last word.
     pub held: bool,
     /// The rows it had when those words were said: its audio stops there until its text grows.
     pub pause: Option<usize>,

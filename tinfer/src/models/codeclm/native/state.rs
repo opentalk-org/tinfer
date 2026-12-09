@@ -36,7 +36,7 @@ pub struct Slot {
     pub guidance: f32,
     pub temperature: f32,
     pub seed: u32,
-    /// It cannot end: more of its text is to come, or it is not at the last of its text yet.
+    /// It cannot end: more of its text is to come, or its last word is not said yet.
     /// After a finished sentence the model would end at a few words of the next instead of
     /// starting on them, and it ends some takes with their text unsaid.
     pub open: i32,
