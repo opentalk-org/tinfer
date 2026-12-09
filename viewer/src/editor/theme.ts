@@ -39,6 +39,8 @@ export function editorTheme(theme: Theme): Extension {
         overflow: "hidden",
       },
       ".cm-tooltip-lint, .cm-tooltip-hover": { padding: "0" },
+      // The docs of a completion hang beside its list, so the list must not clip them.
+      ".cm-tooltip.cm-tooltip-autocomplete": { overflow: "visible" },
       ".cm-diagnostic": { padding: "7px 11px", borderLeft: "none", maxWidth: "420px", lineHeight: "1.45" },
       ".cm-diagnostic-error": { boxShadow: `inset 3px 0 0 ${theme.bad}` },
       ".cm-diagnostic-warning": { boxShadow: `inset 3px 0 0 ${theme.warn}` },
@@ -52,7 +54,7 @@ export function editorTheme(theme: Theme): Extension {
       ".cm-completionIcon-native": { backgroundColor: theme.good },
       ".cm-completionIcon-approximate, .cm-completionIcon-emulated": { backgroundColor: theme.warn },
       ".cm-completionIcon-unsupported": { backgroundColor: theme.bad },
-      ".cm-tooltip.cm-completionInfo": { padding: "8px 11px", maxWidth: "300px", lineHeight: "1.45", marginLeft: "4px" },
+      ".cm-tooltip.cm-completionInfo": { padding: "8px 11px", margin: "0 4px", width: "max-content", maxWidth: "300px", lineHeight: "1.45", whiteSpace: "normal" },
       ".tv-tip": { padding: "9px 12px", maxWidth: "360px", lineHeight: "1.45" },
       ".tv-tip-head": { display: "flex", alignItems: "center", gap: "8px", fontFamily: theme.font.mono, fontWeight: "600", marginBottom: "3px" },
       ".tv-tip-feature": { fontFamily: theme.font.mono, fontSize: "11px", color: theme.muted, marginTop: "5px" },

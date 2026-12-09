@@ -9,7 +9,7 @@ import styled, { useTheme } from "styled-components";
 
 import type { LintContext, LintResult } from "../speech/lint";
 import type { EditorHandle } from "../state/document";
-import { relint, reported, setReported, setSpotlight, spotlight, ssmlHover, ssmlLinter } from "./extensions";
+import { completionHover, relint, reported, setReported, setSpotlight, spotlight, ssmlHover, ssmlLinter } from "./extensions";
 import { ssmlLanguage } from "./schema";
 import { editorTheme } from "./theme";
 
@@ -80,6 +80,7 @@ export function Editor({ value, onChange, mode, context, onLint, onSubmit, onRea
           bracketMatching(),
           closeBrackets(),
           autocompletion({ icons: true, defaultKeymap: true }),
+          completionHover,
           EditorView.lineWrapping,
           spotlight,
           reported,
@@ -112,7 +113,7 @@ export function Editor({ value, onChange, mode, context, onLint, onSubmit, onRea
   useEffect(() => {
     const tooling =
       mode === "ssml"
-        ? [ssmlLanguage(context), ssmlLinter(context, (result) => live.current.onLint(result)), ssmlHover(context), placeholder("<speak …>")]
+        ? [ssmlLanguage(context), ssmlLinter(context, (result) => live.current.onLint(result)), ssmlHover(context), placeholder("<speak>")]
         : [placeholder("Text to speak")];
     view.current!.dispatch({ effects: language.current.reconfigure(tooling) });
     if (mode === "plain") live.current.onLint({ problems: [], used: [] });

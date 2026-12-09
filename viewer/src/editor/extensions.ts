@@ -1,6 +1,7 @@
+import { setSelectedCompletion } from "@codemirror/autocomplete";
 import { forceLinting, linter, type Diagnostic } from "@codemirror/lint";
 import { StateEffect, StateField, type Extension } from "@codemirror/state";
-import { Decoration, EditorView, hoverTooltip, type DecorationSet } from "@codemirror/view";
+import { Decoration, EditorView, ViewPlugin, hoverTooltip, type DecorationSet } from "@codemirror/view";
 
 import { GLOBAL_ATTRIBUTES } from "../speech/elements";
 import { profile } from "../speech/profile";
@@ -102,3 +103,23 @@ export function ssmlHover(context: LintContext): Extension {
     return null;
   });
 }
+
+/** Shows a completion's docs when the pointer is on it, as the arrow keys do. The list is
+ * outside the editor's content, so its events are heard on the whole editor. */
+class CompletionHover {
+  private readonly moved = (event: MouseEvent) => {
+    const item = (event.target as HTMLElement).closest(".cm-tooltip-autocomplete li");
+    if (!item?.parentElement || item.hasAttribute("aria-selected")) return;
+    this.view.dispatch({ effects: setSelectedCompletion([...item.parentElement.children].indexOf(item)) });
+  };
+
+  constructor(private readonly view: EditorView) {
+    view.dom.addEventListener("mousemove", this.moved);
+  }
+
+  destroy() {
+    this.view.dom.removeEventListener("mousemove", this.moved);
+  }
+}
+
+export const completionHover = ViewPlugin.fromClass(CompletionHover);

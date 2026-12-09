@@ -152,7 +152,7 @@ export function Composer() {
         {transport === "http" && <Segmented value={web.httpEndpoint} onChange={(httpEndpoint) => setWeb({ httpEndpoint })} options={ENDPOINTS} />}
         <Spacer />
         <Muted style={{ fontSize: 12 }}>{markup ? "SSML" : "Plain text"}</Muted>
-        <PresetMenu markup={markup} />
+        <PresetMenu markup={markup} value={text} onPick={markup ? document.setSsml : document.setPlain} context={context} />
         {markup ? (
           <Tooltip content="Starter document">
             <IconButton $variant="ghost" $size="sm" aria-label="Starter document" onClick={() => document.setSsml(starterDocument(defaultLanguage))}>

@@ -9,6 +9,7 @@ import { Card, Mono, Muted, Scroll } from "../../ui/layout";
 import { CallGrid, CallKey } from "./CallGrid";
 import { TimeChart, type Series } from "./TimeChart";
 import { LoadChart } from "./LoadChart";
+import { useLintContext } from "../studio/use-lint-context";
 import { Script } from "./Script";
 import { buckets, summary, type Summary } from "./stats";
 
@@ -91,6 +92,7 @@ export function CallsView() {
   const theme = useTheme();
   const [axis, setAxis] = useState<"time" | "load">("time");
   const { settings, running, samples, lines, labels, startedAt, endedAt, start, stop } = useCalls();
+  const context = useLintContext();
   const all = useMemo(() => summary(samples), [samples]);
   const series = useMemo(() => buckets(samples, Math.max(1, Math.round(settings.seconds / 120))), [samples, settings.seconds]);
   const steps = useMemo(() => labels.map((label, step) => ({ label, of: summary(samples.filter((sample) => sample.step === step)) })), [samples, labels]);
@@ -118,7 +120,7 @@ export function CallsView() {
           {running ? (
             <Button $variant="danger" $size="sm" onClick={stop}><Square size={11} fill="currentColor" /> Stop</Button>
           ) : (
-            <Button $variant="primary" $size="sm" onClick={start}><Play size={11} fill="currentColor" /> Start</Button>
+            <Button $variant="primary" $size="sm" onClick={() => start(context)}><Play size={11} fill="currentColor" /> Start</Button>
           )}
         </Head>
         <Scroll style={{ padding: 16 }}>

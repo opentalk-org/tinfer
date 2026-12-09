@@ -1,12 +1,12 @@
 import { BookmarkPlus, ListPlus, X } from "lucide-react";
-import { useRef, useState } from "react";
+import { Fragment, useMemo, useRef, useState } from "react";
 import styled from "styled-components";
 
-import { builtInPresets } from "../../speech/presets";
+import type { LintContext } from "../../speech/lint";
+import { PRESET_GROUPS, presetText, usablePresets } from "../../speech/presets";
 import { stripTags } from "../../speech/scan";
 import { spokenDocument } from "../../speech/starter";
 import { useTarget } from "../../state/connection";
-import { useDocument } from "../../state/document";
 import { usePresets } from "../../state/presets";
 import { IconButton } from "../../ui/Button";
 import { Eyebrow, Mono, Scroll, Truncate } from "../../ui/layout";
@@ -14,8 +14,8 @@ import { Popover } from "../../ui/Popover";
 import { Tooltip } from "../../ui/Tooltip";
 
 const List = styled(Scroll)`
-  width: 420px;
-  max-height: 420px;
+  width: 520px;
+  max-height: 480px;
   padding: ${({ theme }) => theme.space(1.5)};
 `;
 
@@ -41,26 +41,30 @@ const Length = styled(Mono)`
   font-size: ${({ theme }) => theme.size.xs};
 `;
 
-/** Texts to put in the editor with one click: the user's own and the built-in ones. */
-export function PresetMenu({ markup }: { markup: boolean }) {
+interface Props {
+  /** Whether the text is a document with markup. */
+  markup: boolean;
+  /** The text the presets replace. */
+  value: string;
+  onPick: (text: string) => void;
+  context: LintContext;
+}
+
+/** Texts to use with one click: the user's own and the built-in ones the model can say. */
+export function PresetMenu({ markup, value, onPick, context }: Props) {
   const anchor = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const { defaultLanguage } = useTarget();
-  const document = useDocument();
   const { saved, keep, drop } = usePresets();
-  const current = (markup ? stripTags(document.ssml) : document.plain).trim();
+  const current = (markup ? stripTags(value) : value).trim();
+  const builtIn = useMemo(() => (open ? usablePresets(defaultLanguage, markup, context) : []), [open, defaultLanguage, markup, context]);
 
-  const use = (text: string) => {
-    if (markup) document.setSsml(spokenDocument(defaultLanguage, text));
-    else document.setPlain(text);
-    setOpen(false);
-  };
-  const row = (text: string, own: boolean) => (
-    <Item key={text} onClick={() => use(text)}>
-      <Truncate>{text}</Truncate>
-      <Length>{text.length}</Length>
+  const row = (shown: string, text: string, own: boolean) => (
+    <Item key={shown} onClick={() => { onPick(text); setOpen(false); }}>
+      <Truncate>{shown}</Truncate>
+      <Length>{shown.length}</Length>
       {own && (
-        <IconButton $variant="ghost" $size="sm" aria-label="Remove" onClick={(event) => { event.stopPropagation(); drop(text); }}>
+        <IconButton $variant="ghost" $size="sm" aria-label="Remove" onClick={(event) => { event.stopPropagation(); drop(shown); }}>
           <X size={12} />
         </IconButton>
       )}
@@ -82,9 +86,13 @@ export function PresetMenu({ markup }: { markup: boolean }) {
       <Popover anchor={anchor} open={open} onClose={() => setOpen(false)} align="end">
         <List>
           {saved.length > 0 && <Group>Saved</Group>}
-          {saved.map((text) => row(text, true))}
-          <Group>Built in</Group>
-          {builtInPresets(defaultLanguage).map((text) => row(text, false))}
+          {saved.map((text) => row(text, markup ? spokenDocument(text) : text, true))}
+          {PRESET_GROUPS.filter((group) => builtIn.some((preset) => preset.group === group)).map((group) => (
+            <Fragment key={group}>
+              <Group>{group}</Group>
+              {builtIn.filter((preset) => preset.group === group).map((preset) => row(preset.body, presetText(preset, markup), false))}
+            </Fragment>
+          ))}
         </List>
       </Popover>
     </>

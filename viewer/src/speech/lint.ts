@@ -67,7 +67,7 @@ function checkTag(spec: Element, tag: TagToken, context: LintContext): Problem[]
       continue;
     }
     // An attribute with a feature of its own is reported with that feature.
-    if (spec.listed && !known.schema && !known.feature && !attribute.name.startsWith("xmlns")) {
+    if (spec.listed && !known.schema && !known.feature) {
       problems.push({ from: attribute.from, to: attribute.to, severity: "warning", message: `Model ${context.model} does not take ${attribute.name} on <${spec.name}>.` });
     }
     const problem = checkValue(known, attribute, context);
@@ -79,9 +79,6 @@ function checkTag(spec: Element, tag: TagToken, context: LintContext): Problem[]
   }
   if (spec.anyOf.length > 0 && !spec.anyOf.some((attribute) => present.has(attribute))) {
     problems.push({ ...name, severity: "error", message: `<${spec.name}> needs one of ${spec.anyOf.join(", ")}.` });
-  }
-  if (spec.name === "speak" && !present.has("xmlns")) {
-    problems.push({ ...name, severity: "error", message: 'The root needs xmlns="http://www.w3.org/2001/10/synthesis".' });
   }
   if (present.has("rate") && present.has("duration")) {
     problems.push({ ...name, severity: "error", message: "Rate and duration cannot be combined on one prosody element." });
@@ -99,7 +96,6 @@ export function lint(text: string, context: LintContext): LintResult {
   if (!root) return { problems: [{ from: 0, to: Math.min(text.length, 1), severity: "error", message: "The document needs a <speak> root element." }], used };
   if (root.name !== "speak") problems.push({ from: root.nameFrom, to: root.nameTo, severity: "error", message: "The root element must be <speak>." });
   const elements = profile(context.capabilities);
-  const prefixed = root.attributes.some((attribute) => attribute.name === "xmlns:tts");
   for (const tag of tags) {
     const name = { from: tag.nameFrom, to: tag.nameTo };
     if (tag.kind === "close") {
@@ -112,9 +108,6 @@ export function lint(text: string, context: LintContext): LintResult {
     if (!spec) {
       problems.push({ ...name, severity: "error", message: `<${tag.name}> is not in the speech.v1 profile.` });
       continue;
-    }
-    if (tag.name.startsWith("tts:") && !prefixed) {
-      problems.push({ ...name, severity: "error", message: 'The root needs xmlns:tts="urn:speech:tts:1" to use tts: elements.' });
     }
     problems.push(...checkTag(spec, tag, context));
     for (const { feature, from, to } of featuresOf(spec, tag)) {

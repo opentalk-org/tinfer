@@ -51,7 +51,7 @@ export function grpcConfig(model: string, voice: string, grpc: GrpcSettings): Gr
   return config;
 }
 
-const ATOMIC = new Set(["say-as", "sub", "phoneme", "tts:native"]);
+const ATOMIC = new Set(["say-as", "sub", "phoneme", "native"]);
 
 /** Positions where a flush is legal: after a sentence, outside tags and outside elements that render whole. */
 function flushPoints(ssml: string): number[] {

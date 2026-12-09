@@ -1,5 +1,3 @@
-const ROOT = 'xmlns="http://www.w3.org/2001/10/synthesis" xmlns:tts="urn:speech:tts:1" version="1.1"';
-
 const BODIES: Record<string, string> = {
   en: `  <p>
     <s>Welcome to tinfer. <mark name="intro"/>Audio starts streaming before the sentence is finished.</s>
@@ -15,13 +13,13 @@ const BODIES: Record<string, string> = {
 export function starterDocument(language: string): string {
   const primary = language.toLowerCase().split("-")[0];
   const body = BODIES[primary] ?? BODIES.en;
-  return `<speak ${ROOT} xml:lang="${language || "en-US"}">\n${body}\n</speak>`;
+  return `<speak>\n${body}\n</speak>`;
 }
 
 /** A document that says `text` as one sentence. */
-export function spokenDocument(language: string, text: string): string {
+export function spokenDocument(text: string): string {
   const escaped = text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-  return `<speak ${ROOT} xml:lang="${language || "en-US"}">\n  <s>${escaped}</s>\n</speak>`;
+  return `<speak>${escaped}</speak>`;
 }
 
 export const STARTER_TEXT: Record<string, string> = {

@@ -3,9 +3,10 @@ import { describe, expect, it } from "vitest";
 import type { Capabilities } from "../shared/protocol";
 import { ByteMap } from "../src/speech/bytes";
 import { lint, type LintContext } from "../src/speech/lint";
+import { builtInPresets, presetText } from "../src/speech/presets";
 import { scan, stripTags } from "../src/speech/scan";
 
-const OPEN = '<speak xmlns="http://www.w3.org/2001/10/synthesis" xmlns:tts="urn:speech:tts:1" version="1.1" xml:lang="pl">';
+const OPEN = '<speak xml:lang="pl">';
 
 const LANGUAGE = { type: "string", pattern: "^([pP][lL](-[A-Za-z0-9]{1,8})*)$" };
 
@@ -14,7 +15,7 @@ function listed(element: string, attributes: Record<string, object>, required: s
   return { element, attributes, required_attributes: required, any_of_attributes: [], content: "mixed", feature };
 }
 
-const SPEAK = listed("{http://www.w3.org/2001/10/synthesis}speak", { version: { const: "1.1" }, "{http://www.w3.org/XML/1998/namespace}lang": LANGUAGE }, ["version", "{http://www.w3.org/XML/1998/namespace}lang"]);
+const SPEAK = listed("speak", { "xml:lang": LANGUAGE });
 
 function context(features: string[], elements: object[] = []): LintContext {
   const capabilities = { revision: "1", features: features.map((id) => ({ id, implementation: "native", detail: "" })), constraints: { ssml: [SPEAK, ...elements] } } as unknown as Capabilities;
@@ -23,17 +24,17 @@ function context(features: string[], elements: object[] = []): LintContext {
 
 describe("model lists", () => {
   it("rejects a value the model's manifest does not list for an attribute", () => {
-    const elements = [listed("{urn:speech:tts:1}style", { name: { enum: ["whispering"] } }, ["name"]), listed("{urn:speech:tts:1}do", { kind: { enum: ["laughter"] } }, ["kind"])];
-    const document = `${OPEN}<tts:style name="cheerful">a</tts:style><tts:style name="whispering">b</tts:style><tts:do kind="laugh"/><tts:do kind="laughter"/></speak>`;
+    const elements = [listed("style", { name: { enum: ["whispering"] } }, ["name"]), listed("do", { kind: { enum: ["laughter"] } }, ["kind"])];
+    const document = `${OPEN}<style name="cheerful">a</style><style name="whispering">b</style><do kind="laugh"/><do kind="laughter"/></speak>`;
     const messages = lint(document, context(["ssml.speak", "tts.style", "tts.do"], elements)).problems.map((problem) => problem.message);
     expect(messages).toEqual(["Model magda has no name “cheerful”. It has whispering.", "Model magda has no kind “laugh”. It has laughter."]);
   });
 
   it("takes what an element accepts from the manifest alone", () => {
-    const elements = [listed("{urn:speech:tts:1}style", { name: { enum: ["whispering"] } }, ["name"]), listed("{urn:vendor:1}hum", { tune: { enum: ["low"] } }, ["tune"], "vendor.hum")];
-    const document = `${OPEN}<tts:style prompt="softly">a</tts:style><hum/></speak>`;
+    const elements = [listed("style", { name: { enum: ["whispering"] } }, ["name"]), listed("hum", { tune: { enum: ["low"] } }, ["tune"], "vendor.hum")];
+    const document = `${OPEN}<style prompt="softly">a</style><hum/></speak>`;
     const messages = lint(document, context(["ssml.speak", "tts.style", "vendor.hum"], elements)).problems.map((problem) => problem.message);
-    expect(messages).toEqual(["Model magda does not take prompt on <tts:style>.", "<tts:style> needs the attribute name.", "<hum> needs the attribute tune."]);
+    expect(messages).toEqual(["Model magda does not take prompt on <style>.", "<style> needs the attribute name.", "<hum> needs the attribute tune."]);
   });
 });
 
@@ -74,8 +75,8 @@ describe("lint", () => {
 
   it("rejects bad values, unknown voices and unbalanced tags", () => {
     const elements = [
-      listed("{http://www.w3.org/2001/10/synthesis}voice", { name: { enum: ["tinfer/magda"] } }, ["name"]),
-      listed("{http://www.w3.org/2001/10/synthesis}break", { time: { type: "string", pattern: "^[0-9]+(\\.[0-9]+)?(ms|s)$" } }),
+      listed("voice", { name: { enum: ["tinfer/magda"] } }, ["name"]),
+      listed("break", { time: { type: "string", pattern: "^[0-9]+(\\.[0-9]+)?(ms|s)$" } }),
     ];
     const check = (body: string) => lint(`${OPEN}${body}</speak>`, context(["ssml.speak", "ssml.voice", "ssml.break"], elements)).problems.map((problem) => problem.message);
     expect(check('<voice name="x"><break time="soon"/>')).toEqual([
@@ -88,7 +89,7 @@ describe("lint", () => {
   });
 
   it("matches languages as the manifest's pattern does", () => {
-    const elements = [listed("{http://www.w3.org/2001/10/synthesis}lang", { "{http://www.w3.org/XML/1998/namespace}lang": LANGUAGE })];
+    const elements = [listed("lang", { "xml:lang": LANGUAGE })];
     const supported = lint(`${OPEN}<lang xml:lang="pl-PL">a</lang></speak>`, context(["ssml.speak", "ssml.lang"], elements));
     const foreign = lint(`${OPEN}<lang xml:lang="de">a</lang></speak>`, context(["ssml.speak", "ssml.lang"], elements));
     expect(supported.problems).toEqual([]);
@@ -104,5 +105,16 @@ describe("ByteMap", () => {
     expect(map.index(3)).toBe(2);
     expect(map.index(7)).toBe(4);
     expect(map.byte(4)).toBe(7);
+  });
+});
+
+describe("built-in presets", () => {
+  it("are documents the profile accepts", () => {
+    const offline: LintContext = { capabilities: null, model: "", speakers: [] };
+    for (const language of ["pl", "en"]) {
+      const presets = builtInPresets(language);
+      expect(presets.length).toBeGreaterThanOrEqual(50);
+      for (const preset of presets) expect(lint(presetText(preset, true), offline).problems, preset.body).toEqual([]);
+    }
   });
 });

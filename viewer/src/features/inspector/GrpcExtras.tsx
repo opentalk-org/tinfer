@@ -19,7 +19,7 @@ const Line = styled.div`
   align-items: center;
 `;
 
-/** Aliases that `voice` and `tts:turn` may name, each bound to a saved voice. */
+/** Aliases that `voice` and `turn` may name, each bound to a saved voice. */
 export function Speakers() {
   const speakers = useRequest((state) => state.grpc.speakers);
   const set = useRequest((state) => state.setGrpc);

@@ -46,7 +46,7 @@ export const TEXT: ElementSpec[] = [
     snippet: '<phoneme alphabet="ipa" ph="$2">$1</phoneme>',
   },
   {
-    name: "tts:normalize",
+    name: "normalize",
     group: "Text",
     feature: "tts.normalize",
     title: "Normalization",
@@ -59,7 +59,7 @@ export const TEXT: ElementSpec[] = [
       { name: "time-zone", doc: "An IANA time zone." },
       { name: "reference-date", expected: "a YYYY-MM-DD date", doc: "The date relative expressions count from." },
     ],
-    snippet: '<tts:normalize mode="verbatim">$1</tts:normalize>',
+    snippet: '<normalize mode="verbatim">$1</normalize>',
   },
   {
     name: "lexicon",
@@ -92,7 +92,7 @@ export const TEXT: ElementSpec[] = [
     snippet: '<audio src="asset:$2"/>',
   },
   {
-    name: "tts:do",
+    name: "do",
     group: "Provider",
     feature: "tts.do",
     title: "Vocal action",
@@ -104,10 +104,10 @@ export const TEXT: ElementSpec[] = [
       { name: "alphabet", doc: "Phonetic alphabet of ph; both or neither." },
       { name: "ph", doc: "The phoneme string of the action." },
     ],
-    snippet: '<tts:do kind="$2"/>',
+    snippet: '<do kind="$2"/>',
   },
   {
-    name: "tts:options",
+    name: "options",
     group: "Provider",
     feature: "tts.options",
     title: "Provider options",
@@ -116,15 +116,15 @@ export const TEXT: ElementSpec[] = [
       { name: "schema", expected: "a provider namespace URN", doc: "The namespace the options belong to." },
       { name: "value", doc: "A JSON object of options." },
     ],
-    snippet: "<tts:options schema=\"urn:$2\" value='{}'>$1</tts:options>",
+    snippet: "<options schema=\"urn:$2\" value='{}'>$1</options>",
   },
   {
-    name: "tts:native",
+    name: "native",
     group: "Provider",
     feature: "tts.native",
     title: "Native markup",
     doc: "Content in the model's own markup dialect, passed through untouched.",
     attributes: [{ name: "dialect", doc: "The dialect id." }],
-    snippet: '<tts:native dialect="$2">$1</tts:native>',
+    snippet: '<native dialect="$2">$1</native>',
   },
 ];

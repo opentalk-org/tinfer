@@ -33,28 +33,16 @@ export interface Element extends Omit<ElementSpec, "attributes"> {
   anyOf: string[];
 }
 
-const PREFIXES: Record<string, string> = {
-  "http://www.w3.org/2001/10/synthesis": "",
-  "urn:speech:tts:1": "tts:",
-  "http://www.w3.org/XML/1998/namespace": "xml:",
-};
-
-/** A manifest name, `{namespace}local` or a bare attribute, as it is written in a document. */
-function written(name: string): string {
-  const match = /^\{(.*)\}(.*)$/.exec(name);
-  return match ? `${PREFIXES[match[1]] ?? ""}${match[2]}` : name;
-}
-
 function merged(spec: ElementSpec, listed?: ManifestElement): Element {
-  const schemas = new Map(Object.entries(listed?.attributes ?? {}).map(([name, schema]) => [written(name), schema]));
-  const required = new Set((listed?.required_attributes ?? []).map(written));
+  const schemas = new Map(Object.entries(listed?.attributes ?? {}));
+  const required = new Set(listed?.required_attributes ?? []);
   const described = new Set([...spec.attributes, ...GLOBAL_ATTRIBUTES].map((attribute) => attribute.name));
   const extra = [...schemas.keys()].filter((name) => !described.has(name)).map((name) => ({ name, doc: "" }));
   return {
     ...spec,
     listed: listed !== undefined,
     content: listed?.content ?? "mixed",
-    anyOf: (listed?.any_of_attributes ?? []).map(written),
+    anyOf: listed?.any_of_attributes ?? [],
     attributes: [...spec.attributes, ...extra].map((attribute) => ({ ...attribute, schema: schemas.get(attribute.name), required: required.has(attribute.name) })),
   };
 }
@@ -68,7 +56,7 @@ export function profile(capabilities: Capabilities | null): Map<string, Element>
   if (!capabilities) return offline;
   const known = built.get(capabilities);
   if (known) return known;
-  const manifest = new Map(((capabilities.constraints.ssml ?? []) as unknown as ManifestElement[]).map((element) => [written(element.element), element]));
+  const manifest = new Map(((capabilities.constraints.ssml ?? []) as unknown as ManifestElement[]).map((element) => [element.element, element]));
   const described = ELEMENTS.map((spec) => merged(spec, manifest.get(spec.name)));
   const names = new Set(ELEMENTS.map((spec) => spec.name));
   const extra = [...manifest.entries()]

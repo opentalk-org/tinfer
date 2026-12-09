@@ -2,7 +2,9 @@ import { create } from "zustand";
 
 import type { CallPrompt, CallSample } from "../../shared/protocol";
 import { bytesPerSample, isLinear } from "../audio/format";
-import { builtInPresets } from "../speech/presets";
+import type { LintContext } from "../speech/lint";
+import { presetText, usablePresets } from "../speech/presets";
+import { stripTags } from "../speech/scan";
 import { spokenDocument } from "../speech/starter";
 import { toast } from "../ui/Toast";
 import { bridge } from "./bridge";
@@ -15,9 +17,12 @@ import { useRequest } from "./request";
 /** A kind of request in a call's script. */
 export interface Step {
   label: string;
-  /** Sends a preset picked at random each time, in place of `text`. */
+  /** Sends a preset picked at random each time, in place of its own text. */
   random: boolean;
-  text: string;
+  /** Its document, for gRPC. */
+  ssml: string;
+  /** Its plain text, for the HTTP and WebSocket endpoints. */
+  plain: string;
   /** How many requests in a row are of this kind. */
   times: number;
 }
@@ -33,11 +38,14 @@ export interface CallSettings {
   staggerSeconds: number;
 }
 
+const GREETING = "Dzień dobry, tu wirtualna asystentka biura obsługi. W czym mogę pomóc?";
+const NAME = "Czy mogę prosić o pani imię i nazwisko?";
+
 const DEFAULTS: CallSettings = {
   script: [
-    { label: "Greeting", random: false, text: "Dzień dobry, tu wirtualna asystentka biura obsługi. W czym mogę pomóc?", times: 1 },
-    { label: "Name", random: false, text: "Czy mogę prosić o pani imię i nazwisko?", times: 1 },
-    { label: "Reply", random: true, text: "", times: 2 },
+    { label: "Greeting", random: false, ssml: spokenDocument(GREETING), plain: GREETING, times: 1 },
+    { label: "Name", random: false, ssml: spokenDocument(NAME), plain: NAME, times: 1 },
+    { label: "Reply", random: true, ssml: "", plain: "", times: 2 },
   ],
   calls: 50,
   seconds: 60,
@@ -64,37 +72,49 @@ interface CallsState {
   startedAt: number;
   endedAt: number | null;
   change: (settings: Partial<CallSettings>) => void;
-  start: () => void;
+  start: (context: LintContext) => void;
   stop: () => void;
 }
 
-/** The request the current settings make for `text`, with the bytes a second of its audio takes. */
-function prompt(text: string, language: string): { prompt: CallPrompt; bytesPerSecond: number } {
-  const markup = useRequest.getState().transport === "grpc";
-  const built = buildRun(markup ? spokenDocument(language, text) : text);
-  if (built.format && !isLinear(built.format)) throw new SettingsError("output_format", "Calls need a PCM or WAV format, to tell how long the audio is.");
-  const bytesPerSecond = built.format ? bytesPerSample(built.format) * built.format.sampleRate : 0;
-  return { prompt: { chars: text.length, spec: built.spec }, bytesPerSecond };
+/** Whether requests carry markup: only the gRPC endpoint takes it. */
+export function sendsMarkup(): boolean {
+  return useRequest.getState().transport === "grpc";
 }
 
-/** The texts a step may say. */
-export function textsOf(step: Step, language: string): string[] {
-  return step.random ? [...usePresets.getState().saved, ...builtInPresets(language)] : [step.text.trim()];
+/** The request the current settings make for `text`, with the bytes a second of its audio takes. */
+function prompt(text: string): { prompt: CallPrompt; bytesPerSecond: number } {
+  const built = buildRun(text);
+  if (built.format && !isLinear(built.format)) throw new SettingsError("output_format", "Calls need a PCM or WAV format, to tell how long the audio is.");
+  const bytesPerSecond = built.format ? bytesPerSample(built.format) * built.format.sampleRate : 0;
+  return { prompt: { chars: spoken(text), spec: built.spec }, bytesPerSecond };
+}
+
+/** How many characters of `text` are said. */
+function spoken(text: string): number {
+  return (sendsMarkup() ? stripTags(text) : text).trim().length;
+}
+
+/** The texts a step may send to the current endpoint. */
+export function textsOf(step: Step, language: string, context: LintContext): string[] {
+  const markup = sendsMarkup();
+  if (!step.random) return [markup ? step.ssml : step.plain];
+  const saved = usePresets.getState().saved.map((text) => (markup ? spokenDocument(text) : text));
+  return [...saved, ...usablePresets(language, markup, context).map((preset) => presetText(preset, markup))];
 }
 
 /** Characters a second of speech takes, to guess the load before any audio exists. */
 const CHARS_PER_SECOND = 14;
 
 /** The requests a second the settings should make once every call is under way. */
-export function expectedRate(settings: CallSettings, language: string): number {
+export function expectedRate(settings: CallSettings, language: string, context: LintContext): number {
   const steps = settings.script.flatMap((step) => Array.from({ length: step.times }, () => step));
-  const chars = steps.map((step) => textsOf(step, language)).map((texts) => texts.reduce((sum, text) => sum + text.length, 0) / texts.length);
+  const chars = steps.map((step) => textsOf(step, language, context)).map((texts) => texts.reduce((sum, text) => sum + spoken(text), 0) / texts.length);
   const gap = chars.reduce((sum, count) => sum + count, 0) / steps.length / CHARS_PER_SECOND / (1 - settings.callerShare / 100);
   return settings.calls / gap;
 }
 
 export const useCalls = create<CallsState>((set, get) => ({
-  settings: load("call-plan", DEFAULTS),
+  settings: load("call-script", DEFAULTS),
   running: false,
   labels: [],
   samples: [],
@@ -104,19 +124,19 @@ export const useCalls = create<CallsState>((set, get) => ({
 
   change: (change) => {
     const settings = { ...get().settings, ...change };
-    save("call-plan", settings);
+    save("call-script", settings);
     set({ settings });
   },
 
-  start: () => {
+  start: (context) => {
     const { settings } = get();
     const { model, catalog } = useConnection.getState();
     const language = catalog.models.find((candidate) => candidate.id === model)?.defaultLanguage ?? "";
     const steps = settings.script.flatMap((step) => Array.from({ length: step.times }, () => step));
-    const blank = steps.find((step) => !step.random && !step.text.trim());
+    const blank = steps.find((step) => !step.random && spoken(textsOf(step, language, context)[0]) === 0);
     if (blank) return toast("bad", `${blank.label} has no text.`);
     try {
-      const built = steps.map((step) => textsOf(step, language).map((text) => prompt(text, language)));
+      const built = steps.map((step) => textsOf(step, language, context).map(prompt));
       if (built.length === 0) return;
       pending.length = 0;
       lines = Array.from({ length: settings.calls }, () => ({ step: null, last: null }));
