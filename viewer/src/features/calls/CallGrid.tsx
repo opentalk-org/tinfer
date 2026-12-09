@@ -13,6 +13,8 @@ const Grid = styled.div`
 
 const Box = styled.div<{ $tone: Tone; $busy: boolean }>`
   display: flex;
+  flex: 1;
+  min-width: 0;
   flex-direction: column;
   gap: 1px;
   height: 42px;
@@ -58,7 +60,7 @@ export function CallGrid({ lines, labels }: { lines: Line[]; labels: string[] })
           </Detail>
         );
         return (
-          <Tooltip key={call} content={detail}>
+          <Tooltip key={call} block content={detail}>
             <Box $tone={tone} $busy={line.step !== null}>
               {call + 1}
               <b>{text}</b>

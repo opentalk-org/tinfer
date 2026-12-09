@@ -62,6 +62,15 @@ const Table = styled.table`
   tbody tr { border-top: 1px solid ${({ theme }) => theme.line}; }
 `;
 
+const Failure = styled.div`
+  padding: ${({ theme }) => theme.space(2)} ${({ theme }) => theme.space(3)};
+  border-top: 1px solid ${({ theme }) => theme.line};
+  font-size: ${({ theme }) => theme.size.sm};
+  color: ${({ theme }) => theme.bad};
+  user-select: text;
+  overflow-wrap: anywhere;
+`;
+
 const ms = (value: number | null) => (value === null ? "—" : value.toFixed(0));
 
 function StepRow({ label, of }: { label: string; of: Summary }) {
@@ -84,6 +93,11 @@ export function CallsView() {
   const steps = useMemo(() => labels.map((label, step) => ({ label, of: summary(samples.filter((sample) => sample.step === step)) })), [samples, labels]);
   const latency: Series[] = [["p95", theme.series[1], (bucket) => bucket.p95], ["p50", theme.series[0], (bucket) => bucket.p50]];
   const rate: Series[] = [["Requests", theme.series[0], (bucket) => bucket.rate]];
+  const failures = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const sample of samples) if (sample.error !== null) counts.set(sample.error, (counts.get(sample.error) ?? 0) + 1);
+    return [...counts.entries()].sort((left, right) => right[1] - left[1]);
+  }, [samples]);
   const elapsed = ((endedAt ?? performance.now()) - startedAt) / 1000;
   const tiles: [string, string, ("bad" | "warn")?][] = [
     ["Requests", String(all.requests)],
@@ -139,6 +153,9 @@ export function CallsView() {
               {steps.map((step, index) => <StepRow key={index} label={`${index + 1}. ${step.label}`} of={step.of} />)}
             </tbody>
           </Table>
+          {failures.map(([message, count]) => (
+            <Failure key={message}><Mono>{count} ×</Mono> {message}</Failure>
+          ))}
         </Scroll>
       </Pane>
     </Page>
