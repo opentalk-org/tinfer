@@ -25,6 +25,7 @@ build-backend = "setuptools.build_meta"
 [project.scripts]
 tinfer-codeclm-export = "codeclm_conversion.export:main"
 tinfer-codeclm-import-voice = "codeclm_conversion.import_voice:main"
+tinfer-codeclm-voice = "codeclm_conversion.voice_tool:main"
 tinfer-codeclm-reference = "codeclm_conversion.reference:main"
 tinfer-convert-voices = "styletts2_conversion.convert_voices:main"
 tinfer-export-native = "styletts2_conversion.native_export:main"

@@ -34,7 +34,17 @@ The server makes a voice by running the model's `voice_tool`, a command given as
 the model's configuration. It is run as `voice_tool... --audio FILE --output FILE`, with
 `--text TEXT` when the request has a transcript, and must write the voice file. Whatever
 encoder it loads is gone with the process, so making voices holds no device memory between
-uploads. Without `voice_tool` a model's voices cannot be added to. For StyleTTS2:
+uploads. Without `voice_tool` a model's voices cannot be added to.
+
+Both tools are in `tools/model_conversion`. The codeclm tool needs the source checkpoint,
+which holds the codec's encoder, and the transcript of the recording (`?text=`):
+
+```yaml
+voice_tool: [uv, run, --project, tools/model_conversion, tinfer-codeclm-voice,
+             model.safetensors, tokenizer.json]
+```
+
+For StyleTTS2, which needs no transcript:
 
 ```yaml
 voice_tool: [uv, run, --project, tools/model_conversion, tinfer-styletts2-voice,
