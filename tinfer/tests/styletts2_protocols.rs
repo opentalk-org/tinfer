@@ -124,7 +124,7 @@ async fn websocket_and_grpc_stream_real_speech() {
         annotations: vec!["word".into()],
         ..Default::default()
     };
-    let ssml = format!("{OPEN}<p>Hello from gRPC.</p><break time=\"200ms\"/><p>Words carry their timings.</p></speak>");
+    let ssml = format!("{OPEN}Hello from gRPC.<break time=\"200ms\"/>Words carry their timings.</speak>");
     let result = client.synthesize(pb::Request { config: Some(config.clone()), ssml: ssml.clone() }).await.unwrap().into_inner();
     let Some(pb::result::AudioOutput::Audio(audio)) = result.audio_output else { panic!("expected byte audio") };
     let words = result.annotations.unwrap().items.into_iter().filter(|item| item.kind == "word").collect::<Vec<_>>();

@@ -55,8 +55,6 @@ pub(super) fn element(name: &str, mut attributes: Attributes, id: Option<String>
     let language = |attributes: &mut Attributes| attributes.parse("xml:lang", values::language, "a BCP-47 tag or und");
     let element = match name {
         "speak" => Element::Scope(Scope::Speak { language: language(&mut attributes)? }),
-        "p" => Element::Scope(Scope::Paragraph),
-        "s" => Element::Scope(Scope::Sentence),
         "voice" => Element::Scope(Scope::Voice {
             name: required(attributes.nonempty("name")?, "name", offset)?,
             stability: attributes.parse("stability", values::fraction, "a number in [0, 1]")?,

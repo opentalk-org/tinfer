@@ -81,6 +81,6 @@ not report event positions.
 
 ## Frontend-only rules
 
-Protocol structure stays in its frontend: SSML `speak`, `p`, `s`, `turn` (a voice change
+Protocol structure stays in its frontend: SSML `speak`, `turn` (a voice change
 with a speaker), voice alias resolution, and the rule that `voice` inside `turn` needs
 explicit support.

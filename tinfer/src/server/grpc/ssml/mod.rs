@@ -121,7 +121,6 @@ impl Parser {
             _ if self.root == Root::Before => Some("flush before the root element opens"),
             _ if !self.pending.is_empty() => Some("flush inside incomplete markup"),
             _ if self.atomic() => Some("flush inside an element that renders only once complete"),
-            _ if matches!(self.stack.last().map(|frame| &frame.kind), Some(Kind::Empty(_))) => Some("flush inside an empty element"),
             _ => None,
         };
         match unsafe_position {
@@ -169,9 +168,6 @@ impl Parser {
                 false => Err(SsmlError::new(Code::InvalidArgument, offset, "text outside the root element")),
             };
         }
-        if matches!(self.stack.last().map(|frame| &frame.kind), Some(Kind::Empty(_))) {
-            return Err(SsmlError::new(Code::InvalidArgument, offset, "empty elements cannot contain text"));
-        }
         self.rendering |= !whitespace;
         self.pending_separator |= !whitespace;
         self.emit(Item::Text(decoded));
@@ -189,7 +185,7 @@ impl Parser {
         }
     }
 
-    /// Paragraphs, sentences and turns are separate prosodic units even when the document
+    /// Turns are separate prosodic units even when the document
     /// puts no whitespace between them.
     fn boundary(&mut self) {
         if std::mem::take(&mut self.pending_separator) {

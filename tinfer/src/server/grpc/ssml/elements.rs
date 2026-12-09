@@ -6,23 +6,15 @@ use super::profile::{Item, Scope};
 use super::{Code, Parser, Root, SsmlError, values};
 use crate::markup::{Control, Event, Prosody};
 
-/// Which structural elements may appear inside an open element.
-#[derive(Clone, Copy, Debug, Default)]
-pub(super) struct Blocks {
-    pub paragraph: bool,
-    pub sentence: bool,
-    pub turn: bool,
-}
-
 /// What an open element allows inside it and what its end tag produces.
 pub(super) enum Kind {
     Speak,
-    /// Paragraphs, sentences and turns, whose edges separate prosodic units.
+    /// A turn, whose edges separate prosodic units.
     Block,
     Scope,
     /// Character data only.
     Text,
-    /// No content; the event is emitted at the end tag.
+    /// No content: the event is emitted at its tag, which nothing closes.
     Empty(Event),
 }
 
@@ -31,7 +23,8 @@ pub(super) struct Frame {
     /// The tag name as written, which its end tag must repeat.
     pub name: String,
     pub start: usize,
-    pub blocks: Blocks,
+    /// Whether a turn may open directly inside.
+    pub turns: bool,
     /// Nothing inside renders before this element closes.
     pub atomic: bool,
     /// Inside a duration-controlled prosody subtree.
@@ -43,14 +36,14 @@ impl Parser {
         let offset = source.start;
         let mut attributes = Attributes(attributes);
         match self.stack.last().map(|frame| &frame.kind) {
-            Some(Kind::Empty(_)) => return Err(SsmlError::new(Code::InvalidArgument, offset, "empty elements cannot contain elements")),
             Some(Kind::Text) => return Err(SsmlError::new(Code::InvalidArgument, offset, "this element accepts character data only")),
             _ => {}
         }
         let id = self.id(attributes.take("xml:id"))?;
         let element = element(name, attributes, id, offset)?;
-        let frame = self.contain(element, name, source.clone(), empty)?;
-        match empty {
+        let frame = self.contain(element, name, source.clone())?;
+        // An element without content is complete at its tag, with or without the slash.
+        match empty || matches!(frame.kind, Kind::Empty(_)) {
             true => self.close(frame, source.end..source.end),
             false => self.stack.push(frame),
         }
@@ -58,19 +51,19 @@ impl Parser {
     }
 
     /// Checks where the element may appear and opens it.
-    fn contain(&mut self, element: Element, name: &str, source: Range<usize>, empty: bool) -> Result<Frame, SsmlError> {
+    fn contain(&mut self, element: Element, name: &str, source: Range<usize>) -> Result<Frame, SsmlError> {
         let invalid = |message: &str| Err(SsmlError::new(Code::InvalidArgument, source.start, message));
         let parent = self.stack.last();
-        let inherited = parent.map_or(Blocks::default(), |frame| frame.blocks);
+        let inherited = parent.is_some_and(|frame| frame.turns);
         let timed = parent.is_some_and(|frame| frame.timed);
         let start = source.start;
-        let mut frame = Frame { kind: Kind::Scope, name: name.to_owned(), start, blocks: Blocks::default(), atomic: false, timed };
+        let mut frame = Frame { kind: Kind::Scope, name: name.to_owned(), start, turns: false, atomic: false, timed };
         let scope = match element {
             Element::Scope(Scope::Speak { .. }) if self.root != Root::Before => return invalid("one speak root per document"),
             Element::Scope(scope @ Scope::Speak { .. }) => {
                 self.root = Root::Open;
                 frame.kind = Kind::Speak;
-                frame.blocks = Blocks { paragraph: true, sentence: true, turn: true };
+                frame.turns = true;
                 self.emit(Item::Open { scope, source });
                 return Ok(frame);
             }
@@ -93,13 +86,8 @@ impl Parser {
         };
         self.rendering = true;
         match &scope {
-            Scope::Paragraph | Scope::Sentence if empty => return invalid("p and s must wrap content"),
-            Scope::Paragraph if !inherited.paragraph => return invalid("p is not allowed here"),
-            Scope::Sentence if !inherited.sentence => return invalid("s is not allowed here"),
-            Scope::Turn { .. } if !inherited.turn => return invalid("turn is not allowed here"),
-            Scope::Paragraph => frame.blocks.sentence = true,
-            Scope::Turn { .. } => (frame.blocks.paragraph, frame.blocks.sentence) = (true, true),
-            Scope::Voice { .. } | Scope::Control(Control::Style(_) | Control::Normalize(_)) => frame.blocks = inherited,
+            Scope::Turn { .. } if !inherited => return invalid("turn is not allowed here"),
+            Scope::Voice { .. } | Scope::Control(Control::Style(_) | Control::Normalize(_)) => frame.turns = inherited,
             Scope::Control(Control::Lookup(lexicon)) if !self.lexicons.contains(lexicon) => {
                 return invalid("lookup ref must name an earlier lexicon");
             }
@@ -112,7 +100,7 @@ impl Parser {
             }
             _ => {}
         }
-        if matches!(scope, Scope::Paragraph | Scope::Sentence | Scope::Turn { .. }) {
+        if matches!(scope, Scope::Turn { .. }) {
             frame.kind = Kind::Block;
             self.boundary();
         }

@@ -31,8 +31,6 @@ pub enum Scope {
     Speak {
         language: Option<Language>,
     },
-    Paragraph,
-    Sentence,
     /// A dialogue turn by a `Config.speakers` alias.
     Turn {
         speaker: String,

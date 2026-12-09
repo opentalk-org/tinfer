@@ -11,12 +11,10 @@ use crate::{AlignmentType, AsyncEngine, ModelInfo};
 pub(super) const PROVIDER: &str = "tinfer/";
 
 /// Features of the protocol frontend itself; rendering features come from the model's `Resolution`.
-const FRONTEND: [&str; 12] = [
+const FRONTEND: [&str; 10] = [
     "stream.input",
     "stream.flush",
     "ssml.speak",
-    "ssml.p",
-    "ssml.s",
     "tts.turn",
     "voice.id",
     "annotation.word",

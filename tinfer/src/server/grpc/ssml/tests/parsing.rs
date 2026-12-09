@@ -20,7 +20,7 @@ fn text_maps_to_its_original_bytes() {
 #[test]
 fn every_split_point_parses_like_the_whole_document() {
     let source = document(
-        "<!-- note -->\r\n<p><s>Dzień &#x105; dobry.</s><s>Again</s></p><voice name=\"alice\">Hi <lang xml:lang=\"pl\">cześć</lang> \
+        "<!-- note -->\r\nDzień &#x105; dobry. Again <voice name=\"alice\">Hi <lang xml:lang=\"pl\">cześć</lang> \
          <break time=\"250ms\"/><mark name=\"m1\"/>there <sub alias=\"one dollar\">$1</sub></voice>",
     );
     let whole = assert_split_invariant(&source);
@@ -62,8 +62,8 @@ fn unsafe_flush_points_fail_immediately() {
     parser.push("p; <voice na").unwrap();
     assert_eq!(parser.check_flush().unwrap_err().code, Code::FailedPrecondition);
     parser.push("me=\"b\"><break time=\"1s\">").unwrap();
-    assert_eq!(parser.check_flush().unwrap_err().code, Code::FailedPrecondition);
-    parser.push("</break><prosody duration=\"2s\">Timed <emphasis>").unwrap();
+    parser.check_flush().unwrap();
+    parser.push("<prosody duration=\"2s\">Timed <emphasis>").unwrap();
     assert_eq!(parser.check_flush().unwrap_err().code, Code::FailedPrecondition);
     parser.push("text</emphasis></prosody>").unwrap();
     parser.check_flush().unwrap();
@@ -75,8 +75,8 @@ fn malformed_documents_are_invalid() {
         document("<blink>x</blink>"),
         document("<break time=\"1s\">x</break>"),
         document("<mark name=\"a\"/><mark name=\"a\"/>"),
-        document("<p/>"),
-        document("<s><p>x</p></s>"),
+        document("<p>x</p>"),
+        document("<s>x</s>"),
         document("<voice>x</voice>"),
         document("&nbsp;"),
         document("x</voice>"),
@@ -100,6 +100,15 @@ fn the_root_needs_no_attributes() {
 }
 
 #[test]
+fn an_element_without_content_needs_no_slash() {
+    let slashed = parse(&[&document("a<break time=\"1s\"/>b<mark name=\"m\"/>")]).unwrap();
+    let bare = parse(&[&document("a<break time=\"1s\">b<mark name=\"m\">")]).unwrap();
+    let events = |items: &[Item]| items.iter().filter_map(|item| if let Item::Event { event, .. } = item { Some(event.clone()) } else { None }).collect::<Vec<_>>();
+    assert_eq!(events(&bare), events(&slashed));
+    assert_eq!(events(&bare).len(), 2);
+}
+
+#[test]
 fn limits_fail_as_resource_exhausted() {
     let mut parser = Parser::new(Limits { xml_bytes: 100, ..LIMITS });
     parser.push(OPEN).unwrap();
@@ -112,8 +121,8 @@ fn limits_fail_as_resource_exhausted() {
 
 #[test]
 fn separators_keep_blocks_apart_without_source_bytes() {
-    let items = Parser::new(LIMITS).push(&document("<s>One.</s><s>Two.</s><turn speaker=\"a\">Three.</turn>Four.")).unwrap();
+    let items = Parser::new(LIMITS).push(&document("<turn speaker=\"a\">One.</turn><turn speaker=\"b\">Two.</turn>Three.")).unwrap();
 
-    assert_eq!(texts(&items), "One. Two. Three. Four.");
+    assert_eq!(texts(&items), "One. Two. Three.");
     assert!(items.contains(&Item::Text(Decoded { text: " ".into(), spans: Vec::new() })));
 }

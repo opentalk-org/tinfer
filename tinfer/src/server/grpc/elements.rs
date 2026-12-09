@@ -105,8 +105,6 @@ fn all(setup: &Setup) -> Vec<Element> {
     ];
     vec![
         element("speak", "ssml.speak", &[], "mixed", vec![optional(XML_LANG, language(setup))]),
-        element("p", "ssml.p", &[], "mixed", vec![]),
-        element("s", "ssml.s", &[], "mixed", vec![]),
         element("voice", "ssml.voice", &[Feature::Voice], "mixed", vec![
             required("name", listed(voices)),
             gated("stability", fraction(), Feature::Stability),

@@ -31,7 +31,7 @@ async fn unary_returns_audio_and_annotations_mapped_to_the_document() {
 #[tokio::test]
 async fn server_stream_orders_ready_audio_breaks_and_end() {
     let mut server = Server::start().await;
-    let ssml = document("<p>One.</p><break time=\"100ms\"/><p>Two.</p>");
+    let ssml = document("One.<break time=\"100ms\"/>Two.");
     let config = pb::Config { annotations: vec!["break".into()], ..config() };
 
     let mut output = server.client.synthesize_stream(pb::Request { config: Some(config), ssml: ssml.clone() }).await.unwrap().into_inner();

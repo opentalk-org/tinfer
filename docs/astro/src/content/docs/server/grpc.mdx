@@ -36,6 +36,11 @@ version: an `xmlns` declaration, a `version` or a prefixed name such as `tts:sty
 `INVALID_ARGUMENT`. `xml:lang` on `speak` is optional; without it the document is in the
 model's default language. `xml:lang` and `xml:id` keep their standard names.
 
+An element without content is complete at its tag, so the closing slash is optional:
+`<break time="400ms">`, `<mark name="here">`, `<do kind="laughter">` and
+`<pause min="1s" max="2s">` read the same as with `/>`. A closing tag for one of them fails
+`INVALID_ARGUMENT`.
+
 The parser checks the whole revision 1 profile: every element, attribute value grammar
 (times, percentages, semitones, decibels, fractions, language tags, `xml:id`, asset and
 lexicon URIs, normalizer profiles, time zones, dates, strict JSON for `options`),
@@ -45,7 +50,7 @@ element this server does not render fails `UNIMPLEMENTED` at its start tag, nami
 
 | Rendered | Behavior |
 | --- | --- |
-| `speak`, `p`, `s` | Blocks are separate prosodic units; whitespace between them is not spoken. `speak xml:lang` sets the document's language |
+| `speak` | The root. `speak xml:lang` sets the document's language |
 | `voice name` | A `Config.speakers` alias or `tinfer/<voice id>` |
 | `lang xml:lang` | Matched case-insensitively; a model language without a region (`pl`) serves every region of it (`pl-PL`) |
 | `style name` | For models that list styles: a name from the model's list, with an optional `strength`; `prompt`, `preset` and `reference` fail `UNIMPLEMENTED` |
@@ -82,7 +87,7 @@ offset where they were detected.
 
 The first event is `config` with sequence 1; every later event increments the sequence.
 `ssml_chunk` may split tags and entities anywhere. `flush` is rejected with
-`FAILED_PRECONDITION` before the root opens, inside incomplete markup, inside an empty element,
+`FAILED_PRECONDITION` before the root opens, inside incomplete markup,
 or inside an atomic region (`sub`, `say-as`, `phoneme`, `native`, or a `prosody duration` subtree);
 it is acknowledged with `flushed` after the audio before it. `finish` or client half-close requires
 a closed document. `cancel` ends with `End(cancelled=true)`. `update` and `clear_pending` fail

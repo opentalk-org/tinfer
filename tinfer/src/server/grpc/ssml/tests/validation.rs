@@ -3,7 +3,7 @@
 use super::super::Code;
 use super::{OPEN, document, parse};
 
-const VALID: [&str; 28] = [
+const VALID: [&str; 27] = [
     "<prosody rate=\"80%\" pitch=\"-2st\" volume=\"-6dB\">x</prosody>",
     "<prosody rate=\"default\" pitch=\"+1.5st\" volume=\"silent\">x</prosody>",
     "<prosody duration=\"2s\" tolerance=\"0ms\">x <break time=\"1s\"/></prosody>",
@@ -23,10 +23,9 @@ const VALID: [&str; 28] = [
     "<pause min=\"300ms\" max=\"0.5s\"/><pause min=\"1s\" max=\"1s\"/>",
     "<options schema=\"urn:speech:provider:vocu:1\" value='{\"a\":[1,2.5,{\"b\":null}],\"c\":-9007199254740991}'>x</options>",
     "<native dialect=\"provider/dialect@1\">&lt;tag&gt;</native>",
-    "<turn speaker=\"alice\"><p><s>x</s></p><voice name=\"b\">y</voice></turn>",
-    "<voice name=\"a\"><p>x</p><turn speaker=\"b\">y</turn></voice>",
-    "<p><style name=\"calm\"><s>x</s></style></p>",
-    "<s xml:id=\"first\">x</s><p xml:id=\"_p.2-b\">y</p>",
+    "<turn speaker=\"alice\">x<voice name=\"b\">y</voice></turn>",
+    "<voice name=\"a\">x<turn speaker=\"b\">y</turn></voice>",
+    "<style name=\"calm\">x</style>",
     "<lookup ref=\"names\">x</lookup>",
     "<mark name=\"a\"/><mark name=\"b\"/>",
     "<prosody duration=\"1s\"><prosody pitch=\"+1st\">x</prosody></prosody>",
@@ -34,7 +33,7 @@ const VALID: [&str; 28] = [
     "<voice name=\"a\"/>",
 ];
 
-const INVALID: [&str; 52] = [
+const INVALID: [&str; 51] = [
     "<prosody rate=\"fast\">x</prosody>",
     "<prosody rate=\"0%\">x</prosody>",
     "<prosody rate=\"-10%\">x</prosody>",
@@ -63,7 +62,7 @@ const INVALID: [&str; 52] = [
     "<voice name=\"a\" gender=\"female\">x</voice>",
     "<lang xml:lang=\"e\">x</lang>",
     "<lang>x</lang>",
-    "<p xml:lang=\"en\">x</p>",
+    "<p xml:lang=\"en\">x",
     "<style>x</style>",
     "<style name=\"sad\" strength=\"1.5\">x</style>",
     "<style reference=\"file:/a.wav\">x</style>",
@@ -82,10 +81,9 @@ const INVALID: [&str; 52] = [
     "<options schema=\"urn:x\" value='[1]'>x</options>",
     "<options schema=\"urn:x\" value='{\"a\":1e400}'>x</options>",
     "<turn speaker=\"a\"><voice name=\"b\"><turn speaker=\"c\">x</turn></voice></turn>",
-    "<p><lang xml:lang=\"pl\"><s>x</s></lang></p>",
-    "<s><turn speaker=\"a\">x</turn></s>",
+    "<lang xml:lang=\"pl\"><turn speaker=\"a\">x</turn></lang>",
     "<lookup ref=\"missing\">x</lookup>",
-    "<s xml:id=\"1st\">x</s>",
+    "<voice name=\"a\" xml:id=\"1st\">x</voice>",
     "<style xmlns:tts=\"urn:speech:tts:1\" name=\"x\">x</style>",
 ];
 
@@ -110,7 +108,7 @@ fn invalid_values_and_nesting_are_rejected_where_they_occur() {
 
 #[test]
 fn lexicons_precede_renderable_content_at_the_root() {
-    for body in [format!("x{LEXICON}"), format!("<p>{LEXICON}x</p>"), format!("<break time=\"1s\"/>{LEXICON}")] {
+    for body in [format!("x{LEXICON}"), format!("<turn speaker=\"a\">{LEXICON}x</turn>"), format!("<break time=\"1s\"/>{LEXICON}")] {
         assert_eq!(parse(&[&document(&body)]).unwrap_err().code, Code::InvalidArgument, "{body}");
     }
     parse(&[&document(&format!("\n  {LEXICON}<!-- c -->{LEXICON}"))]).unwrap_err();
