@@ -66,12 +66,14 @@ export async function catalog(endpoints: Endpoints): Promise<Catalog> {
   };
 }
 
+/** Calls the admin port; a `Uint8Array` body goes as it is, anything else as JSON. */
 async function admin<T>(endpoints: Endpoints, path: string, method: string, body?: unknown): Promise<AdminResult<T>> {
   try {
+    const raw = body instanceof Uint8Array;
     const response = await fetch(`${httpBase(endpoints, endpoints.adminPort)}${path}`, {
       method,
-      headers: body === undefined ? undefined : { "content-type": "application/json" },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      headers: body === undefined ? undefined : { "content-type": raw ? "application/octet-stream" : "application/json" },
+      body: body === undefined ? undefined : raw ? Buffer.from(body) : JSON.stringify(body),
     });
     const text = await response.text();
     if (!response.ok) return { ok: false, status: response.status, error: failure(text) };
@@ -104,4 +106,13 @@ export function reloadModel(endpoints: Endpoints, config: ModelConfig, drainMs: 
 
 export function unloadModel(endpoints: Endpoints, id: string, drainMs: number): Promise<AdminResult<null>> {
   return admin(endpoints, `/admin/models/${encodeURIComponent(id)}?drain_timeout_ms=${drainMs}`, "DELETE");
+}
+
+export function addVoice(endpoints: Endpoints, model: string, voice: string, text: string, audio: Uint8Array): Promise<AdminResult<null>> {
+  const query = text ? `?text=${encodeURIComponent(text)}` : "";
+  return admin(endpoints, `/admin/models/${encodeURIComponent(model)}/voices/${encodeURIComponent(voice)}${query}`, "POST", audio);
+}
+
+export function removeVoice(endpoints: Endpoints, model: string, voice: string): Promise<AdminResult<null>> {
+  return admin(endpoints, `/admin/models/${encodeURIComponent(model)}/voices/${encodeURIComponent(voice)}`, "DELETE");
 }

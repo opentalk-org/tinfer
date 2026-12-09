@@ -60,6 +60,8 @@ export interface ModelConfig {
   max_batch: number;
   max_streams: number;
   settings: JsonObject;
+  /** The command that makes a voice file from a recording; empty when voices cannot be added. */
+  voice_tool: string[];
 }
 
 export interface Instance {
@@ -246,6 +248,8 @@ export interface Bridge {
   loadModel(endpoints: Endpoints, config: ModelConfig): Promise<AdminResult<Instance[]>>;
   reloadModel(endpoints: Endpoints, config: ModelConfig, drainMs: number): Promise<AdminResult<Instance[]>>;
   unloadModel(endpoints: Endpoints, id: string, drainMs: number): Promise<AdminResult<null>>;
+  addVoice(endpoints: Endpoints, model: string, voice: string, text: string, audio: Uint8Array): Promise<AdminResult<null>>;
+  removeVoice(endpoints: Endpoints, model: string, voice: string): Promise<AdminResult<null>>;
   startRun(spec: RunSpec): Promise<number>;
   cancelRun(runId: number): Promise<void>;
   onRunEvent(listener: (message: RunMessage) => void): () => void;

@@ -7,7 +7,7 @@ import type { CallPlan, RunSpec } from "../shared/protocol";
 import { Calls } from "./calls";
 import { capabilities, runGrpc } from "./grpc-run";
 import { runHttp } from "./http-run";
-import { catalog, instances, loadModel, probe, reloadModel, unloadModel } from "./rest";
+import { catalog, instances, loadModel, probe, reloadModel, unloadModel, addVoice, removeVoice } from "./rest";
 import { Run } from "./runs";
 import { runSocket } from "./ws-run";
 
@@ -52,6 +52,8 @@ function register(): void {
   ipcMain.handle("loadModel", (_event, endpoints, config) => loadModel(endpoints, config));
   ipcMain.handle("reloadModel", (_event, endpoints, config, drainMs) => reloadModel(endpoints, config, drainMs));
   ipcMain.handle("unloadModel", (_event, endpoints, id, drainMs) => unloadModel(endpoints, id, drainMs));
+  ipcMain.handle("addVoice", (_event, endpoints, model, voice, text, audio) => addVoice(endpoints, model, voice, text, audio));
+  ipcMain.handle("removeVoice", (_event, endpoints, model, voice) => removeVoice(endpoints, model, voice));
   ipcMain.handle("startRun", startRun);
   ipcMain.handle("cancelRun", (_event, runId: number) => runs.get(runId)?.cancel());
   ipcMain.handle("startCalls", startCalls);
