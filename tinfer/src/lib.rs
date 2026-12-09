@@ -7,6 +7,7 @@ pub mod markup;
 mod models;
 pub mod server;
 mod text;
+mod trace;
 mod types;
 
 pub use config::{AdminSettings, Config, Device, EngineSettings, GrpcSettings, ModelConfig, SynthesisSettings, WebSettings};

@@ -77,7 +77,7 @@ impl pb::speech_service_server::SpeechService for Speech {
             let _ = stream.close().await;
             return Err(error);
         }
-        let (output, events) = output(self.settings.max_output_bytes);
+        let (output, events) = output(self.settings.max_output_bytes, stream.id());
         let _ = output.send(Event::Ready(ready));
         let (_, control) = mpsc::unbounded_channel();
         tokio::spawn(pump(stream, writer, control, output, admission));
@@ -97,7 +97,7 @@ impl pb::speech_service_server::SpeechService for Speech {
             _ => return Err(Status::invalid_argument("the first input event must be config with sequence 1")),
         };
         let Utterance { stream, feeder, writer, ready, admission } = self.open(config, false).await?;
-        let (output, events) = output(self.settings.max_output_bytes);
+        let (output, events) = output(self.settings.max_output_bytes, stream.id());
         let _ = output.send(Event::Ready(ready));
         let (control_tx, control_rx) = mpsc::unbounded_channel();
         tokio::spawn(pump(stream, writer, control_rx, output, admission));

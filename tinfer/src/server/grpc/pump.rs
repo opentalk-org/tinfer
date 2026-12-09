@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::time::Instant;
 
 use prost::Message;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
@@ -13,6 +14,7 @@ use super::pb::output_event::Event;
 use super::status;
 use crate::AsyncStream;
 use crate::server::health::Admission;
+use crate::trace::stamp;
 
 /// Requests from the input side to the output side, which owns the terminal event.
 pub(super) enum Control {
@@ -29,10 +31,41 @@ pub(super) struct Output {
     budget: Arc<Semaphore>,
 }
 
-pub(super) fn output(max_bytes: usize) -> (Output, impl Stream<Item = Result<pb::OutputEvent, Status>>) {
+/// When the transport took a stream's audio, logged when the response is dropped. Beside the
+/// engine's line for the stream it tells a slow client or network from a slow server.
+struct Sent {
+    stream: u64,
+    opened: Instant,
+    first_audio: Option<Instant>,
+    last: Instant,
+    bytes: usize,
+}
+
+impl Sent {
+    fn note(&mut self, event: &Result<pb::OutputEvent, Status>) {
+        self.last = Instant::now();
+        if let Ok(pb::OutputEvent { event: Some(Event::Audio(audio)) }) = event {
+            self.first_audio.get_or_insert(self.last);
+            self.bytes += audio.encoded_len();
+        }
+    }
+}
+
+impl Drop for Sent {
+    fn drop(&mut self) {
+        let first = self.first_audio.map_or("-".to_owned(), |at| at.duration_since(self.opened).as_millis().to_string());
+        let last = self.last.duration_since(self.opened).as_millis();
+        eprintln!("{} grpc stream={} first_audio_sent_ms={first} last_sent_ms={last} audio_bytes={}", stamp(), self.stream, self.bytes);
+    }
+}
+
+/// The response queue of engine stream `stream` and the events the transport takes from it.
+pub(super) fn output(max_bytes: usize, stream: u64) -> (Output, impl Stream<Item = Result<pb::OutputEvent, Status>>) {
     let (tx, rx) = mpsc::unbounded_channel::<Queued>();
-    let stream = UnboundedReceiverStream::new(rx).map(|(event, permit)| {
+    let mut sent = Sent { stream, opened: Instant::now(), first_audio: None, last: Instant::now(), bytes: 0 };
+    let stream = UnboundedReceiverStream::new(rx).map(move |(event, permit)| {
         drop(permit);
+        sent.note(&event);
         event
     });
     (Output { tx, budget: Arc::new(Semaphore::new(max_bytes)) }, stream)

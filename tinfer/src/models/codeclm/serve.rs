@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
+use std::time::Instant;
 
 use super::admit::FILL_ROWS;
 use super::align::Head;
@@ -17,6 +18,7 @@ use super::tokens::Frame;
 use super::voices::{VOICE_ROWS, VOICE_TABLES, Voices};
 use crate::Result;
 use crate::gpu::{Context, Event, Gpu, Pinned};
+use crate::trace::Pulse;
 
 /// Decode steps of a turn when no listener waits for a first chunk; one step when one does.
 pub(super) const CHECK: usize = 4;
@@ -62,6 +64,7 @@ pub(super) struct Serve {
     /// Where turns copy the slots, by turn parity: one is read while the next is written.
     snapshots: [Pinned<Slot>; 2],
     spare_middles: Vec<Pinned<f32>>,
+    pulse: Pulse,
 }
 
 impl Serve {
@@ -102,6 +105,7 @@ impl Serve {
             index: 0,
             previous: None,
             spare_middles: Vec::new(),
+            pulse: Pulse::new("codeclm"),
         })
     }
 
@@ -112,7 +116,11 @@ impl Serve {
             let mut idle = true;
             while let Some(commands) = self.shared.commands(idle) {
                 self.receive(commands);
+                let started = Instant::now();
                 idle = !self.turn()?;
+                if !idle {
+                    self.pulse.turn(started.elapsed(), self.takes.len(), self.waiting.len());
+                }
             }
             Ok(())
         });

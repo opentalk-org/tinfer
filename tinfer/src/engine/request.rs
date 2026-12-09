@@ -2,7 +2,6 @@ use std::collections::VecDeque;
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
-use crossbeam_channel::Sender;
 
 use super::engine::Delivery;
 use super::input::{Opened, Timed};
@@ -14,6 +13,7 @@ use super::units::Marks;
 use crate::markup::Resolution;
 use crate::models::{Scope, StepInput, TextInput, Unit};
 use crate::text::{Chunker, Input, PreparedChunk};
+use crate::trace::Outlet;
 use crate::{Result, StreamParams};
 
 /// A unit handed to the model and not yet finished.
@@ -79,7 +79,7 @@ pub(crate) struct Request {
     pub start_time: Option<Instant>,
     pub collected_time: Duration,
     pub chunker: Chunker,
-    pub output: Sender<Delivery>,
+    pub output: Outlet,
 }
 
 impl Request {
@@ -91,7 +91,7 @@ impl Request {
         scope: Scope,
         sample_rate: u32,
         params: StreamParams,
-        output: Sender<Delivery>,
+        output: Outlet,
     ) -> Result<Self> {
         Ok(Self {
             id,

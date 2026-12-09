@@ -181,6 +181,11 @@ impl Engine {
 }
 
 impl Stream {
+    /// The number the request log knows the stream by.
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
     pub fn add_text(&self, text: &str) -> Result<()> {
         self.push(vec![Input::Text(text.into())])
     }

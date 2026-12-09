@@ -88,6 +88,10 @@ impl AsyncStream {
         self.call(move |stream| stream.add_text(&text)).await
     }
 
+    pub fn id(&self) -> u64 {
+        self.stream.id()
+    }
+
     pub async fn push(&self, inputs: Vec<Input>) -> Result<()> {
         self.call(move |stream| stream.push(inputs)).await
     }

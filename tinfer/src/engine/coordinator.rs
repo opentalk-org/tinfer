@@ -11,6 +11,7 @@ use super::scheduler::{close_session, dispatch, find_request, next_wait};
 use super::timeline::Barrier;
 use crate::markup::{Input, Resolution};
 use crate::models::{Controls, Scope, SessionSpec};
+use crate::trace::Outlet;
 use crate::{Error, Result, StreamParams};
 
 /// Everything the coordinator thread owns.
@@ -202,7 +203,8 @@ fn create(
     entry.model.open(id, &SessionSpec { alignment: params.alignment_type, settings: &settings })?;
     // A stalled consumer must not block control messages for every stream.
     let (tx, rx) = unbounded();
-    match Request::new(id, entry.id, entry.model.text_input(), resolution, scope, entry.model.sample_rate(), params, tx) {
+    let outlet = Outlet::new(tx, id, model, voice, entry.model.sample_rate(), streams(entry.id) + 1);
+    match Request::new(id, entry.id, entry.model.text_input(), resolution, scope, entry.model.sample_rate(), params, outlet) {
         Ok(request) => Ok((request, rx)),
         Err(error) => {
             let _ = entry.model.close(id);

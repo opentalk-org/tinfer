@@ -16,4 +16,5 @@ mod timeline;
 mod units;
 
 pub use async_engine::{AsyncEngine, AsyncStream};
+pub(crate) use engine::Delivery;
 pub use engine::{Engine, InstanceInfo, InstanceState, Stream, StreamEvent};

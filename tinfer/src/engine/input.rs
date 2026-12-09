@@ -65,6 +65,7 @@ impl Request {
         match input {
             Input::Text(text) => {
                 self.input_length += text.len();
+                self.output.heard(text.len());
                 if !matches!(self.opened.last(), Some(Opened::Substitute { .. })) {
                     self.append(text);
                 }

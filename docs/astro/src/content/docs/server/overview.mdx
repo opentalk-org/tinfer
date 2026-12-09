@@ -17,3 +17,37 @@ The process handles Ctrl-C by stopping its servers and engine.
 
 Read [SSML gRPC](/server/grpc), [HTTP](/server/http), or [WebSocket](/server/websocket)
 for transport contracts. `/health`, `/health/ready`, and `/health/live` expose serving status.
+
+## Log
+
+The server writes one line to stderr for every stream when it closes, as `name=value` pairs
+after the UTC time of day:
+
+```text
+12:04:31.118 stream id=412 model=codeclm voice=best streams=37 chars=70 wait_ms=0 first_audio_ms=96 total_ms=731 audio_s=5.44 speed=7.4 chunks=9 stalled_ms=0 outcome="done"
+```
+
+| Field | Meaning |
+| --- | --- |
+| `streams` | streams the model served when this one opened, itself among them |
+| `chars` | bytes of text the stream was given |
+| `wait_ms` | from opening the stream to its first text |
+| `first_audio_ms` | from the first text to the first audio leaving the engine |
+| `total_ms` | from the first text to the end of the stream |
+| `audio_s`, `speed` | seconds of audio made, and how many times faster than it plays |
+| `stalled_ms` | how long a listener playing the audio as it comes would have waited for more |
+| `outcome` | `done`, `flushed`, `closed` when the client left first, or the error |
+
+A gRPC stream adds when the transport took its audio, counted from the start of the response.
+A first audio sent long after the engine made it means the client or the network is slow, not
+the server:
+
+```text
+12:04:31.120 grpc stream=412 first_audio_sent_ms=97 last_sent_ms=733 audio_bytes=261120
+```
+
+While a model's loop is busy it reports its load every five seconds:
+
+```text
+12:04:35.002 load model=codeclm turns_per_s=24 slowest_turn_ms=48.1 most_generating=41 most_waiting=0
+```
