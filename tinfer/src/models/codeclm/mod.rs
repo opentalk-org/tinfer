@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use super::base::{Mark, Model, Progress, SessionSpec, StepInput, StepOutput, Styling, TextInput, Token, TokenizeInput};
+use super::base::{Mark, Model, Progress, Recording, SessionSpec, StepInput, StepOutput, Styling, TextInput, Token, TokenizeInput, VoiceFiles};
 use crate::gpu::Context;
 use crate::markup::Feature;
 use crate::{AlignmentType, Device, Error, ModelConfig, ModelInfo, Result};
@@ -35,13 +35,13 @@ mod tokens;
 mod voice;
 mod voices;
 
-use align::Head;
 use manifest::Manifest;
-use native::Network;
+use native::{Network, PointerHead};
 use serve::Serve;
 use settings::{Params, parse_settings};
 use shared::{Command, Request, Shared};
 use tokens::Vocabulary;
+use voice::Voice;
 
 /// Text tokens one unit holds, beside the two that frame it.
 const MAX_UNIT_TOKENS: usize = 598;
@@ -59,7 +59,8 @@ struct Session {
 
 struct CodecLm {
     info: ModelInfo,
-    voices: Vec<String>,
+    voices: VoiceFiles,
+    voice_tool: Vec<String>,
     manifest: Manifest,
     vocabulary: Vocabulary,
     /// Whether the export has the head that times words.
@@ -83,13 +84,14 @@ pub fn load(config: &ModelConfig) -> Result<Arc<dyn Model>> {
     let vocabulary = Vocabulary::load(&config.path.join("tokenizer.json"))?;
     let context = Context::primary(device)?;
     let network = Network::load(context, &config.path.join("native/weights.safetensors"))?;
-    let head = Head::load(&config.path.join("native/alignment.safetensors"))?;
+    let head = PointerHead::load(context, &config.path.join("native/alignment.safetensors"))?;
     let timed = head.is_some();
     let shared = Arc::new(Shared::default());
     // A unit holds two slots when its tags are guided.
     let serve = Serve::new(context, network, head, vocabulary.frame()?, 2 * config.max_batch, (f64::from(params.cache_gb) * 1e9) as usize, shared.clone())?;
     let serve = std::thread::Builder::new().name("codeclm-serve".into()).spawn(move || serve.run()).map_err(|error| Error::Inference(error.to_string()))?;
-    let voices = manifest.voices.keys().cloned().collect();
+    let voices = VoiceFiles::scan(&config.path.join("voices"))?;
+    shared.send(voices.all().into_iter().map(|(name, path)| Command::Voice(name, path)).collect());
     Ok(Arc::new(CodecLm {
         info: ModelInfo {
             model_id: config.id.clone(),
@@ -101,6 +103,7 @@ pub fn load(config: &ModelConfig) -> Result<Arc<dyn Model>> {
             actions: vocabulary.actions.keys().cloned().collect(),
         },
         voices,
+        voice_tool: config.voice_tool.clone(),
         manifest,
         vocabulary,
         timed,
@@ -156,7 +159,7 @@ impl CodecLm {
                     unit: unit.id,
                     text: unit.text.clone(),
                     voice: unit.scope.voice.clone(),
-                    voice_path: self.manifest.voices[&unit.scope.voice].clone(),
+                    voice_path: self.voices.path(&unit.scope.voice)?,
                     opens: delivery(&unit.styles),
                     closes: delivery(ends),
                     ids: ids.iter().map(|id| *id as i32).collect(),
@@ -180,8 +183,25 @@ impl Model for CodecLm {
         &self.info
     }
 
-    fn voices(&self) -> &[String] {
-        &self.voices
+    fn voices(&self) -> Vec<String> {
+        self.voices.names()
+    }
+
+    fn add_voice(&self, name: &str, recording: &Recording) -> Result<()> {
+        let path = self.voices.make(name, &self.voice_tool, recording)?;
+        if let Err(error) = Voice::read(&path) {
+            std::fs::remove_file(&path).map_err(|error| Error::Inference(error.to_string()))?;
+            return Err(error);
+        }
+        self.shared.send(vec![Command::Voice(name.to_owned(), path.clone())]);
+        self.voices.list(name, path);
+        Ok(())
+    }
+
+    fn remove_voice(&self, name: &str) -> Result<()> {
+        self.voices.remove(name)?;
+        self.shared.send(vec![Command::Forget(name.to_owned())]);
+        Ok(())
     }
 
     fn sample_rate(&self) -> u32 {

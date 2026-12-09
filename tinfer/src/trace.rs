@@ -120,7 +120,8 @@ impl Drop for Outlet {
 const PULSE: Duration = Duration::from_secs(5);
 
 /// A serving loop's load, logged every few seconds while it works: how many turns it took and
-/// the slowest, and the most streams it had generating and waiting for a place.
+/// the slowest, the most streams it had generating and waiting for a place, and where a turn's
+/// time went on average.
 pub(crate) struct Pulse {
     name: &'static str,
     since: Instant,
@@ -128,15 +129,25 @@ pub(crate) struct Pulse {
     slowest: Duration,
     active: usize,
     waiting: usize,
+    spent: Spent,
+}
+
+/// Where a loop's time went: queueing its next steps, waiting for the steps before them, and
+/// waiting for first audio to be decoded.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Spent {
+    pub queue: Duration,
+    pub steps: Duration,
+    pub first_audio: Duration,
 }
 
 impl Pulse {
     pub fn new(name: &'static str) -> Self {
-        Self { name, since: Instant::now(), turns: 0, slowest: Duration::ZERO, active: 0, waiting: 0 }
+        Self { name, since: Instant::now(), turns: 0, slowest: Duration::ZERO, active: 0, waiting: 0, spent: Spent::default() }
     }
 
     /// Notes a turn that took `took` with `active` streams generating and `waiting` queued.
-    pub fn turn(&mut self, took: Duration, active: usize, waiting: usize) {
+    pub fn turn(&mut self, took: Duration, active: usize, waiting: usize, spent: Spent) {
         // A loop that rested starts a fresh period, so the rest is not counted as load.
         if self.turns == 0 {
             self.since = Instant::now() - took;
@@ -145,16 +156,23 @@ impl Pulse {
         self.slowest = self.slowest.max(took);
         self.active = self.active.max(active);
         self.waiting = self.waiting.max(waiting);
+        self.spent.queue += spent.queue;
+        self.spent.steps += spent.steps;
+        self.spent.first_audio += spent.first_audio;
+        let mean = |total: Duration| total.as_secs_f64() * 1000.0 / f64::from(self.turns);
         let period = self.since.elapsed();
         if period >= PULSE {
             eprintln!(
-                "{} load model={} turns_per_s={:.0} slowest_turn_ms={:.1} most_generating={} most_waiting={}",
+                "{} load model={} turns_per_s={:.0} slowest_turn_ms={:.1} most_generating={} most_waiting={} queue_ms={:.1} steps_ms={:.1} first_audio_ms={:.1}",
                 stamp(),
                 self.name,
                 f64::from(self.turns) / period.as_secs_f64(),
                 self.slowest.as_secs_f64() * 1000.0,
                 self.active,
                 self.waiting,
+                mean(self.spent.queue),
+                mean(self.spent.steps),
+                mean(self.spent.first_audio),
             );
             *self = Self::new(self.name);
         }

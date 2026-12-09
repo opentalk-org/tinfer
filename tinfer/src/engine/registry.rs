@@ -113,10 +113,19 @@ impl Registry {
             .collect()
     }
 
+    /// The instances of `model` that take new streams.
+    pub fn serving_models(&self, model: &str) -> Result<Vec<Arc<dyn Model>>> {
+        let serving = self.active().filter(|entry| entry.model.info().model_id == model).map(|entry| entry.model.clone()).collect::<Vec<_>>();
+        if serving.is_empty() {
+            return Err(Error::Catalog(format!("model not found: {model}")));
+        }
+        Ok(serving)
+    }
+
     pub fn voices(&self, model: &str) -> Result<Vec<String>> {
         self.active()
             .find(|entry| entry.model.info().model_id == model)
-            .map(|entry| entry.model.voices().to_vec())
+            .map(|entry| entry.model.voices())
             .ok_or_else(|| Error::Catalog(format!("model not found: {model}")))
     }
 }

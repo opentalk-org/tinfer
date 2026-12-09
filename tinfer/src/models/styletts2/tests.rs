@@ -49,7 +49,7 @@ fn normalization_is_language_agnostic_and_tokens_follow_the_exported_vocabulary(
 }
 
 #[test]
-fn manifest_indexes_voices_without_reading_them() {
+fn manifest_reads_the_model_description() {
     let root = std::env::temp_dir().join(format!("tinfer-styletts2-manifest-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(&root).unwrap();
@@ -63,13 +63,9 @@ symbols = ["$", "a", "a"]
 "#,
     )
     .unwrap();
-    fs::create_dir(root.join("voices")).unwrap();
-    fs::write(root.join("voices/alice.tinf"), b"not-read-during-manifest-load").unwrap();
-
     let manifest = Manifest::load(&root).unwrap();
 
     assert_eq!(manifest.architecture_id, "styletts2-istftnet-v1");
-    assert_eq!(manifest.voices["alice"], root.join("voices/alice.tinf"));
     fs::remove_dir_all(root).unwrap();
 }
 

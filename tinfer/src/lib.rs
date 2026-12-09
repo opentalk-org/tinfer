@@ -12,5 +12,5 @@ mod types;
 
 pub use config::{AdminSettings, Config, Device, EngineSettings, GrpcSettings, ModelConfig, SynthesisSettings, WebSettings};
 pub use engine::{AsyncEngine, AsyncStream, Engine, InstanceInfo, InstanceState, Stream, StreamEvent};
-pub use models::{Controls, Progress, Scope, SessionSpec, StepInput, StepOutput, TextInput, Unit};
+pub use models::{Controls, Progress, Recording, Scope, SessionSpec, StepInput, StepOutput, TextInput, Unit};
 pub use types::{Alignment, AlignmentItem, AlignmentType, AudioChunk, Error, ModelInfo, Result, StreamParams};

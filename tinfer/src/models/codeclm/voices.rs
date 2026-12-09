@@ -50,6 +50,15 @@ impl Voices {
         self.cached[voice].as_mut().expect("a voice in use is cached").users -= 1;
     }
 
+    /// Makes a removed voice's cached prefix unfindable: takes that read it finish with it,
+    /// then it is the first to make room.
+    pub fn forget(&mut self, name: &str) {
+        for voice in self.cached.iter_mut().flatten().filter(|voice| voice.name == name) {
+            voice.name.clear();
+            voice.used = 0;
+        }
+    }
+
     /// Drops the voice unused longest that no take reads; false when there is none.
     pub fn evict(&mut self, pool: &mut Pool) -> bool {
         let idle = self.cached.iter().enumerate().filter_map(|(index, voice)| Some((voice.as_ref().filter(|voice| voice.users == 0)?.used, index)));

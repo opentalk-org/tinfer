@@ -7,7 +7,7 @@ use crossbeam_channel::{Receiver, Sender, bounded};
 use super::caller::{Call, Tokenized};
 use crate::markup::Input;
 use crate::models::Model;
-use crate::{AudioChunk, Config, Error, ModelConfig, ModelInfo, Result, StreamParams};
+use crate::{AudioChunk, Config, Error, ModelConfig, ModelInfo, Recording, Result, StreamParams};
 
 pub(crate) enum Delivery {
     Chunk(AudioChunk),
@@ -47,6 +47,8 @@ pub(crate) enum Message {
     Instances(Sender<Result<Vec<InstanceInfo>>>),
     Models(Sender<Result<Vec<ModelInfo>>>),
     Voices(String, Sender<Result<Vec<String>>>),
+    /// The serving instances of a model, for work on them that must not hold up the streams.
+    Serving(String, Sender<Result<Vec<Arc<dyn Model>>>>),
     Create(String, String, StreamParams, Option<String>, Sender<Result<(u64, Receiver<Delivery>)>>),
     Push(u64, Vec<Input>, Sender<Result<()>>),
     Flush(u64, u64, Sender<Result<()>>),
@@ -145,6 +147,15 @@ impl Engine {
 
     pub fn get_voice_ids(&self, model: &str) -> Result<Vec<String>> {
         request(&self.tx, |reply| Message::Voices(model.into(), reply))
+    }
+
+    /// Makes a voice from a recording on every serving instance of the model.
+    pub fn add_voice(&self, model: &str, voice: &str, recording: &Recording) -> Result<()> {
+        request(&self.tx, |reply| Message::Serving(model.into(), reply))?.iter().try_for_each(|instance| instance.add_voice(voice, recording))
+    }
+
+    pub fn remove_voice(&self, model: &str, voice: &str) -> Result<()> {
+        request(&self.tx, |reply| Message::Serving(model.into(), reply))?.iter().try_for_each(|instance| instance.remove_voice(voice))
     }
 
     pub fn stream_params(&self) -> StreamParams {

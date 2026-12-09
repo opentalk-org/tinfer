@@ -36,6 +36,10 @@ pub(super) struct Request {
 pub(super) enum Command {
     Start(Box<Request>),
     Close(u64),
+    /// Runs a voice's prefix into the cache now, so its first stream does not wait for it.
+    Voice(String, PathBuf),
+    /// Drops a removed voice from the cache.
+    Forget(String),
 }
 
 pub(super) struct Chunk {
@@ -76,6 +80,7 @@ impl Shared {
             match command {
                 Command::Start(request) => drop(board.chunks.entry(request.stream).or_default()),
                 Command::Close(stream) => drop(board.chunks.remove(stream)),
+                Command::Voice(..) | Command::Forget(_) => {}
             }
         }
         board.commands.extend(commands);

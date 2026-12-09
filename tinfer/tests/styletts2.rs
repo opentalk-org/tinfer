@@ -17,6 +17,7 @@ fn styletts2(device: Device, max_batch: usize) -> ModelConfig {
         max_batch,
         max_streams: 64,
         settings: serde_json::json!({}),
+        voice_tool: Vec::new(),
     }
 }
 

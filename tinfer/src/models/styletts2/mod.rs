@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
-use super::base::{Model, Progress, SessionSpec, StepInput, StepOutput, TextInput, Token, TokenizeInput, Unit};
+use super::base::{Model, Progress, Recording, SessionSpec, StepInput, StepOutput, TextInput, Token, TokenizeInput, Unit, VoiceFiles};
 use crate::gpu::ops::MAX_ITEMS;
 use crate::gpu::{Context, RowPool};
 use crate::{Device, Error, ModelConfig, ModelInfo, Result};
@@ -34,8 +34,10 @@ const PAGE_ROWS: usize = 1 << 14;
 
 struct StyleTts2 {
     info: ModelInfo,
-    voices: Vec<String>,
+    voices: VoiceFiles,
+    voice_tool: Vec<String>,
     manifest: Manifest,
+    /// Every listed voice, read when the model loads or the voice is added.
     voice_cache: Mutex<HashMap<String, Voice>>,
     tokenizer: Tokenizer,
     sessions: Mutex<HashMap<u64, Session>>,
@@ -72,7 +74,8 @@ pub fn load(config: &ModelConfig) -> Result<Arc<dyn Model>> {
     let schedule = diffusion_schedule(parse_settings(defaults)?.diffusion_steps);
     encoder.capture_ahead(&network.encoder, config.max_batch, MAX_TOKENS, &schedule)?;
     let decoder = Decoder::new(&network, context, features.table(), config.max_batch)?;
-    let voices = manifest.voices.keys().cloned().collect();
+    let voices = VoiceFiles::scan(&config.path.join("voices"))?;
+    let voice_cache = voices.all().into_iter().map(|(name, path)| Ok((name, Voice::read(&path)?))).collect::<Result<HashMap<_, _>>>()?;
     Ok(Arc::new(StyleTts2 {
         info: ModelInfo {
             model_id: config.id.clone(),
@@ -84,9 +87,10 @@ pub fn load(config: &ModelConfig) -> Result<Arc<dyn Model>> {
             actions: Vec::new(),
         },
         voices,
+        voice_tool: config.voice_tool.clone(),
         tokenizer,
         manifest,
-        voice_cache: Mutex::new(HashMap::new()),
+        voice_cache: Mutex::new(voice_cache),
         sessions: Mutex::new(HashMap::new()),
         decoder: Mutex::new(decoder),
         encoder: Mutex::new(encoder),
@@ -101,8 +105,22 @@ impl Model for StyleTts2 {
         &self.info
     }
 
-    fn voices(&self) -> &[String] {
-        &self.voices
+    fn voices(&self) -> Vec<String> {
+        self.voices.names()
+    }
+
+    fn add_voice(&self, name: &str, recording: &Recording) -> Result<()> {
+        let path = self.voices.make(name, &self.voice_tool, recording)?;
+        let voice = Voice::read(&path)?;
+        self.voice_cache.lock().expect("StyleTTS2 voice cache lock poisoned").insert(name.to_owned(), voice);
+        self.voices.list(name, path);
+        Ok(())
+    }
+
+    fn remove_voice(&self, name: &str) -> Result<()> {
+        self.voices.remove(name)?;
+        self.voice_cache.lock().expect("StyleTTS2 voice cache lock poisoned").remove(name);
+        Ok(())
     }
 
     fn sample_rate(&self) -> u32 {
@@ -117,14 +135,7 @@ impl Model for StyleTts2 {
         let params = parse_settings(spec.settings)?;
         let settings = TextSettings { phonemized: params.phonemized, normalization: params.apply_text_normalization.clone() };
         self.tokenizer.open(stream, settings);
-        let session = Session {
-            params,
-            alignment: spec.alignment,
-            previous_style: None,
-            pending: VecDeque::new(),
-            active: None,
-            carry: None,
-        };
+        let session = Session { params, alignment: spec.alignment, previous_style: None, pending: VecDeque::new(), active: None, carry: None };
         self.sessions.lock().expect("StyleTTS2 session lock poisoned").insert(stream, session);
         Ok(())
     }
@@ -220,7 +231,7 @@ impl StyleTts2 {
                 previous_style: session::continuing_style(&session.previous_style, &unit.scope.voice),
             })
             .collect::<Vec<_>>();
-        let prepared = prepare(&items, &self.manifest, &self.tokenizer.vocabulary, &self.voice_cache)?;
+        let prepared = prepare(&items, &self.tokenizer.vocabulary, &self.voice_cache)?;
         let rows = prepared.encoder.lengths.iter().map(|tokens| self.features.allocate(*tokens as usize)).collect::<Vec<_>>();
         let targets = rows.iter().map(|rows| rows.start as i32).collect::<Vec<_>>();
         let encoded =

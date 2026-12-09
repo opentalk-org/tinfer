@@ -4,21 +4,21 @@
 //! through the codec, on streams of their own, and hands finished audio to the engine.
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
 use super::admit::FILL_ROWS;
-use super::align::Head;
 use super::carry::Carry;
-use super::lanes::{CODEC_FRAMES, Item, Lane};
-use super::native::{HIDDEN, Network, Pool, ROW_STEP, RowInput, Slot, State, Steps, forward};
+use super::lanes::{FIRST, Item, LATER, Lane};
+use super::native::{Network, POINTER, PointerHead, Pool, ROW_STEP, RowInput, Slot, State, Steps, forward};
 use super::shared::{Chunk, Request, Shared};
 use super::take::{MAX_ROWS, Take};
 use super::tokens::Frame;
 use super::voices::{VOICE_ROWS, VOICE_TABLES, Voices};
 use crate::Result;
 use crate::gpu::{Context, Event, Gpu, Pinned};
-use crate::trace::Pulse;
+use crate::trace::{Pulse, Spent};
 
 /// Decode steps of a turn when no listener waits for a first chunk; one step when one does.
 pub(super) const CHECK: usize = 4;
@@ -29,15 +29,15 @@ const FADE_IN: usize = 720;
 const FADE_OUT: usize = 360;
 
 /// What a turn queued, for the next turn to read.
-struct Turn {
+pub(super) struct Turn {
     index: u64,
     /// Marks the end of its steps and of the copy of the slots after them.
     event: Event,
     slots: usize,
-    /// Each step's middle hidden states, when a take reports timings.
-    middles: Vec<Pinned<f32>>,
+    /// Each step's queries and keys for the word pointer, when a take reports timings.
+    pointed: Vec<Pinned<f32>>,
     /// The first step's text rows that are words' keys: take, token, row.
-    keys: Vec<(usize, usize, usize)>,
+    pub(super) keys: Vec<(usize, usize, usize)>,
 }
 
 pub(super) struct Serve {
@@ -48,28 +48,34 @@ pub(super) struct Serve {
     pub(super) steps: Steps,
     pub(super) voices: Voices,
     pub(super) waiting: VecDeque<Request>,
+    /// Voices to run into the cache before the next requests.
+    pub(super) preloads: VecDeque<(String, PathBuf)>,
     pub(super) takes: Vec<Take>,
     pub(super) free_slots: BTreeSet<usize>,
     /// The last unit each stream finished, for its next one to continue.
     pub(super) carried: HashMap<u64, Carry>,
     pub(super) frame: Frame,
-    head: Option<Head>,
+    /// The word pointer head the captured steps run; none when the export has none.
+    head: Option<PointerHead>,
     first: Lane,
     later: Lane,
     /// Later chunks due, waiting for the next batched codec call.
-    deferred: Vec<Item>,
+    pub(super) deferred: Vec<Item>,
     shared: Arc<Shared>,
     index: u64,
-    previous: Option<Turn>,
+    pub(super) previous: Option<Turn>,
     /// Where turns copy the slots, by turn parity: one is read while the next is written.
     snapshots: [Pinned<Slot>; 2],
-    spare_middles: Vec<Pinned<f32>>,
+    spare_pointed: Vec<Pinned<f32>>,
+    /// Turns in a row that held text rows back for a fuller step.
+    pub(super) held: usize,
     pulse: Pulse,
+    spent: Spent,
 }
 
 impl Serve {
     /// A loop for `slots` slots on `context`, its arenas sized for the largest pass.
-    pub fn new(context: Context, network: Network, head: Option<Head>, frame: Frame, slots: usize, cache_bytes: usize, shared: Arc<Shared>) -> Result<Self> {
+    pub fn new(context: Context, network: Network, head: Option<PointerHead>, frame: Frame, slots: usize, cache_bytes: usize, shared: Arc<Shared>) -> Result<Self> {
         let slots = slots.next_multiple_of(ROW_STEP);
         let pool = Pool::new(context, Pool::pages_in(cache_bytes), slots + VOICE_TABLES + 1)?;
         let state = State::new(context, slots, MAX_ROWS, FILL_ROWS)?;
@@ -77,16 +83,16 @@ impl Serve {
         let trash = pool.trash() as i32;
         let voice = RowInput { token: 0, codes: [0; 8], prefix_table: trash, prefix_length: 0, own_table: trash, position: 0 };
         lm.reserve_for(|gpu| {
-            state.pass(gpu, &network, &pool, slots, FILL_ROWS)?;
+            state.pass(gpu, &network, head.as_ref(), &pool, slots, FILL_ROWS)?;
             forward(gpu, &network, &pool, &[voice; VOICE_ROWS], 0, false).map(drop)
         })?;
         pool.clear(&mut lm)?;
         state.clear(&mut lm)?;
         lm.synchronize()?;
-        let steps = Steps::capture(&mut lm, &state, &network, &pool, slots)?;
+        let steps = Steps::capture(&mut lm, &state, &network, head.as_ref(), &pool, slots)?;
         Ok(Self {
-            first: Lane::new(context, &network, &state, true)?,
-            later: Lane::new(context, &network, &state, false)?,
+            first: Lane::new(context, &network, &state, true, FIRST)?,
+            later: Lane::new(context, &network, &state, false, LATER)?,
             snapshots: [Pinned::new(context, slots)?, Pinned::new(context, slots)?],
             voices: Voices::new(slots),
             free_slots: (0..slots).collect(),
@@ -98,14 +104,17 @@ impl Serve {
             state,
             steps,
             waiting: VecDeque::new(),
+            preloads: VecDeque::new(),
             takes: Vec::new(),
             head,
             deferred: Vec::new(),
             shared,
             index: 0,
             previous: None,
-            spare_middles: Vec::new(),
+            spare_pointed: Vec::new(),
+            held: 0,
             pulse: Pulse::new("codeclm"),
+            spent: Spent::default(),
         })
     }
 
@@ -119,7 +128,7 @@ impl Serve {
                 let started = Instant::now();
                 idle = !self.turn()?;
                 if !idle {
-                    self.pulse.turn(started.elapsed(), self.takes.len(), self.waiting.len());
+                    self.pulse.turn(started.elapsed(), self.takes.len(), self.waiting.len(), std::mem::take(&mut self.spent));
                 }
             }
             Ok(())
@@ -131,29 +140,30 @@ impl Serve {
 
     /// One turn; false when it found nothing to do.
     fn turn(&mut self) -> Result<bool> {
+        let started = Instant::now();
         self.drop_cancelled()?;
         self.admit()?;
-        let (rows, keys, going_live) = self.fill();
+        let last_slot = self.takes.iter().flat_map(|take| &take.tracks).map(|track| track.slot + 1).max();
+        let slots = last_slot.map_or(0, |last| last.next_multiple_of(ROW_STEP));
+        let (rows, keys, going_live) = self.fill(slots);
         self.grow()?;
         let generating = self.takes.iter().any(|take| take.ready.is_some() && !take.sealed && !take.cancelled);
         let mut queued = None;
         if generating || !rows.is_empty() {
             let urgent = !self.waiting.is_empty() || self.takes.iter().any(|take| take.emitted == 0);
             let count = if urgent { 1 } else { CHECK };
-            let last_slot = self.takes.iter().flat_map(|take| &take.tracks).map(|track| track.slot).max().expect("a turn with rows has a take");
-            let slots = (last_slot + 1).next_multiple_of(ROW_STEP);
             let timed = self.head.is_some() && self.takes.iter().any(|take| take.pointer.is_some());
-            let mut middles = Vec::new();
+            let mut pointed = Vec::new();
             for step in 0..count {
                 let fill = if step == 0 { rows.as_slice() } else { &[] };
                 if timed {
-                    let middle = match self.spare_middles.pop() {
-                        Some(middle) => middle,
-                        None => Pinned::new(self.lm.context, (self.state.capacity + FILL_ROWS) * HIDDEN)?,
+                    let spare = match self.spare_pointed.pop() {
+                        Some(spare) => spare,
+                        None => Pinned::new(self.lm.context, (self.state.capacity + FILL_ROWS) * POINTER)?,
                     };
-                    middles.push(middle);
+                    pointed.push(spare);
                 }
-                self.steps.run(&mut self.lm, &self.state, slots, fill, middles.last_mut())?;
+                self.steps.run(&mut self.lm, &self.state, slots, fill, pointed.last_mut())?;
             }
             for index in going_live {
                 let take = &mut self.takes[index];
@@ -163,9 +173,10 @@ impl Serve {
                 }
             }
             self.state.read_later(&mut self.lm, &mut self.snapshots[(self.index % 2) as usize], slots)?;
-            queued = Some(Turn { index: self.index, event: self.lm.mark_event()?, slots, middles, keys });
+            queued = Some(Turn { index: self.index, event: self.lm.mark_event()?, slots, pointed, keys });
             self.index += 1;
         }
+        self.spent.queue += started.elapsed();
         if let Some(previous) = std::mem::replace(&mut self.previous, queued) {
             self.look(previous)?;
         }
@@ -178,22 +189,23 @@ impl Serve {
     /// Reads what `turn` left: how far each take is, where it is in its words, and which
     /// takes have a chunk for the codec. First chunks are decoded and handed over at once.
     fn look(&mut self, turn: Turn) -> Result<()> {
+        let started = Instant::now();
         turn.event.wait()?;
+        self.spent.steps += started.elapsed();
         let snapshot = self.snapshots[(turn.index % 2) as usize].values()[..turn.slots].to_vec();
-        if let Some(head) = self.head.as_ref().filter(|_| !turn.middles.is_empty()) {
-            let hidden = |step: usize, row: usize| &turn.middles[step].values()[row * HIDDEN..][..HIDDEN];
+        if !turn.pointed.is_empty() {
+            let pointed = |step: usize, row: usize| &turn.pointed[step].values()[row * POINTER..][..POINTER];
             for (take, token, row) in &turn.keys {
                 if let Some(pointer) = &mut self.takes[*take].pointer {
-                    pointer.key(head, *token, hidden(0, turn.slots + row));
+                    pointer.key(*token, pointed(0, turn.slots + row));
                 }
             }
             for take in self.takes.iter_mut().filter(|take| take.ready.is_some_and(|ready| ready <= turn.index)) {
                 let (slot, before, after) = (take.slot(), take.rows, snapshot[take.slot()].count as usize);
                 let Some(pointer) = &mut take.pointer else { continue };
                 // A live slot records a row every step of a turn, from its first.
-                let rows = (0..after - before).map(|step| hidden(step, slot)).collect::<Vec<_>>();
-                for query in head.queries(&rows) {
-                    pointer.advance(&query);
+                for step in 0..after - before {
+                    pointer.advance(pointed(step, slot));
                 }
                 let said = pointer.said();
                 while let Some((_, guidance)) = take.schedule.pop_front_if(|(words, _)| *words <= said) {
@@ -201,7 +213,7 @@ impl Serve {
                 }
             }
         }
-        self.spare_middles.extend(turn.middles);
+        self.spare_pointed.extend(turn.pointed);
         let mut firsts = Vec::new();
         for take in self.takes.iter_mut().filter(|take| take.ready.is_some_and(|ready| ready <= turn.index)) {
             let slot = snapshot[take.slot()];
@@ -209,18 +221,23 @@ impl Serve {
             if take.decoding || take.cancelled {
                 continue;
             }
-            let Some(window) = take.window(CODEC_FRAMES) else { continue };
+            let limit = if take.emitted == 0 { FIRST.frames } else { LATER.frames };
+            let Some(window) = take.window(limit) else { continue };
             take.decoding = true;
             take.sealed = window.last;
             let item = Item { stream: take.stream, unit: take.unit, slot: take.slot(), window };
             if take.emitted == 0 { firsts.push(item) } else { self.deferred.push(item) }
         }
         if !firsts.is_empty() {
+            let started = Instant::now();
             self.first.launch(&self.network, &self.state, &turn.event, firsts)?;
             self.hand_over(true, false)?;
+            self.spent.first_audio += started.elapsed();
         }
-        // With no turn queued after this one, nothing later would send them.
-        if !self.deferred.is_empty() && (turn.index % LATER_TURNS == 0 || self.previous.is_none()) {
+        // With no turn queued after this one, nothing later would send them; and a take's
+        // last chunk goes at once, since its slot is taken until that chunk has left.
+        let pressing = self.previous.is_none() || self.deferred.iter().any(|item| item.window.last);
+        if !self.deferred.is_empty() && (turn.index % LATER_TURNS == 0 || pressing) {
             self.later.launch(&self.network, &self.state, &turn.event, std::mem::take(&mut self.deferred))?;
         }
         Ok(())
@@ -251,34 +268,6 @@ impl Serve {
                 self.keep(position)?;
                 self.free(position)?;
             }
-        }
-        Ok(())
-    }
-
-    /// Gives back the slots of takes whose stream closed, once no codec job holds them.
-    fn drop_cancelled(&mut self) -> Result<()> {
-        while let Some(position) = self.takes.iter().position(|take| take.cancelled && !take.decoding) {
-            self.free(position)?;
-        }
-        Ok(())
-    }
-
-    /// Takes back a take's slots and pages. Steps already queued still see its tables; what
-    /// is queued from here on sees slots that are not live and write to the trash page.
-    fn free(&mut self, position: usize) -> Result<()> {
-        let take = self.takes.remove(position);
-        self.deferred.retain(|item| (item.stream, item.unit) != (take.stream, take.unit));
-        // The takes after it moved down one; rows of the turn in flight name them by place.
-        if let Some(previous) = &mut self.previous {
-            previous.keys.retain(|(index, _, _)| *index != position);
-            previous.keys.iter_mut().filter(|(index, _, _)| *index > position).for_each(|(index, _, _)| *index -= 1);
-        }
-        self.voices.release(take.voice);
-        for track in take.tracks {
-            self.pool.list(&mut self.lm, track.slot, &[])?;
-            self.state.write(&mut self.lm, track.slot, Slot::default())?;
-            self.pool.give(track.pages);
-            self.free_slots.insert(track.slot);
         }
         Ok(())
     }

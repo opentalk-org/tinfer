@@ -181,3 +181,20 @@ fn decode_pass_timing() {
         println!("  device {total:.2} ms: {}", spans.iter().map(|(label, ms, count)| format!("{label} {ms:.2}/{count}")).collect::<Vec<_>>().join(", "));
     }
 }
+
+/// What a codec call costs at the sizes the lanes decode; prints, asserts nothing.
+#[test]
+#[ignore = "needs a CUDA GPU and TINFER_CODECLM_WEIGHTS / TINFER_CODECLM_REFERENCE"]
+fn codec_call_timing() {
+    let (_, network, mut gpu) = setup();
+    for (windows, frames) in [(1, 16), (8, 16), (1, 64), (4, 64)] {
+        let codes = vec![5; windows * frames * CODEBOOKS];
+        gpu.reserve_for(|gpu| network.codec.decode(gpu, &codes, windows, frames).map(drop)).unwrap();
+        network.codec.decode(&mut gpu, &codes, windows, frames).unwrap();
+        let start = std::time::Instant::now();
+        for _ in 0..20 {
+            network.codec.decode(&mut gpu, &codes, windows, frames).unwrap();
+        }
+        println!("codec {windows} windows of {frames} frames: {:.2} ms a call", start.elapsed().as_secs_f32() * 50.0);
+    }
+}

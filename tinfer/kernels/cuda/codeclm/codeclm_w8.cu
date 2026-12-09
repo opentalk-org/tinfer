@@ -21,6 +21,8 @@ struct W8Params {
   unsigned long long scale;  // f32 [outputs]
   unsigned long long y;      // f32 [split, rows, outputs]
   int rows;
+  int start;                 // the rows this launch computes: tiles of the grid from `start`
+  int end;
   int outputs;
   int inputs;
   int split;                 // shares the inputs are cut into, one block each
@@ -52,7 +54,7 @@ __device__ __forceinline__ void load(const W8Params& p, int m0, int n0, int colu
   for (int index = 0; index < Raw<kRows, kOutputs>::row_pieces; ++index) {
     const int piece = threadIdx.x + index * kThreads;
     const int row = n0 + piece / (kChunk / 8);
-    if (piece >= Raw<kRows, kOutputs>::row_total || row >= p.rows) continue;
+    if (piece >= Raw<kRows, kOutputs>::row_total || row >= p.end) continue;
     raw.real |= 1u << index;
     raw.rows[index] = *reinterpret_cast<const uint4*>(reinterpret_cast<const __nv_bfloat16*>(p.x) + (long long)row * p.inputs + column + (piece % (kChunk / 8)) * 8);
   }
@@ -83,7 +85,7 @@ __device__ __forceinline__ void stage(const Raw<kRows, kOutputs>& raw, __half (*
   }
 }
 
-// Grid (outputs / kOutputs, split, rows / kRows rounded up).
+// Grid (outputs / kOutputs, split, tiles of kRows over the launch's rows).
 template <int kRows, int kOutputs>
 __device__ __forceinline__ void product(const W8Params& p) {
   constexpr int kWarp = kOutputs / 8;
@@ -93,7 +95,7 @@ __device__ __forceinline__ void product(const W8Params& p) {
   __shared__ __align__(16) __half weights[kChunk][kOutputs + 8];
   __shared__ __align__(16) __half rows[kRows][kChunk + 8];
   const int m0 = blockIdx.x * kOutputs;
-  const int n0 = blockIdx.z * kRows;
+  const int n0 = p.start + blockIdx.z * kRows;
   const int lane = threadIdx.x % 32;
   const int warp = threadIdx.x / 32;
   const int share = p.inputs / p.split;
@@ -152,7 +154,7 @@ __device__ __forceinline__ void product(const W8Params& p) {
 #pragma unroll
     for (int half = 0; half < 2; ++half) {
       const int row = n0 + mi * 16 + lane / 4 + half * 8;
-      if (row >= p.rows) continue;
+      if (row >= p.end) continue;
 #pragma unroll
       for (int ni = 0; ni < kColumns; ++ni) {
 #pragma unroll

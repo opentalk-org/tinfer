@@ -240,3 +240,39 @@ extern "C" __global__ void codeclm_frames(FramesParams p) {
   // The codec knows only audio codes; a begin or end code in a frame decodes as its last one.
   reinterpret_cast<int*>(p.output)[index] = min(code, kBeginCode - 1);
 }
+
+struct LayerNormParams {
+  unsigned long long input;   // fp32 [rows, width]
+  unsigned long long weight;  // fp32 [width]
+  unsigned long long bias;    // fp32 [width]
+  unsigned long long output;  // fp32 [rows, width]
+  int rows;
+  int width;
+};
+
+// Layer norm of fp32 rows for the word pointer head; one block per row.
+extern "C" __global__ void codeclm_layer_norm(LayerNormParams p) {
+  const float* input = reinterpret_cast<const float*>(p.input) + (long long)blockIdx.x * p.width;
+  float sum = 0.0f;
+  for (int col = threadIdx.x; col < p.width; col += blockDim.x) sum += input[col];
+  const float mean = block_sum(sum) / p.width;
+  float squares = 0.0f;
+  for (int col = threadIdx.x; col < p.width; col += blockDim.x) squares += (input[col] - mean) * (input[col] - mean);
+  const float factor = rsqrtf(block_sum(squares) / p.width + 1e-5f);
+  const float* weight = reinterpret_cast<const float*>(p.weight);
+  const float* bias = reinterpret_cast<const float*>(p.bias);
+  float* output = reinterpret_cast<float*>(p.output) + (long long)blockIdx.x * p.width;
+  for (int col = threadIdx.x; col < p.width; col += blockDim.x) output[col] = (input[col] - mean) * factor * weight[col] + bias[col];
+}
+
+struct GeluParams {
+  unsigned long long values;  // fp32, in place
+  int count;
+};
+
+extern "C" __global__ void codeclm_gelu(GeluParams p) {
+  const int index = blockIdx.x * blockDim.x + threadIdx.x;
+  if (index >= p.count) return;
+  float* values = reinterpret_cast<float*>(p.values);
+  values[index] = 0.5f * values[index] * (1.0f + erff(values[index] * 0.70710678f));
+}

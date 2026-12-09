@@ -3,7 +3,7 @@
 
 use super::align::Pointer;
 use super::carry::Carry;
-use super::native::{CODEBOOKS, FILL_BUCKETS, FillRow, PAGE, Slot};
+use super::native::{CODEBOOKS, FILL_BUCKETS, FillRow, PAGE, Slot, W8_TILE};
 use super::serve::{CHECK, Serve};
 use super::shared::{Command, Request};
 use super::take::{Take, Track, row_limit};
@@ -17,6 +17,8 @@ pub(super) const FILL_ROWS: usize = FILL_BUCKETS[FILL_BUCKETS.len() - 1];
 const AHEAD: usize = 2 * CHECK + 2;
 /// The text and audio tokens around a prompt's text.
 const FRAME: usize = 2;
+/// Turns text rows wait for a tile of their own before they take one as they are.
+const HELD_TURNS: usize = 2;
 
 impl Serve {
     pub(super) fn receive(&mut self, commands: Vec<Command>) {
@@ -28,6 +30,8 @@ impl Serve {
                     self.waiting.retain(|request| request.stream != stream);
                     self.takes.iter_mut().filter(|take| take.stream == stream).for_each(|take| take.cancelled = true);
                 }
+                Command::Voice(name, path) => self.preloads.push_back((name, path)),
+                Command::Forget(name) => self.voices.forget(&name),
             }
         }
     }
@@ -36,6 +40,10 @@ impl Serve {
     /// and one to spare for every track running. A request that continues its stream's unit
     /// before it waits for that one's audio and lets others pass.
     pub(super) fn admit(&mut self) -> Result<()> {
+        // A voice the pool has no room for now is run when a stream first asks for it.
+        while let Some((name, path)) = self.preloads.pop_front() {
+            self.voices.get(&mut self.lm, &self.network, &mut self.pool, &name, &path, 0)?;
+        }
         while let Some(position) = self.waiting.iter().position(|request| !self.follows(request)) {
             let request = &self.waiting[position];
             let prompts = std::iter::once(&request.ids).chain(&request.plain);
@@ -116,11 +124,28 @@ impl Serve {
         Ok(())
     }
 
+    /// Text rows this turn's first step may take beside `slots` rows of codes. Rows past a
+    /// whole tile of the weight products cost a step nearly as much as a full tile of them,
+    /// so text that does not fit the tile the codes leave open waits, a few turns at most,
+    /// until it fills most of a tile of its own.
+    fn fill_limit(&mut self, slots: usize) -> usize {
+        let wanted = |take: &Take| take.tracks.iter().map(|track| track.prompt() - track.filled).sum::<usize>();
+        let wanted = self.takes.iter().filter(|take| take.ready.is_none() && !take.cancelled).map(wanted).sum::<usize>();
+        let open = slots.next_multiple_of(W8_TILE) - slots;
+        if wanted <= open || wanted - open >= W8_TILE / 2 || self.held == HELD_TURNS {
+            self.held = 0;
+            return FILL_ROWS;
+        }
+        self.held += 1;
+        *FILL_BUCKETS.iter().rev().find(|bucket| **bucket <= open).expect("the buckets start at none")
+    }
+
     /// The text rows of this turn's first step, padded to a row step: for each take still
     /// filling in, its tokens but the last of each track, then every track's last token in
     /// one step, so the tracks of a pair go live together. Returns them with the rows whose
     /// middle hidden state is a word's key (take, token, row) and the takes going live.
-    pub(super) fn fill(&mut self) -> (Vec<FillRow>, Vec<(usize, usize, usize)>, Vec<usize>) {
+    pub(super) fn fill(&mut self, slots: usize) -> (Vec<FillRow>, Vec<(usize, usize, usize)>, Vec<usize>) {
+        let limit = self.fill_limit(slots);
         let (mut rows, mut keys, mut live) = (Vec::new(), Vec::new(), Vec::new());
         for (index, take) in self.takes.iter_mut().enumerate().filter(|(_, take)| take.ready.is_none() && !take.cancelled) {
             let (table, length) = (self.voices.table(take.voice) as i32, self.voices.length(take.voice) as i32);
@@ -134,7 +159,7 @@ impl Serve {
                 target,
             };
             for (twin, track) in take.tracks.iter_mut().enumerate() {
-                while track.filled + 1 < track.prompt() && rows.len() < FILL_ROWS {
+                while track.filled + 1 < track.prompt() && rows.len() < limit {
                     if twin == 0 && track.filled < track.tokens.len() {
                         keys.push((index, track.filled, rows.len()));
                     }
@@ -142,7 +167,7 @@ impl Serve {
                     track.filled += 1;
                 }
             }
-            if take.tracks.iter().all(|track| track.filled + 1 == track.prompt()) && rows.len() + take.tracks.len() <= FILL_ROWS {
+            if take.tracks.iter().all(|track| track.filled + 1 == track.prompt()) && rows.len() + take.tracks.len() <= limit {
                 for track in &mut take.tracks {
                     rows.push(row(track, Some(track.slot)));
                     track.filled += 1;
@@ -175,6 +200,34 @@ impl Serve {
                     None => self.state.set_live(&mut self.lm, track.slot, false)?,
                 }
             }
+        }
+        Ok(())
+    }
+
+    /// Gives back the slots of takes whose stream closed, once no codec job holds them.
+    pub(super) fn drop_cancelled(&mut self) -> Result<()> {
+        while let Some(position) = self.takes.iter().position(|take| take.cancelled && !take.decoding) {
+            self.free(position)?;
+        }
+        Ok(())
+    }
+
+    /// Takes back a take's slots and pages. Steps already queued still see its tables; what
+    /// is queued from here on sees slots that are not live and write to the trash page.
+    pub(super) fn free(&mut self, position: usize) -> Result<()> {
+        let take = self.takes.remove(position);
+        self.deferred.retain(|item| (item.stream, item.unit) != (take.stream, take.unit));
+        // The takes after it moved down one; rows of the turn in flight name them by place.
+        if let Some(previous) = &mut self.previous {
+            previous.keys.retain(|(index, _, _)| *index != position);
+            previous.keys.iter_mut().filter(|(index, _, _)| *index > position).for_each(|(index, _, _)| *index -= 1);
+        }
+        self.voices.release(take.voice);
+        for track in take.tracks {
+            self.pool.list(&mut self.lm, track.slot, &[])?;
+            self.state.write(&mut self.lm, track.slot, Slot::default())?;
+            self.pool.give(track.pages);
+            self.free_slots.insert(track.slot);
         }
         Ok(())
     }

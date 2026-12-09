@@ -52,6 +52,7 @@ async fn start() -> Servers {
             "use_diffusion": true, "diffusion_steps": 5, "embedding_scale": 1.0, "style_interpolation_factor": 0.7,
             "alpha": 0.3, "beta": 0.7, "speed": 1.0, "phonemized": false, "seed": null, "apply_text_normalization": "auto"
         }),
+        voice_tool: Vec::new(),
     };
     let mut config = common::config(vec![model]);
     config.engine.engine_timeout_ms = 5;

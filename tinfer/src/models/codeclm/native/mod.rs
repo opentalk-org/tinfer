@@ -5,6 +5,7 @@ mod body;
 mod cache;
 mod codec;
 mod ops;
+mod pointer;
 mod state;
 mod steps;
 
@@ -21,6 +22,8 @@ use crate::gpu::{Context, Tensor, Weights};
 pub use body::{ROW_STEP, RowInput, forward};
 pub use cache::{PAGE, Pool, TABLE_PAGES};
 pub use codec::{Codec, HOP};
+pub use ops::W8_TILE;
+pub use pointer::{POINTER, PointerHead};
 pub use state::{FillRow, Slot, State};
 pub use steps::{FILL_BUCKETS, Steps};
 

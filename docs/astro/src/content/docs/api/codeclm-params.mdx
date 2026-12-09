@@ -64,12 +64,13 @@ that gives what is asked:
 
 | Markup | Tag | Reach |
 | --- | --- | --- |
-| `prosody rate` below 100% | `speed_slow` | down to about 84% |
-| `prosody rate` above 100% | `speed_very_fast` | up to about 113% |
+| `prosody rate` below 100% | `speed_slow` | down to about 52% |
+| `prosody rate` above 100% | `speed_very_fast` | up to about 172% |
 | `prosody pitch` below 0 | `pitch_low` | down to about −3.6 semitones; it also slows the voice by about a sixth |
 | `prosody pitch` above 0 | `pitch_high` | up to about +8.4 semitones |
 
-A value past a tag's reach gets the reach. The numbers are medians over sentences, so one
+A value past a tag's reach gets the reach. The ends of the rate range need a tag guidance
+of 10, where the voice also drops by a semitone or two. The numbers are medians over sentences, so one
 sentence may land a few percent or a semitone off. A unit has one guidance: with a rate and a
 pitch, or a style of a set strength, the largest applies to all its tags.
 
@@ -90,8 +91,10 @@ WebSocket endpoints, which take no markup, reach them; they set guidance per req
 ## Voices
 
 A voice is a reference recording's transcript and codec codes. Its attention keys and
-values are computed on first use and stay on the device, so later requests with the voice
-start from the end of the reference. The 16 most recently used voices stay cached.
+values are computed when the model loads, or when the voice is added, and stay on the
+device, so requests with the voice start from the end of the reference. The 16 most
+recently used voices stay cached; one that lost its place is computed again on its next
+request.
 
 ## Export
 

@@ -93,7 +93,7 @@ pub fn logits(gpu: &mut Gpu, network: &Network, hidden: &Tensor) -> Result<Tenso
     let last = gpu.alloc(DType::F32, 1, hidden.rows, HIDDEN, 0);
     norm(gpu, hidden, &network.scale, &last, None)?;
     let logits = gpu.alloc(DType::F32, 1, hidden.rows, network.head.rows, 0);
-    linear(gpu, &network.head, &last, &logits, false)?;
+    linear(gpu, &network.head, &last, &logits, false, None)?;
     Ok(logits)
 }
 

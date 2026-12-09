@@ -182,9 +182,10 @@ pub fn gate(gpu: &mut Gpu, input: &Tensor, output: &Tensor) -> Result<()> {
     gpu.launch("codeclm_gate", blocks(output.elements()), 256, params)
 }
 
-/// `output = input · weightᵀ` over rows, added to `output` when `accumulate`: `weight`
-/// `[out, in]`, `input` `[rows, in]` of the weight's type, `output` fp32 `[rows, out]`.
-pub fn linear(gpu: &mut Gpu, weight: &Tensor, input: &Tensor, output: &Tensor, accumulate: bool) -> Result<()> {
+/// `output = input · weightᵀ` over rows, added to `output` when `accumulate`, plus `bias`
+/// per output: `weight` `[out, in]`, `input` `[rows, in]` of the weight's type, `output`
+/// fp32 `[rows, out]`.
+pub fn linear(gpu: &mut Gpu, weight: &Tensor, input: &Tensor, output: &Tensor, accumulate: bool, bias: Option<&Tensor>) -> Result<()> {
     assert_eq!((input.dtype, input.cols, output.cols), (weight.dtype, weight.cols, weight.rows), "linear operands");
     gpu.product(&Product {
         m: weight.rows,
@@ -195,7 +196,7 @@ pub fn linear(gpu: &mut Gpu, weight: &Tensor, input: &Tensor, output: &Tensor, a
         b: Operand { ptr: input.ptr, dtype: input.dtype, ld: input.cols, stride: 0, transposed: false },
         d: Operand { ptr: output.ptr, dtype: DType::F32, ld: output.cols, stride: 0, transposed: false },
         accumulate,
-        bias: None,
+        bias: bias.map(|bias| bias.ptr),
     })
 }
 
@@ -207,6 +208,8 @@ struct W8Params {
     scale: u64,
     y: u64,
     rows: i32,
+    start: i32,
+    end: i32,
     outputs: i32,
     inputs: i32,
     split: i32,
@@ -217,6 +220,9 @@ const W8_CHUNK: usize = 64;
 /// Shares the inputs of a product with few outputs are cut into: few outputs make few
 /// blocks, and a block per share keeps the whole device reading weights.
 pub const W8_SHARES: usize = 8;
+/// Rows of the product's largest tile. Rows past a whole number of them cost a further read
+/// of the weights, which is most of what a tile costs.
+pub const W8_TILE: usize = 128;
 /// Outputs past which a block takes 128 of them instead of 64.
 const W8_WIDE: usize = 8192;
 
@@ -239,29 +245,39 @@ fn product(gpu: &mut Gpu, weight: &Quantized, input: &Tensor, output: &Tensor, s
     let (inputs, outputs) = (weight.weight.rows, weight.weight.cols);
     assert_eq!((input.dtype, input.cols, output.dtype, output.cols), (DType::BF16, inputs, DType::F32, outputs), "quantized product operands");
     let wide = split > 1 || outputs > W8_WIDE;
-    // The row tile follows the step: a few rows must not pay for a large tile, and each
-    // tile of rows reads the weights again.
-    let (name, tile, block): (&'static str, usize, usize) = match (input.rows, wide) {
-        (..=16, false) => ("codeclm_w8_16_64", 16, 64),
-        (..=32, false) => ("codeclm_w8_32_64", 32, 64),
-        (..=64, false) => ("codeclm_w8_64_64", 64, 64),
-        (_, false) => ("codeclm_w8_128_64", 128, 64),
-        (..=16, true) => ("codeclm_w8_16_128", 16, 128),
-        (..=32, true) => ("codeclm_w8_32_128", 32, 128),
-        (..=64, true) => ("codeclm_w8_64_128", 64, 128),
-        (_, true) => ("codeclm_w8_128_128", 128, 128),
-    };
+    let block = if wide { 128 } else { 64 };
     assert!(outputs % block == 0 && inputs % (split * W8_CHUNK) == 0, "a {inputs} by {outputs} product does not tile");
-    let params = W8Params {
-        x: input.ptr,
-        w: weight.weight.ptr,
-        scale: weight.scale.ptr,
-        y: output.ptr,
-        rows: input.rows as i32,
-        outputs: outputs as i32,
-        inputs: inputs as i32,
-        split: split as i32,
-    };
-    let grid = [(outputs / block) as u32, split as u32, input.rows.div_ceil(tile) as u32];
-    gpu.launch_as(name, || format!("w8 {inputs}x{}x{outputs}", input.rows), grid, 256, params)
+    // Each tile of rows reads the weights again, so rows go in the largest tiles, and what
+    // is left over in the smallest tile that holds it: a few rows must not pay for many.
+    let whole = input.rows / W8_TILE * W8_TILE;
+    for (start, end) in [(0, whole), (whole, input.rows)] {
+        if start == end {
+            continue;
+        }
+        let (name, tile): (&'static str, usize) = match (end - start, wide) {
+            (..=16, false) => ("codeclm_w8_16_64", 16),
+            (..=32, false) => ("codeclm_w8_32_64", 32),
+            (..=64, false) => ("codeclm_w8_64_64", 64),
+            (_, false) => ("codeclm_w8_128_64", W8_TILE),
+            (..=16, true) => ("codeclm_w8_16_128", 16),
+            (..=32, true) => ("codeclm_w8_32_128", 32),
+            (..=64, true) => ("codeclm_w8_64_128", 64),
+            (_, true) => ("codeclm_w8_128_128", W8_TILE),
+        };
+        let params = W8Params {
+            x: input.ptr,
+            w: weight.weight.ptr,
+            scale: weight.scale.ptr,
+            y: output.ptr,
+            rows: input.rows as i32,
+            start: start as i32,
+            end: end as i32,
+            outputs: outputs as i32,
+            inputs: inputs as i32,
+            split: split as i32,
+        };
+        let grid = [(outputs / block) as u32, split as u32, (end - start).div_ceil(tile) as u32];
+        gpu.launch_as(name, || format!("w8 {inputs}x{}x{outputs}", end - start), grid, 256, params)?;
+    }
+    Ok(())
 }

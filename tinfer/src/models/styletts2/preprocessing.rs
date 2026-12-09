@@ -3,7 +3,6 @@ use std::sync::Mutex;
 
 use serde::Deserialize;
 
-use super::manifest::Manifest;
 use super::native::{EncoderInput, StyleControls};
 use super::text::PreparedText;
 use super::tokens::{Vocabulary, to_prepared};
@@ -148,7 +147,6 @@ pub(super) fn parse_settings(settings: &serde_json::Map<String, serde_json::Valu
 /// Builds the encoder inputs of units that share one diffusion schedule.
 pub(super) fn prepare(
     items: &[StartItem],
-    manifest: &Manifest,
     vocabulary: &Vocabulary,
     voices: &Mutex<HashMap<String, Voice>>,
 ) -> Result<PreparedBatch> {
@@ -161,12 +159,9 @@ pub(super) fn prepare(
         .collect::<Vec<_>>();
     let mut reference = Vec::with_capacity(items.len() * STYLE);
     for item in items {
-        let mut cache = voices.lock().expect("StyleTTS2 voice cache lock poisoned");
-        if !cache.contains_key(item.voice) {
-            let path = manifest.voices.get(item.voice).ok_or_else(|| Error::Catalog(format!("voice not found: {}", item.voice)))?;
-            cache.insert(item.voice.to_owned(), Voice::read(path)?);
-        }
-        reference.extend_from_slice(cache[item.voice].style_for(item.text));
+        let cache = voices.lock().expect("StyleTTS2 voice cache lock poisoned");
+        let voice = cache.get(item.voice).ok_or_else(|| Error::Catalog(format!("voice not found: {}", item.voice)))?;
+        reference.extend_from_slice(voice.style_for(item.text));
     }
     let batch = items.len();
     let width = all_tokens.iter().map(Vec::len).max().expect("model batch is non-empty");

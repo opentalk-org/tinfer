@@ -8,9 +8,17 @@ use super::take::Window;
 use crate::Result;
 use crate::gpu::{Context, Event, Gpu, Pinned};
 
-/// Windows one codec call decodes, and the most frames in one.
-pub(super) const CODEC_WINDOWS: usize = 8;
-pub(super) const CODEC_FRAMES: usize = 96;
+/// What one codec call decodes at most. A lane reserves the codec's working memory for it,
+/// about a gigabyte for 400 frames, so each lane is sized for the chunks it carries: a first
+/// chunk is a few frames, a later one fifty and the frames of context before them.
+#[derive(Clone, Copy)]
+pub(super) struct Size {
+    pub windows: usize,
+    pub frames: usize,
+}
+
+pub(super) const FIRST: Size = Size { windows: 8, frames: 16 };
+pub(super) const LATER: Size = Size { windows: 4, frames: 64 };
 
 /// A take's window on its way through the codec.
 pub(super) struct Item {
@@ -28,6 +36,7 @@ struct Job {
 }
 
 pub(super) struct Lane {
+    size: Size,
     gpu: Gpu,
     jobs: VecDeque<Job>,
     spare: Vec<Pinned<f32>>,
@@ -35,13 +44,13 @@ pub(super) struct Lane {
 
 impl Lane {
     /// An `urgent` lane decodes ahead of the other lane; chunks a listener waits on go there.
-    pub fn new(context: Context, network: &Network, state: &State, urgent: bool) -> Result<Self> {
+    pub fn new(context: Context, network: &Network, state: &State, urgent: bool, size: Size) -> Result<Self> {
         let mut gpu = if urgent { Gpu::urgent(context)? } else { Gpu::new(context)? };
         gpu.reserve_for(|gpu| {
-            let codes = state.frames(gpu, &[[0, 0, 1]; CODEC_WINDOWS], CODEC_FRAMES)?;
-            network.codec.decode_on_device(gpu, &codes, CODEC_WINDOWS, CODEC_FRAMES).map(drop)
+            let codes = state.frames(gpu, &vec![[0, 0, 1]; size.windows], size.frames)?;
+            network.codec.decode_on_device(gpu, &codes, size.windows, size.frames).map(drop)
         })?;
-        Ok(Self { gpu, jobs: VecDeque::new(), spare: Vec::new() })
+        Ok(Self { size, gpu, jobs: VecDeque::new(), spare: Vec::new() })
     }
 
     pub fn busy(&self) -> bool {
@@ -54,13 +63,13 @@ impl Lane {
         self.gpu.after(after)?;
         let mut items = items.into_iter().peekable();
         while items.peek().is_some() {
-            let group = items.by_ref().take(CODEC_WINDOWS).collect::<Vec<_>>();
+            let group = items.by_ref().take(self.size.windows).collect::<Vec<_>>();
             let frames = group.iter().map(|item| item.window.decoded.len()).max().expect("a group has a window").next_multiple_of(8);
-            assert!(frames <= CODEC_FRAMES, "a codec window of {frames} frames");
+            assert!(frames <= self.size.frames, "a codec window of {frames} frames");
             let windows = group.iter().map(|item| [item.slot as i32, item.window.decoded.start as i32, item.window.decoded.len() as i32]).collect::<Vec<_>>();
             let mut audio = match self.spare.pop() {
                 Some(audio) => audio,
-                None => Pinned::new(self.gpu.context, CODEC_WINDOWS * CODEC_FRAMES * HOP)?,
+                None => Pinned::new(self.gpu.context, self.size.windows * self.size.frames * HOP)?,
             };
             let mark = self.gpu.mark();
             let codes = state.frames(&mut self.gpu, &windows, frames)?;

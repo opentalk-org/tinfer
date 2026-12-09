@@ -59,7 +59,8 @@ const ACTION_TAGS: &str = "sfx";
 const CONTROLLED: [&str; 6] = ["speed_very_slow", "speed_slow", "speed_fast", "speed_very_fast", "pitch_low", "pitch_high"];
 
 /// A tag and what it does at each tag guidance, weakest first. Measured as the median over
-/// twelve sentences in the `best` voice, two or three takes each; guidance 0 is no tag.
+/// twelve sentences in the `best` voice, two or three takes each; guidance 0 is no tag and
+/// 10 the most a stream may ask for.
 pub(super) struct Curve {
     tag: &'static str,
     points: &'static [(f32, f64)],
@@ -67,8 +68,14 @@ pub(super) struct Curve {
 
 /// The speaking rate as a multiple of the rate without a tag. `speed_very_slow` slows less
 /// than `speed_slow` and `speed_fast` speeds less than `speed_very_fast`, so they are not used.
-const SLOWER: Curve = Curve { tag: "speed_slow", points: &[(0.0, 1.0), (1.0, 0.95), (1.5, 0.92), (2.0, 0.87), (3.0, 0.84)] };
-const FASTER: Curve = Curve { tag: "speed_very_fast", points: &[(0.0, 1.0), (1.0, 1.07), (1.5, 1.10), (2.0, 1.13)] };
+const SLOWER: Curve = Curve {
+    tag: "speed_slow",
+    points: &[(0.0, 1.0), (1.0, 0.95), (1.5, 0.92), (2.0, 0.87), (3.0, 0.84), (4.0, 0.78), (6.0, 0.67), (8.0, 0.61), (10.0, 0.52)],
+};
+const FASTER: Curve = Curve {
+    tag: "speed_very_fast",
+    points: &[(0.0, 1.0), (1.0, 1.07), (1.5, 1.10), (2.0, 1.13), (4.0, 1.26), (6.0, 1.39), (8.0, 1.49), (10.0, 1.72)],
+};
 
 /// The shift of the median pitch in semitones. Past guidance 1 `pitch_low` drops the voice
 /// by an octave, so it stops there.
@@ -166,7 +173,8 @@ mod tests {
     fn a_curve_gives_the_guidance_for_what_is_asked_and_stops_at_its_end() {
         assert_eq!(SLOWER.guidance(0.95), 1.0);
         assert!((SLOWER.guidance(0.9) - 1.7).abs() < 1e-3);
-        assert_eq!(SLOWER.guidance(0.5), 3.0);
+        assert_eq!(SLOWER.guidance(0.5), 10.0);
+        assert!((SLOWER.guidance(0.64) - 7.0).abs() < 1e-3);
         assert!((FASTER.guidance(1.035) - 0.5).abs() < 1e-3);
         assert_eq!(HIGHER.guidance(12.0), 2.0);
         assert!((HIGHER.guidance(4.0) - 1.25).abs() < 1e-3);

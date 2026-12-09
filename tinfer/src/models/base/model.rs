@@ -1,6 +1,7 @@
 use std::ops::Range;
 use std::time::Duration;
 
+use super::voices::Recording;
 use crate::text::Boundary;
 use crate::{Alignment, AlignmentType, ModelInfo, Result};
 
@@ -144,7 +145,11 @@ pub struct StepOutput {
 /// is in at most one `step` at a time, and `close` is called exactly once, never during a step.
 pub trait Model: Send + Sync {
     fn info(&self) -> &ModelInfo;
-    fn voices(&self) -> &[String];
+    fn voices(&self) -> Vec<String>;
+    /// Makes a voice from a recording and serves it from now on.
+    fn add_voice(&self, name: &str, recording: &Recording) -> Result<()>;
+    /// Stops serving a voice and deletes it; streams that already use it finish with it.
+    fn remove_voice(&self, name: &str) -> Result<()>;
     fn sample_rate(&self) -> u32;
     fn text_input(&self) -> TextInput;
     fn open(&self, stream: u64, spec: &SessionSpec) -> Result<()>;

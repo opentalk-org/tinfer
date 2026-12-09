@@ -9,7 +9,7 @@ use crate::gpu::{Buffer, Context, DType, Gpu, Pinned, Tensor};
 
 use super::body::{ROW_STEP, Rows, layers, logits};
 use super::ops::RowIndex;
-use super::{CODEBOOKS, HIDDEN, Network, PAGE, Pool, TABLE_PAGES};
+use super::{CODEBOOKS, HIDDEN, Network, PAGE, PointerHead, Pool, TABLE_PAGES};
 
 /// One slot as the kernels of `codeclm_serve.cu` lay it out.
 #[repr(C)]
@@ -195,9 +195,9 @@ impl State {
 
     /// One decode step over the first `slots` slots with the `fill` text rows `fill` wrote
     /// after them: launches only, at addresses that depend on nothing but the two counts, so
-    /// it can be captured once and replayed. Returns every row's hidden state after the
-    /// middle layer, which stays until the next pass on this device.
-    pub fn pass(&self, gpu: &mut Gpu, network: &Network, pool: &Pool, slots: usize, fill: usize) -> Result<Tensor> {
+    /// it can be captured once and replayed. With `head`, returns what the word pointer reads:
+    /// each slot's query and each text row's key, which stay until the next pass on this device.
+    pub fn pass(&self, gpu: &mut Gpu, network: &Network, head: Option<&PointerHead>, pool: &Pool, slots: usize, fill: usize) -> Result<Option<Tensor>> {
         let rows = slots + fill;
         assert!(slots <= self.capacity && slots % ROW_STEP == 0 && fill % ROW_STEP == 0, "a step of {slots} slots and {fill} text rows");
         let mark = gpu.mark();
@@ -226,8 +226,9 @@ impl State {
             };
             gpu.launch("codeclm_keep", blocks(fill * HIDDEN), 256, last)?;
         }
+        let pointed = head.map(|head| head.run(gpu, &kept, slots)).transpose()?;
         gpu.release(mark);
-        Ok(kept)
+        Ok(pointed)
     }
 
     /// Samples the first `slots` slots' next rows from `logits`, fp32 `[slots, 8 × 1026]`,

@@ -54,6 +54,10 @@ pub struct ModelConfig {
     /// than queued, so a client can retry elsewhere.
     pub max_streams: usize,
     pub settings: serde_json::Value,
+    /// The command that makes a voice file from a recording, run with `--audio FILE --output
+    /// FILE` and `--text TEXT` when there is a transcript. Empty: voices cannot be added.
+    #[serde(default)]
+    pub voice_tool: Vec<String>,
 }
 
 impl ModelConfig {

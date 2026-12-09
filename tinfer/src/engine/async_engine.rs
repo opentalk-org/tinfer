@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use super::engine::StreamEvent;
 use crate::markup::Input;
-use crate::{AudioChunk, Engine, InstanceInfo, ModelConfig, ModelInfo, Result, Stream, StreamParams};
+use crate::{AudioChunk, Engine, InstanceInfo, ModelConfig, ModelInfo, Recording, Result, Stream, StreamParams};
 
 #[derive(Clone)]
 pub struct AsyncEngine {
@@ -48,6 +48,16 @@ impl AsyncEngine {
     pub async fn get_voice_ids(&self, model: &str) -> Result<Vec<String>> {
         let model = model.to_owned();
         self.call(move |engine| engine.get_voice_ids(&model)).await
+    }
+
+    pub async fn add_voice(&self, model: &str, voice: &str, recording: Recording) -> Result<()> {
+        let (model, voice) = (model.to_owned(), voice.to_owned());
+        self.call(move |engine| engine.add_voice(&model, &voice, &recording)).await
+    }
+
+    pub async fn remove_voice(&self, model: &str, voice: &str) -> Result<()> {
+        let (model, voice) = (model.to_owned(), voice.to_owned());
+        self.call(move |engine| engine.remove_voice(&model, &voice)).await
     }
 
     pub fn stream_params(&self) -> StreamParams {

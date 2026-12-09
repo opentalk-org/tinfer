@@ -6,14 +6,17 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use axum::body::Bytes;
-use axum::extract::{Path, Query, State};
+use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Serialize;
 
-use crate::{AsyncEngine, Error, InstanceInfo, InstanceState, ModelConfig};
+use crate::{AsyncEngine, Error, InstanceInfo, InstanceState, ModelConfig, Recording};
+
+/// The largest recording a voice is made from.
+const RECORDING_BYTES: usize = 64 << 20;
 
 #[derive(Clone)]
 struct Admin {
@@ -64,6 +67,7 @@ fn router(engine: AsyncEngine, drain_timeout: Duration) -> Router {
         .route("/admin/models", get(list).post(load))
         .route("/admin/models/{id}", get(show).delete(unload))
         .route("/admin/models/{id}/reload", post(reload))
+        .route("/admin/models/{id}/voices/{voice}", post(add_voice).delete(remove_voice).layer(DefaultBodyLimit::max(RECORDING_BYTES)))
         .with_state(Admin { engine, drain_timeout })
 }
 
@@ -111,6 +115,26 @@ async fn unload(
     Query(query): Query<HashMap<String, String>>,
 ) -> Result<StatusCode, AdminError> {
     admin.engine.unload_model(&id, drain_timeout(&admin, &query)?).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Makes a voice from the recording in the body, a sound file; `text` in the query is what
+/// it says, for models that need the transcript. Responds once the voice is served.
+async fn add_voice(
+    State(admin): State<Admin>,
+    Path((id, voice)): Path<(String, String)>,
+    Query(query): Query<HashMap<String, String>>,
+    body: Bytes,
+) -> Result<StatusCode, AdminError> {
+    if body.is_empty() {
+        return Err(Error::Validation("the body is the recording to make the voice from".into()).into());
+    }
+    admin.engine.add_voice(&id, &voice, Recording { audio: body.to_vec(), text: query.get("text").cloned() }).await?;
+    Ok(StatusCode::CREATED)
+}
+
+async fn remove_voice(State(admin): State<Admin>, Path((id, voice)): Path<(String, String)>) -> Result<StatusCode, AdminError> {
+    admin.engine.remove_voice(&id, &voice).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

@@ -12,6 +12,7 @@ pub fn stub_model() -> ModelConfig {
         max_batch: 4,
         max_streams: 64,
         settings: serde_json::json!({}),
+        voice_tool: Vec::new(),
     }
 }
 

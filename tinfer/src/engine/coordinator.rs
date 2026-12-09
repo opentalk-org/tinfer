@@ -102,6 +102,9 @@ fn process(message: Message, state: &mut State) -> bool {
         Message::Voices(model, reply) => {
             let _ = reply.send(registry.voices(&model));
         }
+        Message::Serving(model, reply) => {
+            let _ = reply.send(registry.serving_models(&model));
+        }
         Message::Create(model, voice, params, text, reply) => {
             let id = *next_id;
             *next_id += 1;
@@ -189,14 +192,15 @@ fn create(
     let overrides = params.model.as_object().ok_or_else(|| Error::Validation("model request settings must be an object".into()))?;
     let mut settings = entry.settings.clone();
     settings.extend(overrides.clone());
-    let resolution = Resolution::new(entry.model.info(), entry.model.voices());
+    let voices = entry.model.voices();
+    let resolution = Resolution::new(entry.model.info(), &voices);
     let language = match params.language.as_deref().filter(|language| !language.is_empty()) {
         Some(tag) => resolution
             .language(tag)
             .ok_or_else(|| Error::Validation(format!("model {} does not support language: {tag}", entry.model.info().model_id)))?,
         None => entry.model.info().default_language.clone(),
     };
-    if !entry.model.voices().iter().any(|known| known == voice) {
+    if !voices.iter().any(|known| known == voice) {
         return Err(Error::Catalog(format!("voice not found: {voice}")));
     }
     let scope = Scope { voice: voice.to_owned(), language, controls: Controls::NEUTRAL, gain: 1.0 };

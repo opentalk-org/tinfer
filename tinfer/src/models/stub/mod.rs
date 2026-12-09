@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 
 use serde::Deserialize;
 
-use super::base::{Model, Progress, SessionSpec, StepInput, StepOutput, TextInput, Token, TokenizeInput, Unit};
+use super::base::{Model, Progress, Recording, SessionSpec, StepInput, StepOutput, TextInput, Token, TokenizeInput, Unit};
 use crate::text::boundary_before;
 use crate::{Alignment, AlignmentItem, AlignmentType, Error, ModelConfig, ModelInfo, Result};
 
@@ -86,8 +86,16 @@ impl Model for Stub {
         &self.info
     }
 
-    fn voices(&self) -> &[String] {
-        &self.voices
+    fn voices(&self) -> Vec<String> {
+        self.voices.clone()
+    }
+
+    fn add_voice(&self, _name: &str, _recording: &Recording) -> Result<()> {
+        Err(Error::Validation("the stub model's voices are fixed".into()))
+    }
+
+    fn remove_voice(&self, _name: &str) -> Result<()> {
+        Err(Error::Validation("the stub model's voices are fixed".into()))
     }
 
     fn sample_rate(&self) -> u32 {

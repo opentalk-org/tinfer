@@ -30,6 +30,7 @@ tinfer-convert-voices = "styletts2_conversion.convert_voices:main"
 tinfer-export-native = "styletts2_conversion.native_export:main"
 tinfer-import-voices = "styletts2_conversion.import_voices:main"
 tinfer-native-reference = "styletts2_conversion.native_reference:main"
+tinfer-styletts2-voice = "styletts2_conversion.voice_tool:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -18,6 +18,29 @@ stop new streams on the old instance and wait up to `drain_timeout_ms` (overrida
 the new instance first, so it briefly needs memory for both. The endpoints have no
 authentication; bind them to a private address.
 
+## Voices
+
+A model reads every voice in its `voices` folder when it loads, so the first stream of a
+voice does not wait for it. Voices are added and removed while the model serves:
+
+- `POST /admin/models/{id}/voices/{voice}` with a sound file as the body makes a voice from
+  that recording. `?text=` carries what the recording says, for models that need the
+  transcript. It answers `201` once the voice is served.
+- `DELETE /admin/models/{id}/voices/{voice}` removes a voice and its file. Streams that
+  already use it finish with it. A model keeps at least one voice.
+- `GET /v1/voices` on the web address lists them.
+
+The server makes a voice by running the model's `voice_tool`, a command given as a list in
+the model's configuration. It is run as `voice_tool... --audio FILE --output FILE`, with
+`--text TEXT` when the request has a transcript, and must write the voice file. Whatever
+encoder it loads is gone with the process, so making voices holds no device memory between
+uploads. Without `voice_tool` a model's voices cannot be added to. For StyleTTS2:
+
+```yaml
+voice_tool: [uv, run, --project, tools/model_conversion, tinfer-styletts2-voice,
+             checkpoint.pth, config.yml, --plbert-config, tools/model_conversion/plbert/config.yml]
+```
+
 Devices are `cpu`, `cuda:N`, and `auto`; StyleTTS2 runs only on CUDA and needs the `cuda`
 build feature.
 Use `tinfer/config.yaml` as the configuration example.

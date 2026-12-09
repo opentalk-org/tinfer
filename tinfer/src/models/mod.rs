@@ -11,7 +11,7 @@ mod styletts2;
 #[cfg(feature = "cuda")]
 mod tinf;
 
-pub use base::{Controls, Cue, Mark, Model, Progress, Scope, SessionSpec, StepInput, StepOutput, Styling, TextInput, Token, TokenizeInput, Unit};
+pub use base::{Controls, Cue, Mark, Model, Progress, Recording, Scope, SessionSpec, StepInput, StepOutput, Styling, TextInput, Token, TokenizeInput, Unit};
 
 pub fn load(config: &ModelConfig) -> Result<Arc<dyn Model>> {
     match config.model.as_str() {
