@@ -1,16 +1,29 @@
-// Microphone: 512-sample frames of 16-bit audio, the size the agent's voice activity model takes.
+// Microphone: 512-sample frames of 16-bit audio at 16 kHz, the size the agent's voice activity
+// model takes. The browser captures at its own rate (some refuse any other for a microphone),
+// so each output sample is the mean of the input samples that fall in it.
 class Microphone extends AudioWorkletProcessor {
   constructor() {
     super();
     this.frame = new Int16Array(512);
     this.filled = 0;
+    this.step = 16000 / sampleRate;
+    this.position = 0;
+    this.sum = 0;
+    this.count = 0;
   }
 
   process(inputs) {
     const samples = inputs[0][0];
     if (!samples) return true;
     for (const sample of samples) {
-      this.frame[this.filled++] = Math.max(-1, Math.min(1, sample)) * 32767;
+      this.sum += sample;
+      this.count += 1;
+      this.position += this.step;
+      if (this.position < 1) continue;
+      this.position -= 1;
+      this.frame[this.filled++] = Math.max(-1, Math.min(1, this.sum / this.count)) * 32767;
+      this.sum = 0;
+      this.count = 0;
       if (this.filled === this.frame.length) {
         this.port.postMessage(this.frame.slice().buffer);
         this.filled = 0;
