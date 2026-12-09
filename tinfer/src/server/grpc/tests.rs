@@ -7,7 +7,7 @@ use super::elements::elements;
 use super::output::Writer;
 use super::pb;
 use super::pb::output_event::Event;
-use super::setup::{Container, Setup, Timing};
+use super::setup::{Setup, Timing};
 use super::sources::Book;
 use super::ssml::{Decoded, Span};
 use crate::markup::{Feature, Resolution};
@@ -34,7 +34,7 @@ fn setup(features: Vec<Feature>, styles: &[&str], timing: Option<Timing>) -> Set
         default_voice: "default".into(),
         timing,
         breaks: false,
-        container: Container::Raw,
+        format: "pcm_24000".parse().unwrap(),
         manual_flush: false,
         effective: pb::Config::default(),
     }

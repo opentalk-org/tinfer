@@ -1,8 +1,8 @@
 import { create } from "zustand";
 
-import type { Annotation, RunEvent } from "../../shared/protocol";
+import type { Annotation, AudioFormatSpec, RunEvent } from "../../shared/protocol";
 import { Assembler } from "../audio/assemble";
-import { bytesPerSample, isLinear, type StreamFormat } from "../audio/format";
+import { bytesPerSample, isLinear, type Encoding, type StreamFormat } from "../audio/format";
 import { PcmStore } from "../audio/pcm-store";
 import { player } from "../audio/player";
 import { ByteMap } from "../speech/bytes";
@@ -91,9 +91,9 @@ function reduce(run: Run, held: Audio, event: RunEvent): void {
       run.effective = event.config;
       run.applied.push(...event.applied);
       run.generationId = event.generationId;
-      const output = (event.config.output ?? {}) as { container?: string; sampleRateHz?: number };
-      const rate = output.sampleRateHz ?? 24000;
-      beginAudio(run, held, { encoding: output.container === "wav" ? "wav" : "pcm", sampleRate: rate, label: `${output.container === "wav" ? "wav" : "pcm"}_${rate}` });
+      const output = event.config.output as AudioFormatSpec;
+      const encoding = (output.container === "wav" ? "wav" : output.codec) as Encoding;
+      beginAudio(run, held, { encoding, sampleRate: output.sampleRateHz!, label: `${output.codec}/${output.container}` });
       break;
     }
     case "audio":

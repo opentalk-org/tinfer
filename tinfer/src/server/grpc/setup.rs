@@ -5,6 +5,7 @@ use tonic::Status;
 use super::pb;
 use super::pb::voice::Source;
 use crate::markup::{Feature, Resolution};
+use crate::audio::{AudioEncoding, AudioFormat};
 use crate::{AlignmentType, AsyncEngine, ModelInfo};
 
 /// Prefix of qualified model and saved-voice identifiers served here.
@@ -36,13 +37,6 @@ pub(super) struct Timing {
     pub provenance: &'static str,
 }
 
-#[derive(Clone, Copy, Eq, PartialEq)]
-pub(super) enum Container {
-    Raw,
-    /// Needs final lengths in its header, so only complete unary results use it.
-    Wav,
-}
-
 /// A validated Config: everything a synthesis needs, resolved against the loaded model.
 pub(super) struct Setup {
     pub model: String,
@@ -53,7 +47,7 @@ pub(super) struct Setup {
     pub default_voice: String,
     pub timing: Option<Timing>,
     pub breaks: bool,
-    pub container: Container,
+    pub format: AudioFormat,
     pub manual_flush: bool,
     pub effective: pb::Config,
 }
@@ -114,7 +108,7 @@ pub(super) async fn resolve(engine: &AsyncEngine, config: pb::Config, unary: boo
         return Err(unsupported(format!("config.required_features: {feature} is not supported")));
     }
     let (timing, breaks) = annotations(&config.annotations, config.allow_approximation)?;
-    let (output, container) = output(config.output.as_ref(), info.sample_rate, unary)?;
+    let (output, format) = output(config.output.as_ref(), info.sample_rate, unary)?;
     let effective = pb::Config { output: Some(output), ..config.clone() };
     Ok(Setup {
         model: model.to_owned(),
@@ -125,7 +119,7 @@ pub(super) async fn resolve(engine: &AsyncEngine, config: pb::Config, unary: boo
         default_voice,
         timing,
         breaks,
-        container,
+        format,
         manual_flush: config.manual_flush,
         effective,
     })
@@ -172,31 +166,43 @@ fn annotations(kinds: &[String], allow_approximation: bool) -> Result<(Option<Ti
     Ok((timing, breaks))
 }
 
-/// Resolves every output field. Audio is produced at the model rate, so the requested rate must match it.
-fn output(requested: Option<&pb::AudioFormat>, sample_rate: u32, unary: bool) -> Result<(pb::AudioFormat, Container), Status> {
+/// Resolves every output field. The formats are the ones every frontend offers; audio is
+/// resampled from the model rate, which is also the rate when the request names none.
+fn output(requested: Option<&pb::AudioFormat>, sample_rate: u32, unary: bool) -> Result<(pb::AudioFormat, AudioFormat), Status> {
     let requested = requested.cloned().unwrap_or(pb::AudioFormat { codec: "pcm".into(), container: "raw".into(), ..Default::default() });
-    let container = match (requested.codec.as_str(), requested.container.as_str()) {
-        ("pcm", "raw") => Container::Raw,
-        ("pcm", "wav") if unary => Container::Wav,
+    let named = format!("config.output: {}/{}", requested.codec, requested.container);
+    let encoding = match (requested.codec.as_str(), requested.container.as_str()) {
+        ("pcm", "raw") => AudioEncoding::Pcm16,
+        ("pcm", "wav") if unary => AudioEncoding::WavPcm16,
         ("pcm", "wav") => return Err(unsupported("config.output: streaming WAV needs final lengths; use raw PCM")),
-        _ => return Err(unsupported(format!("config.output: {}/{} is not supported", requested.codec, requested.container))),
+        ("ulaw", "raw") => AudioEncoding::MuLaw,
+        ("alaw", "raw") => AudioEncoding::ALaw,
+        ("mp3", "mp3") => AudioEncoding::Mp3,
+        ("opus", "ogg") => AudioEncoding::Opus,
+        _ => return Err(unsupported(format!("{named} is not supported"))),
     };
+    let linear = matches!(encoding, AudioEncoding::Pcm16 | AudioEncoding::WavPcm16);
+    let rate = requested.sample_rate_hz.unwrap_or(sample_rate);
+    let kbps = requested.bit_rate_bps.map(|bps| u16::try_from(bps / 1_000).unwrap_or(u16::MAX));
     let checks = [
-        (requested.sample_rate_hz.is_none_or(|rate| rate == sample_rate), format!("sample_rate_hz must be the model rate {sample_rate}")),
-        (requested.channels.is_none_or(|channels| channels == 1), "channels must be 1".into()),
-        (requested.sample_format.as_deref().is_none_or(|format| format == "s16le"), "sample_format must be s16le".into()),
-        (requested.bit_rate_bps.is_none(), "PCM has no selectable bit rate".into()),
-        (["", "byte_stream"].contains(&requested.framing.as_str()), "framing must be byte_stream".into()),
+        (requested.channels.is_none_or(|channels| channels == 1), "channels must be 1"),
+        (requested.sample_format.as_deref().is_none_or(|format| linear && format == "s16le"), "sample_format is s16le, for PCM only"),
+        (requested.bit_rate_bps.is_none_or(|bps| bps % 1_000 == 0), "bit_rate_bps must be whole kbit/s"),
+        (["", "byte_stream"].contains(&requested.framing.as_str()), "framing must be byte_stream"),
     ];
     if let Some((_, message)) = checks.iter().find(|(valid, _)| !valid) {
         return Err(unsupported(format!("config.output: {message}")));
     }
+    let format = AudioFormat::resolve(encoding, rate, kbps).ok_or_else(|| {
+        let bit_rate = requested.bit_rate_bps.map_or("no bit rate".to_owned(), |bps| format!("{bps} bit/s"));
+        unsupported(format!("{named} is not produced at {rate} Hz with {bit_rate}"))
+    })?;
     let resolved = pb::AudioFormat {
-        sample_rate_hz: Some(sample_rate),
+        sample_rate_hz: Some(rate),
         channels: Some(1),
-        sample_format: Some("s16le".into()),
+        sample_format: linear.then(|| "s16le".into()),
         framing: "byte_stream".into(),
         ..requested
     };
-    Ok((resolved, container))
+    Ok((resolved, format))
 }

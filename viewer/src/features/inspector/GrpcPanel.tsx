@@ -58,10 +58,10 @@ export function GrpcPanel() {
       <Section title="Output" extra={<Count>{grpc.codec}/{grpc.container}</Count>}>
         <Pair>
           <Field label="Codec">
-            <Select value={grpc.codec} onChange={(codec) => set({ codec })} custom options={["pcm", "mp3", "opus", "flac"].map((value) => ({ value, label: value }))} />
+            <Select value={grpc.codec} onChange={(codec) => set({ codec })} custom options={["pcm", "opus", "mp3", "ulaw", "alaw"].map((value) => ({ value, label: value }))} />
           </Field>
           <Field label="Container">
-            <Segmented stretch value={grpc.container} onChange={(container) => set({ container })} options={[{ value: "raw", label: "raw" }, { value: "wav", label: "wav" }, { value: "ogg", label: "ogg" }]} />
+            <Segmented stretch value={grpc.container} onChange={(container) => set({ container })} options={[{ value: "raw", label: "raw" }, { value: "wav", label: "wav" }, { value: "ogg", label: "ogg" }, { value: "mp3", label: "mp3" }]} />
           </Field>
           <Field label="Sample rate Hz">
             <NumberInput value={grpc.sampleRateHz} placeholder="model" onChange={(sampleRateHz) => set({ sampleRateHz })} />

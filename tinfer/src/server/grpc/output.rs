@@ -7,7 +7,7 @@ use super::pb;
 use super::pb::output_event::Event;
 use super::setup::{Setup, Timing};
 use super::sources::{Book, source_range};
-use crate::audio::{AudioEncoder, AudioFormat};
+use crate::audio::AudioEncoder;
 use crate::{AlignmentItem, AudioChunk, StreamEvent};
 
 /// Turns engine events into protocol output for one utterance.
@@ -24,12 +24,7 @@ pub(super) struct Writer {
 
 impl Writer {
     pub fn new(setup: Arc<Setup>, book: Arc<Mutex<Book>>) -> Result<Self, Status> {
-        let container = match setup.container {
-            super::setup::Container::Raw => "pcm",
-            super::setup::Container::Wav => "wav",
-        };
-        let format: AudioFormat = format!("{container}_{}", setup.info.sample_rate).parse().map_err(audio_status)?;
-        let encoder = AudioEncoder::new(format, setup.info.sample_rate).map_err(audio_status)?;
+        let encoder = AudioEncoder::new(setup.format, setup.info.sample_rate).map_err(audio_status)?;
         Ok(Self { setup, book, encoder, held: None, end_us: 0, breaks: 0 })
     }
 

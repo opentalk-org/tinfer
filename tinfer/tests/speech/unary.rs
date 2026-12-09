@@ -59,3 +59,36 @@ async fn capabilities_describe_the_supported_subset() {
     assert!(constraints.fields.contains_key("clear_pending"));
     server.stop().await;
 }
+
+#[tokio::test]
+async fn output_is_any_format_the_server_produces_and_nothing_else() {
+    let mut server = Server::start().await;
+    let format = |codec: &str, container: &str, rate, bit_rate_bps| pb::AudioFormat {
+        codec: codec.into(),
+        container: container.into(),
+        sample_rate_hz: rate,
+        bit_rate_bps,
+        ..Default::default()
+    };
+    let opus = pb::Config { output: Some(format("opus", "ogg", Some(48_000), Some(64_000))), ..config() };
+    let mut output = server.client.synthesize_stream(pb::Request { config: Some(opus), ssml: document("Hi there") }).await.unwrap().into_inner();
+    let mut audio = Vec::new();
+    while let Some(event) = output.message().await.unwrap() {
+        if let Event::Audio(bytes) = event.event.unwrap() {
+            audio.extend(bytes);
+        }
+    }
+    assert_eq!(&audio[..4], b"OggS");
+
+    let slower = pb::Config { output: Some(format("pcm", "raw", Some(16_000), None)), ..config() };
+    let result = server.client.synthesize(pb::Request { config: Some(slower), ssml: document("Hi there") }).await.unwrap().into_inner();
+    let Some(pb::result::AudioOutput::Audio(audio)) = result.audio_output else { panic!("expected byte audio") };
+    let seconds = result.end.unwrap().duration_us.unwrap() as f64 / 1e6;
+    assert!((audio.len() as f64 / 2.0 / 16_000.0 - seconds).abs() < 0.01, "audio is at the asked rate");
+
+    for refused in [format("opus", "ogg", None, Some(64_000)), format("opus", "raw", Some(48_000), Some(64_000)), format("mp3", "mp3", Some(44_100), Some(100_000))] {
+        let request = pb::Request { config: Some(pb::Config { output: Some(refused), ..config() }), ssml: document("Hi") };
+        assert_eq!(server.client.synthesize(request).await.unwrap_err().code(), tonic::Code::Unimplemented);
+    }
+    server.stop().await;
+}

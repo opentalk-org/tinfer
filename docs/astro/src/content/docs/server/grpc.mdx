@@ -15,7 +15,7 @@ than ignoring it, so anything outside the subset below fails with a gRPC error.
 | `model` | `tinfer/<model id>` of a loaded model; unknown models fail `NOT_FOUND` |
 | `speakers` | Aliases bound to saved voices `tinfer/<voice id>`; prompts, references, blends, conditioning, and voice extensions fail `UNIMPLEMENTED` |
 | `default_voice` | Required: an alias or `tinfer/<voice id>` |
-| `output` | `pcm` + `raw` + `s16le`, mono, at the model's sample rate, `byte_stream` framing; `pcm` + `wav` for `Synthesize` only |
+| `output` | `codec` + `container`: `pcm` + `raw` (the default), `pcm` + `wav` for `Synthesize` only, `opus` + `ogg`, `mp3` + `mp3`, `ulaw` + `raw`, `alaw` + `raw`; mono, `byte_stream` framing. `sample_rate_hz` is the model's rate when left out. `bit_rate_bps` is required for Opus and MP3 |
 | `annotations` | `mark`, `break`, and one of `word`, `phoneme`, or `character`; `character` is estimated and needs `allow_approximation` |
 | `manual_flush` | Supported: input is validated immediately but rendered only at flush or finish |
 | `previous`, `next`, `seed`, `extensions`, `lexicons` | `UNIMPLEMENTED` when set |
@@ -95,7 +95,11 @@ a closed document. `cancel` ends with `End(cancelled=true)`. `update` and `clear
 
 ## Output
 
-Audio events concatenate into one raw PCM stream. Annotations are final and use the utterance
+Audio events concatenate into one stream in the requested format. The formats, rates and bit
+rates are the ones the HTTP and WebSocket endpoints produce: PCM at 8, 16, 22.05, 24, 32, 44.1
+or 48 kHz; Opus at 48 kHz and 32, 64, 96, 128 or 192 kbit/s; MP3 at 44.1 kHz and the same bit
+rates, 22.05 kHz at 32 or 24 kHz at 48; µ-law and A-law at 8 kHz. Audio is resampled from the
+model's rate. Anything else fails `UNIMPLEMENTED`. Annotations are final and use the utterance
 clock in microseconds, which includes break silence; sources are byte ranges of the original SSML.
 Word and phoneme timings are the model's predicted durations; marks and breaks are reported at
 their position on the clock. A client that stops reading fails `RESOURCE_EXHAUSTED` once

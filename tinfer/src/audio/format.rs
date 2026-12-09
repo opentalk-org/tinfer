@@ -20,8 +20,19 @@ pub struct AudioFormat {
 }
 
 impl AudioFormat {
-    const fn new(encoding: AudioEncoding, sample_rate: u32, bitrate_kbps: Option<u16>) -> Self {
-        Self { encoding, sample_rate, bitrate_kbps }
+    /// The one rule for which encodings, rates and bit rates the server produces. Every
+    /// frontend resolves its request through it, so they all offer the same formats.
+    pub fn resolve(encoding: AudioEncoding, sample_rate: u32, bitrate_kbps: Option<u16>) -> Option<Self> {
+        let produced = matches!(
+            (encoding, sample_rate, bitrate_kbps),
+            (AudioEncoding::Pcm16 | AudioEncoding::WavPcm16, 8_000 | 16_000 | 22_050 | 24_000 | 32_000 | 44_100 | 48_000, None)
+                | (AudioEncoding::MuLaw | AudioEncoding::ALaw, 8_000, None)
+                | (AudioEncoding::Mp3, 22_050, Some(32))
+                | (AudioEncoding::Mp3, 24_000, Some(48))
+                | (AudioEncoding::Mp3, 44_100, Some(32 | 64 | 96 | 128 | 192))
+                | (AudioEncoding::Opus, 48_000, Some(32 | 64 | 96 | 128 | 192))
+        );
+        produced.then_some(Self { encoding, sample_rate, bitrate_kbps })
     }
 }
 
@@ -29,27 +40,22 @@ impl FromStr for AudioFormat {
     type Err = AudioError;
 
     fn from_str(value: &str) -> Result<Self> {
+        let unknown = || AudioError::UnknownFormat(value.into());
         let parts = value.split('_').collect::<Vec<_>>();
-        let parsed = match parts.as_slice() {
-            [encoding, rate] => (*encoding, rate.parse().ok(), None),
-            [encoding, rate, bitrate] => (*encoding, rate.parse().ok(), bitrate.parse().ok()),
-            _ => return Err(AudioError::UnknownFormat(value.into())),
+        let (name, rate, bitrate) = match parts.as_slice() {
+            [name, rate] => (*name, rate, None),
+            [name, rate, bitrate] => (*name, rate, Some(bitrate.parse().map_err(|_| unknown())?)),
+            _ => return Err(unknown()),
         };
-        let format = match parsed {
-            ("pcm", Some(rate @ (8_000 | 16_000 | 22_050 | 24_000 | 32_000 | 44_100 | 48_000)), None) => {
-                Self::new(AudioEncoding::Pcm16, rate, None)
-            }
-            ("wav", Some(rate @ (8_000 | 16_000 | 22_050 | 24_000 | 32_000 | 44_100 | 48_000)), None) => {
-                Self::new(AudioEncoding::WavPcm16, rate, None)
-            }
-            ("ulaw", Some(8_000), None) => Self::new(AudioEncoding::MuLaw, 8_000, None),
-            ("alaw", Some(8_000), None) => Self::new(AudioEncoding::ALaw, 8_000, None),
-            ("mp3", Some(22_050), Some(32)) => Self::new(AudioEncoding::Mp3, 22_050, Some(32)),
-            ("mp3", Some(24_000), Some(48)) => Self::new(AudioEncoding::Mp3, 24_000, Some(48)),
-            ("mp3", Some(44_100), Some(rate @ (32 | 64 | 96 | 128 | 192))) => Self::new(AudioEncoding::Mp3, 44_100, Some(rate)),
-            ("opus", Some(48_000), Some(rate @ (32 | 64 | 96 | 128 | 192))) => Self::new(AudioEncoding::Opus, 48_000, Some(rate)),
-            _ => return Err(AudioError::UnknownFormat(value.into())),
+        let encoding = match name {
+            "pcm" => AudioEncoding::Pcm16,
+            "wav" => AudioEncoding::WavPcm16,
+            "ulaw" => AudioEncoding::MuLaw,
+            "alaw" => AudioEncoding::ALaw,
+            "mp3" => AudioEncoding::Mp3,
+            "opus" => AudioEncoding::Opus,
+            _ => return Err(unknown()),
         };
-        Ok(format)
+        Self::resolve(encoding, rate.parse().map_err(|_| unknown())?, bitrate).ok_or_else(unknown)
     }
 }
