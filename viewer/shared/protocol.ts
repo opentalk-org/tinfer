@@ -212,6 +212,8 @@ export interface CallPlan {
   bytesPerSecond: number;
   /** Each step's prompts; a step with several sends one of them, picked at random. */
   script: CallPrompt[][];
+  /** Where the server's log is read over HTTP, for its own measurements; empty reads none. */
+  serverLog: string;
 }
 
 export interface CallSample {
@@ -228,8 +230,13 @@ export interface CallSample {
   error: string | null;
 }
 
-/** `begin` when a call sends a request, `sample` when that request is over. */
-export type CallEvent = { type: "begin"; call: number; step: number } | { type: "sample"; sample: CallSample } | { type: "done" };
+/** `begin` when a call sends a request, `sample` when that request is over, `server` when the
+ * server's log tells of a stream that ended: its sample is of no call or step. */
+export type CallEvent =
+  | { type: "begin"; call: number; step: number }
+  | { type: "sample"; sample: CallSample }
+  | { type: "server"; sample: CallSample }
+  | { type: "done" };
 
 export interface AdminResult<T> {
   ok: boolean;

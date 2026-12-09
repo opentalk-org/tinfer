@@ -73,7 +73,7 @@ const Setting = styled.label`
 /** A card's editor reports nothing to the rest of the view. */
 const ignore = () => undefined;
 
-type Numeric = Exclude<keyof CallSettings, "script" | "randomVoice">;
+type Numeric = Exclude<keyof CallSettings, "script" | "randomVoice" | "serverLog">;
 
 const SETTINGS: { key: Numeric; label: string; min: number; max: number; step: number }[] = [
   { key: "calls", label: "Calls at once", min: 1, max: 500, step: 1 },
@@ -162,6 +162,10 @@ export function Script() {
             </Setting>
           ))}
         </Settings>
+      </Col>
+      <Col $gap={2.5}>
+        <Eyebrow>Server log URL</Eyebrow>
+        <Input $mono value={settings.serverLog} placeholder="http://host:port/server.log" disabled={running} onChange={(event) => change({ serverLog: event.target.value })} />
       </Col>
     </Col>
   );

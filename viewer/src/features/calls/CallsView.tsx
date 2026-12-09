@@ -91,10 +91,15 @@ function StepRow({ label, of }: { label: string; of: Summary }) {
 export function CallsView() {
   const theme = useTheme();
   const [axis, setAxis] = useState<"time" | "load">("time");
-  const { settings, running, samples, lines, labels, startedAt, endedAt, start, stop } = useCalls();
+  const [side, setSide] = useState<"local" | "server">("local");
+  const { settings, running, samples, serverSamples, lines, labels, startedAt, endedAt, start, stop } = useCalls();
   const context = useLintContext();
-  const all = useMemo(() => summary(samples), [samples]);
-  const series = useMemo(() => buckets(samples, Math.max(1, Math.round(settings.seconds / 120))), [samples, settings.seconds]);
+  const logged = settings.serverLog.trim() !== "";
+  // The tiles and the charts show one side's measurements; the grid and the table are of the
+  // calls made here, which the server's log cannot be matched to.
+  const shown = logged && side === "server" ? serverSamples : samples;
+  const all = useMemo(() => summary(shown), [shown]);
+  const series = useMemo(() => buckets(shown, Math.max(1, Math.round(settings.seconds / 120))), [shown, settings.seconds]);
   const steps = useMemo(() => labels.map((label, step) => ({ label, of: summary(samples.filter((sample) => sample.step === step)) })), [samples, labels]);
   const latency: Series[] = [["p95", theme.series[1], (bucket) => bucket.p95], ["p50", theme.series[0], (bucket) => bucket.p50]];
   const rate: Series[] = [["Requests", theme.series[0], (bucket) => bucket.rate]];
@@ -134,6 +139,11 @@ export function CallsView() {
             <b>{value}</b>
           </Tile>
         ))}
+        {logged && (
+          <div style={{ marginLeft: "auto", alignSelf: "center" }}>
+            <Segmented value={side} onChange={setSide} options={[{ value: "local", label: "Local" }, { value: "server", label: "Server" }]} />
+          </div>
+        )}
       </Tiles>
       <Pane style={{ gridColumn: "2 / -1" }}>
         <Head>

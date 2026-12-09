@@ -1,3 +1,4 @@
+import { streamSample } from "../electron/server-log";
 import { describe, expect, it } from "vitest";
 
 import type { CallEvent, CallPlan, CallSample, RunSpec } from "../shared/protocol";
@@ -16,7 +17,7 @@ function answer(run: Run): void {
 
 function simulate(plan: Partial<CallPlan>): Promise<CallSample[]> {
   const samples: CallSample[] = [];
-  const whole = { calls: 2, seconds: 0.5, callerShare: 0.5, callerSpread: 0, staggerMs: 0, bytesPerSecond: 48000, script: [[{ chars: 5, spec: SPEC }], [{ chars: 9, spec: SPEC }]], ...plan };
+  const whole = { calls: 2, seconds: 0.5, callerShare: 0.5, callerSpread: 0, staggerMs: 0, bytesPerSecond: 48000, script: [[{ chars: 5, spec: SPEC }], [{ chars: 9, spec: SPEC }]], serverLog: "", ...plan };
   return new Promise((resolve) => {
     new Calls(whole, answer, (event: CallEvent) => {
       if (event.type === "sample") samples.push(event.sample);
@@ -53,7 +54,7 @@ describe("simulated calls", () => {
   it("stops when told to", async () => {
     const samples: CallSample[] = [];
     const done = new Promise<void>((resolve) => {
-      const calls = new Calls({ calls: 3, seconds: 60, callerShare: 0.5, callerSpread: 0, staggerMs: 0, bytesPerSecond: 48000, script: [[{ chars: 5, spec: SPEC }]] }, answer, (event) => {
+      const calls = new Calls({ calls: 3, seconds: 60, callerShare: 0.5, callerSpread: 0, staggerMs: 0, bytesPerSecond: 48000, script: [[{ chars: 5, spec: SPEC }]], serverLog: "" }, answer, (event) => {
         if (event.type === "sample") samples.push(event.sample);
         if (event.type === "done") resolve();
       });
@@ -62,4 +63,12 @@ describe("simulated calls", () => {
     await done;
     expect(samples).toHaveLength(3);
   });
+});
+
+it("a stream line of the server's log is a sample of when the stream began", () => {
+  const line = '15:45:00.154 stream id=1 model=codeclm voice=oink streams=1 chars=236 wait_ms=4 first_audio_ms=209 total_ms=612 audio_s=14.60 speed=23.9 chunks=9 stalled_ms=0 outcome="done"';
+  expect(streamSample(line)).toEqual({ call: -1, step: -1, at: 56_700_154 - 612 - 4, chars: 236, firstMs: 209, totalMs: 612, audioMs: 14_600, stallMs: 0, error: null });
+  const cut = line.replace("first_audio_ms=209", "first_audio_ms=-").replace('"done"', '"Cancelled"');
+  expect(streamSample(cut)).toMatchObject({ firstMs: null, error: "Cancelled" });
+  expect(streamSample("15:44:59.486 take model=codeclm stream=1 prompts=1 prompt_rows=53 rows=227")).toBeNull();
 });

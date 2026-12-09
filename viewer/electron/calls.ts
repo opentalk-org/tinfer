@@ -1,6 +1,10 @@
 import type { AudioFormatSpec, CallEvent, CallPlan, CallPrompt, CallSample, RunSpec } from "../shared/protocol";
 import { Meter } from "./meter";
 import { Run, wait } from "./runs";
+import { ServerLog } from "./server-log";
+
+/** The server logs a stream when it closes, a moment after its last audio. */
+const LOG_SETTLE_MS = 1500;
 
 /** A request that failed has no audio to wait out; the call tries its next one after this. */
 const FAILED_GAP_MS = 1000;
@@ -27,8 +31,20 @@ export class Calls {
     private readonly launch: Launch,
     private readonly send: (event: CallEvent) => void,
   ) {
-    const calls = Array.from({ length: plan.calls }, (_, call) => this.converse(call));
-    void Promise.allSettled(calls).then(() => send({ type: "done" }));
+    void this.run();
+  }
+
+  private async run(): Promise<void> {
+    const log = this.plan.serverLog ? new ServerLog(this.plan.serverLog, (sample) => this.send({ type: "server", sample })) : null;
+    // A log that cannot be read leaves the server's side empty; the calls run all the same.
+    const reading = (await log?.start().then(() => true, () => false)) ?? false;
+    await Promise.allSettled(Array.from({ length: this.plan.calls }, (_, call) => this.converse(call)));
+    log?.stop();
+    if (reading) {
+      await wait(LOG_SETTLE_MS, new AbortController().signal);
+      await log!.read().catch(() => undefined);
+    }
+    this.send({ type: "done" });
   }
 
   stop(): void {

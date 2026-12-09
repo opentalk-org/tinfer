@@ -38,6 +38,8 @@ export interface CallSettings {
   staggerSeconds: number;
   /** Each request is said by a voice of the model picked at random, in place of the selected one. */
   randomVoice: boolean;
+  /** Where the server's log is read over HTTP while calls run; empty reads none. */
+  serverLog: string;
 }
 
 const GREETING = "Dzień dobry, tu wirtualna asystentka biura obsługi. W czym mogę pomóc?";
@@ -55,6 +57,7 @@ const DEFAULTS: CallSettings = {
   callerSpread: 80,
   staggerSeconds: 6,
   randomVoice: false,
+  serverLog: "",
 };
 
 /** Where one simulated call is. */
@@ -71,6 +74,8 @@ interface CallsState {
   /** The labels of the script the samples belong to, one per request of a call. */
   labels: string[];
   samples: CallSample[];
+  /** The streams of the same time as the server measured them, from its log. */
+  serverSamples: CallSample[];
   lines: Line[];
   startedAt: number;
   endedAt: number | null;
@@ -121,6 +126,7 @@ export const useCalls = create<CallsState>((set, get) => ({
   running: false,
   labels: [],
   samples: [],
+  serverSamples: [],
   lines: [],
   startedAt: 0,
   endedAt: null,
@@ -144,8 +150,9 @@ export const useCalls = create<CallsState>((set, get) => ({
       const built = steps.map((step) => textsOf(step, language, context).flatMap((text) => voices.map((each) => prompt(text, each))));
       if (voices.length === 0) return toast("bad", "The model has no voices.");
       pending.length = 0;
+      pendingServer.length = 0;
       lines = Array.from({ length: settings.calls }, () => ({ step: null, last: null }));
-      set({ running: true, samples: [], lines, labels: steps.map((step) => step.label), startedAt: performance.now(), endedAt: null });
+      set({ running: true, samples: [], serverSamples: [], lines, labels: steps.map((step) => step.label), startedAt: performance.now(), endedAt: null });
       void bridge.startCalls({
         calls: settings.calls,
         seconds: settings.seconds,
@@ -154,6 +161,7 @@ export const useCalls = create<CallsState>((set, get) => ({
         staggerMs: settings.staggerSeconds * 1000,
         bytesPerSecond: built[0][0].bytesPerSecond,
         script: built.map((options) => options.map((option) => option.prompt)),
+        serverLog: settings.serverLog.trim(),
       });
     } catch (error) {
       if (!(error instanceof SettingsError)) throw error;
@@ -166,12 +174,13 @@ export const useCalls = create<CallsState>((set, get) => ({
 
 /** Events arrive many a second; they are gathered here and published once per frame. */
 const pending: CallSample[] = [];
+const pendingServer: CallSample[] = [];
 let lines: Line[] = [];
 let scheduled = false;
 
 function publish(): void {
   scheduled = false;
-  useCalls.setState((state) => ({ samples: [...state.samples, ...pending.splice(0)], lines: [...lines] }));
+  useCalls.setState((state) => ({ samples: [...state.samples, ...pending.splice(0)], serverSamples: [...state.serverSamples, ...pendingServer.splice(0)], lines: [...lines] }));
 }
 
 bridge.onCallEvent((event) => {
@@ -181,6 +190,7 @@ bridge.onCallEvent((event) => {
     return;
   }
   if (event.type === "begin") lines[event.call] = { ...lines[event.call], step: event.step };
+  else if (event.type === "server") pendingServer.push(event.sample);
   else {
     pending.push(event.sample);
     lines[event.sample.call] = { step: null, last: event.sample };
