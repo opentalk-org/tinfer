@@ -36,6 +36,9 @@ pub struct Slot {
     pub guidance: f32,
     pub temperature: f32,
     pub seed: u32,
+    /// More of its text is to come, so it cannot end: after a finished sentence the model
+    /// would end at a few words of the next instead of starting on them.
+    pub open: i32,
 }
 
 /// A prompt row the host adds to a step, after the slots' rows.

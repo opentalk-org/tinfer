@@ -119,15 +119,15 @@ fn source_ranges_and_alignment_index_the_original_utf8_input() {
 }
 
 #[test]
-fn read_ahead_models_render_their_last_unit_once_input_ends() {
+fn read_ahead_models_render_their_last_unit_once_a_pause_ends_a_sentence() {
     let engine = incremental_engine();
     let stream = engine.create_stream("stub", "default", engine.stream_params()).unwrap();
-    stream.add_text("hello world").unwrap();
+    stream.add_text("Hello world.").unwrap();
     std::thread::sleep(Duration::from_millis(20));
     assert!(stream.get_audio().unwrap().is_empty());
 
     let chunks = stream.collect_audio().unwrap();
-    assert_eq!(chunks.iter().map(|chunk| chunk.source.clone()).collect::<Vec<_>>(), vec![0..11]);
+    assert_eq!(chunks.iter().map(|chunk| chunk.source.clone()).collect::<Vec<_>>(), vec![0..6, 6..12]);
     engine.stop().unwrap();
 }
 
@@ -151,15 +151,16 @@ fn incremental_models_receive_text_while_earlier_units_render() {
 }
 
 #[test]
-fn incremental_models_receive_committed_text_without_sentence_splitting() {
-    let mut model = common::stub_model();
-    model.model = "stub-incremental".into();
-    let engine = Engine::new(common::config(vec![model])).unwrap();
+fn incremental_models_receive_whole_words_as_they_arrive() {
+    let engine = incremental_engine();
     let stream = engine.create_stream("stub", "default", engine.stream_params()).unwrap();
-    stream.add_text("Dr. Smith went home. Another sentence follows.").unwrap();
+    stream.add_text("Dr. Smith went home. Another sen").unwrap();
+    // The words there are reach the model; the word still arriving waits for its end.
+    std::thread::sleep(Duration::from_millis(30));
+    stream.add_text("tence follows.").unwrap();
     stream.force_generate().unwrap();
 
     let spans = stream.collect_audio().unwrap().into_iter().map(|chunk| chunk.source).collect::<Vec<_>>();
-    assert_eq!(spans, vec![0..46]);
+    assert_eq!((spans[0].clone(), spans[spans.len() - 1].end), (0..29, 46));
     engine.stop().unwrap();
 }

@@ -12,6 +12,8 @@ use crate::text::{Boundary, PreparedChunk};
 pub(crate) struct PreparedUnit {
     pub text: String,
     pub source: Range<usize>,
+    /// It goes on with the chunk of the unit before it.
+    pub continues: bool,
     pub tokens: Vec<Token>,
     /// The styles open at its start and what the markup asks for inside it.
     pub styles: Vec<Styling>,
@@ -21,7 +23,7 @@ pub(crate) struct PreparedUnit {
 /// One unit per piece of at most `max` tokens; a chunk that fits is one unit, unchanged.
 pub(crate) fn segment(chunk: PreparedChunk, tokens: Vec<Token>, max: usize) -> Vec<PreparedUnit> {
     if tokens.len() <= max {
-        return vec![PreparedUnit { text: chunk.text, source: chunk.source, tokens, styles: Vec::new(), cues: Vec::new() }];
+        return vec![PreparedUnit { text: chunk.text, source: chunk.source, continues: chunk.continues, tokens, styles: Vec::new(), cues: Vec::new() }];
     }
     let cuts = cuts(&tokens, max);
     // A running maximum: the pieces' texts partition the chunk even where sources step back.
@@ -45,7 +47,9 @@ pub(crate) fn segment(chunk: PreparedChunk, tokens: Vec<Token>, max: usize) -> V
             .map(|token| Token { source: rebase(&token.source, low, high), ..token })
             .collect::<Vec<_>>();
         let end = if index + 1 == cuts.len() { chunk.source.end } else { chunk.source.start + high };
-        units.push(PreparedUnit { text: chunk.text[low..high].to_owned(), source: chunk.source.start + low..end, tokens: piece, styles: Vec::new(), cues: Vec::new() });
+        // A piece cut for length is a unit of its own to every model.
+        let continues = index == 0 && chunk.continues;
+        units.push(PreparedUnit { text: chunk.text[low..high].to_owned(), source: chunk.source.start + low..end, continues, tokens: piece, styles: Vec::new(), cues: Vec::new() });
     }
     units
 }
@@ -116,7 +120,7 @@ mod tests {
     }
 
     fn units(text: &str, offset: usize, tokens: Vec<Token>, max: usize) -> Vec<PreparedUnit> {
-        let chunk = PreparedChunk { text: text.to_owned(), source: offset..offset + text.len() + 1 };
+        let chunk = PreparedChunk { text: text.to_owned(), source: offset..offset + text.len() + 1, continues: false };
         let units = segment(chunk, tokens.clone(), max);
         assert!(units.iter().all(|unit| (1..=max).contains(&unit.tokens.len())), "every unit fits");
         assert_eq!(units.iter().map(|unit| unit.text.as_str()).collect::<String>(), text, "unit texts partition the chunk");

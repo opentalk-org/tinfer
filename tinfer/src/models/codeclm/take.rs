@@ -5,8 +5,9 @@ use std::collections::VecDeque;
 use std::ops::Range;
 
 use super::align::Pointer;
-use super::native::{CODEBOOKS, PAGE, TABLE_PAGES};
+use super::native::{CODEBOOKS, PAGE, Slot, TABLE_PAGES};
 use crate::AlignmentType;
+use crate::gpu::{Event, Pinned};
 
 /// Frames of left context a codec window decodes before the frames it hands out.
 pub(super) const CONTEXT: usize = 8;
@@ -33,15 +34,17 @@ pub(super) struct Track {
     /// The audio carried from the unit before, which the prompt goes on with after its
     /// tokens: rows of codes under the delay pattern.
     pub codes: Vec<[i32; CODEBOOKS]>,
+    /// The last rows of `codes` that the take itself generated, before its text grew.
+    pub own: usize,
     /// Prompt rows handed to a step so far.
     pub filled: usize,
     pub pages: Vec<u32>,
 }
 
 impl Track {
-    /// Pages for its prompt and `rows` generated rows, within what a table lists.
+    /// Pages for its prompt and the take's `rows` generated rows, within what a table lists.
     pub fn pages_for(&self, rows: usize) -> usize {
-        (self.prompt() + rows).div_ceil(PAGE).min(TABLE_PAGES)
+        (self.prompt() - self.own + rows).div_ceil(PAGE).min(TABLE_PAGES)
     }
 
     /// Rows of its prompt.
@@ -69,6 +72,20 @@ pub(super) struct Take {
     pub pointer: Option<Pointer>,
     /// Changes of the tag guidance to come: each holds once so many words are said.
     pub schedule: VecDeque<(usize, f32)>,
+    /// Words of the text to say before pausing for more of it; none says it all.
+    pub until: Option<usize>,
+    /// The rows it had when those words were said: its audio stops there until its text grows.
+    pub pause: Option<usize>,
+    /// Paused with all the audio it can give handed out; it takes no steps.
+    pub resting: bool,
+    /// Its rows as of its pause, which its longer text is followed by, and the end of their copy.
+    pub record: Option<(Pinned<i32>, Event)>,
+    /// The text it carries from the unit before, and how its slots sample.
+    pub carried: Option<Vec<i32>>,
+    pub sampling: Slot,
+    /// Times its prompt ran, once and again each time its text grew, and the rows of those runs.
+    pub prompts: usize,
+    pub prompt_rows: usize,
     pub voice: usize,
     /// The slot that samples, and with guidance the slot of the text without tags after it.
     pub tracks: Vec<Track>,
@@ -111,9 +128,11 @@ impl Take {
         let last = self.ended && complete == all;
         let settled = if last { complete } else { complete.saturating_sub(HOLD) };
         let fresh = settled.saturating_sub(self.emitted);
-        let due = match self.emitted {
-            0 => fresh >= FIRST,
-            emitted => fresh >= EVERY.min(emitted),
+        let due = match (self.pause, self.emitted) {
+            // Nothing follows a pause for a while, so what is settled leaves at once.
+            (Some(_), _) => fresh > 0,
+            (None, 0) => fresh >= FIRST,
+            (None, emitted) => fresh >= EVERY.min(emitted),
         };
         (last || due).then(|| Window { decoded: first..complete.max(first + 1), sent: self.emitted..settled.max(self.emitted), last })
     }
@@ -124,6 +143,7 @@ mod tests {
     use std::collections::VecDeque;
 
     use super::{Take, Track, Window, row_limit};
+    use crate::models::codeclm::native::Slot;
     use crate::AlignmentType;
 
     fn take(rows: usize, emitted: usize, ended: bool) -> Take {
@@ -138,8 +158,16 @@ mod tests {
             words: Vec::new(),
             pointer: None,
             schedule: VecDeque::new(),
+            until: None,
+            pause: None,
+            resting: false,
+            record: None,
+            carried: None,
+            sampling: Slot::default(),
+            prompts: 1,
+            prompt_rows: 3,
             voice: 0,
-            tracks: vec![Track { slot: 0, tokens: vec![1, 2, 3], codes: Vec::new(), filled: 3, pages: Vec::new() }],
+            tracks: vec![Track { slot: 0, tokens: vec![1, 2, 3], codes: Vec::new(), own: 0, filled: 3, pages: Vec::new() }],
             ready: Some(0),
             rows,
             ended,
@@ -171,6 +199,14 @@ mod tests {
     }
 
     #[test]
+    fn a_paused_take_gives_what_is_settled_and_no_last_chunk() {
+        let paused = |rows, emitted| Take { pause: Some(rows), ..take(rows, emitted, false) };
+        assert_eq!(paused(40, 12).window(96), Some(Window { decoded: 4..33, sent: 12..29, last: false }));
+        assert_eq!(paused(40, 29).window(96), None);
+        assert_eq!(paused(9, 0).window(96), None);
+    }
+
+    #[test]
     fn a_window_past_the_limit_is_cut_and_not_the_last() {
         assert_eq!(take(207, 20, true).window(96), Some(Window { decoded: 12..108, sent: 20..104, last: false }));
     }
@@ -184,7 +220,10 @@ mod tests {
 
     #[test]
     fn pages_cover_the_prompt_and_the_rows() {
-        let track = Track { slot: 0, tokens: vec![0; 20], codes: vec![[0; 8]; 10], filled: 0, pages: Vec::new() };
+        let track = Track { slot: 0, tokens: vec![0; 20], codes: vec![[0; 8]; 10], own: 0, filled: 0, pages: Vec::new() };
         assert_eq!((track.pages_for(34), track.pages_for(35), track.pages_for(100_000)), (1, 2, 48));
+        // Rows it generated and runs again with a longer text are counted once.
+        let again = Track { own: 6, ..track };
+        assert_eq!((again.pages_for(40), again.pages_for(41)), (1, 2));
     }
 }

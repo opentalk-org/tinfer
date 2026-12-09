@@ -12,7 +12,7 @@ use super::admit::FILL_ROWS;
 use super::carry::Carry;
 use super::lanes::{FIRST, Item, LATER, Lane};
 use super::native::{Network, POINTER, PointerHead, Pool, ROW_STEP, RowInput, Slot, State, Steps, forward};
-use super::shared::{Chunk, Request, Shared};
+use super::shared::{Chunk, Request, Shared, Stage};
 use super::take::{MAX_ROWS, Take};
 use super::tokens::Frame;
 use super::voices::{VOICE_ROWS, VOICE_TABLES, Voices};
@@ -48,6 +48,8 @@ pub(super) struct Serve {
     pub(super) steps: Steps,
     pub(super) voices: Voices,
     pub(super) waiting: VecDeque<Request>,
+    /// Longer texts for takes that rest, waiting for pages.
+    pub(super) extensions: VecDeque<Request>,
     /// Voices to run into the cache before the next requests.
     pub(super) preloads: VecDeque<(String, PathBuf)>,
     pub(super) takes: Vec<Take>,
@@ -61,7 +63,7 @@ pub(super) struct Serve {
     later: Lane,
     /// Later chunks due, waiting for the next batched codec call.
     pub(super) deferred: Vec<Item>,
-    shared: Arc<Shared>,
+    pub(super) shared: Arc<Shared>,
     index: u64,
     pub(super) previous: Option<Turn>,
     /// Where turns copy the slots, by turn parity: one is read while the next is written.
@@ -104,6 +106,7 @@ impl Serve {
             state,
             steps,
             waiting: VecDeque::new(),
+            extensions: VecDeque::new(),
             preloads: VecDeque::new(),
             takes: Vec::new(),
             head,
@@ -147,10 +150,11 @@ impl Serve {
         let slots = last_slot.map_or(0, |last| last.next_multiple_of(ROW_STEP));
         let (rows, keys, going_live) = self.fill(slots);
         self.grow()?;
-        let generating = self.takes.iter().any(|take| take.ready.is_some() && !take.sealed && !take.cancelled);
+        let generating = self.takes.iter().any(|take| take.ready.is_some() && !take.sealed && !take.cancelled && !take.resting);
         let mut queued = None;
         if generating || !rows.is_empty() {
-            let urgent = !self.waiting.is_empty() || self.takes.iter().any(|take| take.emitted == 0);
+            // A take whose text grew has a listener waiting too: its audio stopped where it paused.
+            let urgent = !self.waiting.is_empty() || self.takes.iter().any(|take| !take.resting && (take.emitted == 0 || take.ready.is_none()));
             let count = if urgent { 1 } else { CHECK };
             let timed = self.head.is_some() && self.takes.iter().any(|take| take.pointer.is_some());
             let mut pointed = Vec::new();
@@ -183,7 +187,8 @@ impl Serve {
         // With nothing queued the loop would spin on the codec's events; it waits for them.
         let resting = self.previous.is_none();
         self.hand_over(resting, resting)?;
-        Ok(!self.takes.is_empty() || !self.waiting.is_empty() || self.previous.is_some() || self.first.busy() || self.later.busy())
+        let working = self.takes.iter().any(|take| !take.resting) || !self.waiting.is_empty() || !self.extensions.is_empty();
+        Ok(working || self.previous.is_some() || self.first.busy() || self.later.busy())
     }
 
     /// Reads what `turn` left: how far each take is, where it is in its words, and which
@@ -200,12 +205,22 @@ impl Serve {
                     pointer.key(*token, pointed(0, turn.slots + row));
                 }
             }
-            for take in self.takes.iter_mut().filter(|take| take.ready.is_some_and(|ready| ready <= turn.index)) {
+            for take in self.takes.iter_mut().filter(|take| take.pause.is_none() && take.ready.is_some_and(|ready| ready <= turn.index)) {
                 let (slot, before, after) = (take.slot(), take.rows, snapshot[take.slot()].count as usize);
                 let Some(pointer) = &mut take.pointer else { continue };
-                // A live slot records a row every step of a turn, from its first.
+                // A live slot records a row every step of a turn, from its first. The rows
+                // after the one that said the last word to say are dropped.
                 for step in 0..after - before {
                     pointer.advance(pointed(step, slot));
+                    if take.until.is_some_and(|until| pointer.said() >= until) {
+                        take.pause = Some(before + step + 1);
+                        break;
+                    }
+                }
+                if take.pause.is_some() {
+                    for track in &take.tracks {
+                        self.state.set_live(&mut self.lm, track.slot, false)?;
+                    }
                 }
                 let said = pointer.said();
                 while let Some((_, guidance)) = take.schedule.pop_front_if(|(words, _)| *words <= said) {
@@ -214,19 +229,25 @@ impl Serve {
             }
         }
         self.spare_pointed.extend(turn.pointed);
-        let mut firsts = Vec::new();
-        for take in self.takes.iter_mut().filter(|take| take.ready.is_some_and(|ready| ready <= turn.index)) {
+        let (mut firsts, mut rested) = (Vec::new(), Vec::new());
+        for (position, take) in self.takes.iter_mut().enumerate().filter(|(_, take)| take.ready.is_some_and(|ready| ready <= turn.index)) {
             let slot = snapshot[take.slot()];
-            (take.rows, take.ended) = (slot.count as usize, slot.live == 0);
-            if take.decoding || take.cancelled {
+            (take.rows, take.ended) = take.pause.map_or((slot.count as usize, slot.live == 0), |rows| (rows, false));
+            if take.decoding || take.cancelled || take.resting {
                 continue;
             }
             let limit = if take.emitted == 0 { FIRST.frames } else { LATER.frames };
-            let Some(window) = take.window(limit) else { continue };
+            let Some(window) = take.window(limit) else {
+                rested.extend(take.pause.map(|_| position));
+                continue;
+            };
             take.decoding = true;
             take.sealed = window.last;
             let item = Item { stream: take.stream, unit: take.unit, slot: take.slot(), window };
             if take.emitted == 0 { firsts.push(item) } else { self.deferred.push(item) }
+        }
+        for position in rested {
+            self.rest(position)?;
         }
         if !firsts.is_empty() {
             let started = Instant::now();
@@ -263,7 +284,8 @@ impl Serve {
             }
             let alignment = take.pointer.as_ref().and_then(|pointer| pointer.alignment(take.alignment, &take.text, &item.window.sent, item.window.last));
             take.emitted = item.window.sent.end;
-            self.shared.deliver(take.stream, Chunk { unit: take.unit, audio, alignment, last: item.window.last });
+            let stage = if item.window.last { Stage::Ended } else { Stage::Running };
+            self.shared.deliver(take.stream, Chunk { unit: take.unit, audio, alignment, stage });
             if item.window.last {
                 self.keep(position)?;
                 self.free(position)?;

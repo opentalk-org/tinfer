@@ -53,6 +53,16 @@ impl Pointer {
         Self { words: words.into_iter().map(|(span, _)| span).collect(), tokens, carried: carried.len(), keys: Vec::new(), said: Vec::new() }
     }
 
+    /// Points into a longer text from here on: `words` as `new` takes them, with `rows` rows
+    /// generated. The keys come again as the text's rows run again.
+    pub fn extend(&mut self, words: Vec<(Range<usize>, usize)>, shift: usize, rows: usize) {
+        self.tokens.truncate(1 + self.carried);
+        self.tokens.extend(words.iter().map(|(_, last)| last + 1 + shift));
+        self.words = words.into_iter().map(|(span, _)| span).collect();
+        self.keys.clear();
+        self.said.truncate(rows);
+    }
+
     /// Takes `key`, the head's key of the prompt's token `token`, when it is the next one.
     pub fn key(&mut self, token: usize, key: &[f32]) {
         let held = self.keys.len() / key.len();
@@ -175,6 +185,16 @@ mod tests {
         pointer.advance(&[1.0]);
         pointer.advance(&[1.0]);
         assert_eq!(pointer.said(), 2);
+    }
+
+    #[test]
+    fn a_longer_text_keeps_what_was_said_and_points_at_its_new_words() {
+        let mut pointer = Pointer { keys: vec![0.0, 1.0], said: vec![0, 1, 1, 1], ..Pointer::new(&[], vec![(0..3, 0)], 0) };
+        pointer.extend(vec![(0..3, 0), (4..6, 2), (7..11, 3)], 0, 2);
+        assert_eq!((pointer.tokens.as_slice(), pointer.said(), pointer.keys.len()), ([0, 1, 3, 4].as_slice(), 1, 0));
+        pointer.keys = vec![0.0, 0.0, 5.0, 9.0];
+        pointer.advance(&[1.0]);
+        assert_eq!((pointer.said(), pointer.words.len()), (2, 3));
     }
 
     #[test]

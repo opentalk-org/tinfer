@@ -11,8 +11,9 @@ pub enum TextInput {
     /// Sentence-aligned units, one at a time: the next unit arrives only after the previous
     /// one is finished. Suits models that need a whole utterance to plan durations.
     Sentences,
-    /// Committed text arrives as soon as it is committed, while earlier units still render.
-    /// Suits autoregressive models that consume text incrementally.
+    /// Text arrives in whole words as soon as they are there, while earlier units still
+    /// render, and a unit tells whether it goes on with the text before it. Suits
+    /// autoregressive models that consume text incrementally.
     Incremental,
 }
 
@@ -105,6 +106,10 @@ pub struct Unit {
     pub id: u64,
     pub text: String,
     pub scope: Scope,
+    /// The unit is more text of the chunk of sentences the unit before it is in. Only an
+    /// incremental model gets such units; a unit that does not continue starts a chunk, as
+    /// every unit of a sentence model does, and the text before it is complete.
+    pub continues: bool,
     /// The styles open where the unit starts, and what the markup asks for inside it, as
     /// its tokens were made with.
     pub styles: Vec<Styling>,

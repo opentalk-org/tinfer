@@ -14,9 +14,9 @@ pub(super) const FILL_ROWS: usize = FILL_BUCKETS[FILL_BUCKETS.len() - 1];
 
 /// Rows a take may run ahead of the pages the host has given it: the steps of this turn and
 /// the next, as the host sees a turn's counters one turn late.
-const AHEAD: usize = 2 * CHECK + 2;
+pub(super) const AHEAD: usize = 2 * CHECK + 2;
 /// The text and audio tokens around a prompt's text.
-const FRAME: usize = 2;
+pub(super) const FRAME: usize = 2;
 /// Turns text rows wait for a tile of their own before they take one as they are.
 const HELD_TURNS: usize = 2;
 
@@ -25,9 +25,11 @@ impl Serve {
         for command in commands {
             match command {
                 Command::Start(request) => self.waiting.push_back(*request),
+                Command::Extend(request) => self.extensions.push_back(*request),
                 Command::Close(stream) => {
                     self.carried.remove(&stream);
                     self.waiting.retain(|request| request.stream != stream);
+                    self.extensions.retain(|request| request.stream != stream);
                     self.takes.iter_mut().filter(|take| take.stream == stream).for_each(|take| take.cancelled = true);
                 }
                 Command::Voice(name, path) => self.preloads.push_back((name, path)),
@@ -43,6 +45,12 @@ impl Serve {
         // A voice the pool has no room for now is run when a stream first asks for it.
         while let Some((name, path)) = self.preloads.pop_front() {
             self.voices.get(&mut self.lm, &self.network, &mut self.pool, &name, &path, 0)?;
+        }
+        while let Some(request) = self.extensions.pop_front() {
+            if !self.extend(&request)? {
+                self.extensions.push_front(request);
+                break;
+            }
         }
         while let Some(position) = self.waiting.iter().position(|request| !self.follows(request)) {
             let request = &self.waiting[position];
@@ -77,6 +85,7 @@ impl Serve {
         let cap = row_limit(request.ids.len() + FRAME, prompts[0].len() + codes.len());
         let slots = prompts.iter().map(|_| self.free_slots.pop_first().expect("free slots were counted")).collect::<Vec<_>>();
         let mut tracks = Vec::new();
+        let mut sampling = Slot::default();
         for (tokens, slot) in prompts.into_iter().zip(&slots) {
             let prompt = tokens.len() + codes.len();
             let pages = self.pool.take((prompt + AHEAD).div_ceil(PAGE)).expect("free pages were counted");
@@ -95,10 +104,12 @@ impl Serve {
                 guidance: request.params.tag_guidance,
                 temperature: request.params.temperature,
                 seed: request.seed,
+                open: i32::from(request.until.is_some()),
                 ..Slot::default()
             };
             self.state.write(&mut self.lm, *slot, state)?;
-            tracks.push(Track { slot: *slot, tokens, codes: codes.clone(), filled: 0, pages });
+            sampling = state;
+            tracks.push(Track { slot: *slot, tokens, codes: codes.clone(), own: 0, filled: 0, pages });
         }
         self.takes.push(Take {
             stream: request.stream,
@@ -111,6 +122,14 @@ impl Serve {
             words: request.words.iter().map(|(_, last)| *last).collect(),
             pointer: request.timed.then(|| Pointer::new(carry.as_ref().map_or(&[], |carry| &carry.words), request.words, shift)),
             schedule: request.schedule.into(),
+            until: request.until,
+            pause: None,
+            resting: false,
+            record: None,
+            carried: carried.map(<[i32]>::to_vec),
+            sampling,
+            prompts: 1,
+            prompt_rows: tracks.iter().map(Track::prompt).sum(),
             voice,
             tracks,
             ready: None,

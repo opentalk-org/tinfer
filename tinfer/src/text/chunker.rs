@@ -11,6 +11,9 @@ pub(crate) struct PreparedChunk {
     /// UTF-8 byte range of the input; it starts where `text` starts and also covers the
     /// whitespace up to the next chunk.
     pub source: Range<usize>,
+    /// It is more text of the chunk before it, which an incremental model takes piece by
+    /// piece; a chunk the chunker makes starts one.
+    pub continues: bool,
 }
 
 /// A chunk shorter than this takes the next sentence too: a short sentence rendered alone
@@ -69,7 +72,7 @@ impl Chunker {
             .map(|text| {
                 let source = start..start + text.len();
                 start = source.end;
-                PreparedChunk { text, source }
+                PreparedChunk { text, source, continues: false }
             })
             .collect()
     }

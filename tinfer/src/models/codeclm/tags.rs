@@ -210,7 +210,7 @@ mod tests {
         assert!(words.iter().all(|(_, last)| !tokens[*last].source.is_empty()));
 
         let scope = Scope { voice: String::new(), language: String::new(), controls: crate::models::Controls::NEUTRAL, gain: 1.0 };
-        let unit = Unit { id: 0, text: text.into(), scope, styles: Vec::new(), cues, tokens: tokens.clone() };
+        let unit = Unit { id: 0, text: text.into(), scope, continues: false, styles: Vec::new(), cues, tokens: tokens.clone() };
         let steering = vocabulary.steering(&unit, 1.0, Some(&words));
         assert_eq!((steering.start, steering.later.as_slice()), (0.0, [(2, 2.0), (4, 0.0)].as_slice()));
         let ids = tokens.iter().map(|token| token.id).collect::<Vec<_>>();

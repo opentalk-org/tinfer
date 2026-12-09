@@ -2,7 +2,6 @@ use std::collections::VecDeque;
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
-
 use super::engine::Delivery;
 use super::input::{Opened, Timed};
 use super::registry::EntryId;
@@ -12,7 +11,7 @@ use super::timeline::Barrier;
 use super::units::Marks;
 use crate::markup::Resolution;
 use crate::models::{Scope, StepInput, TextInput, Unit};
-use crate::text::{Chunker, Input, PreparedChunk};
+use crate::text::{Chunker, PreparedChunk};
 use crate::trace::Outlet;
 use crate::{Result, StreamParams};
 
@@ -46,6 +45,10 @@ pub(crate) struct Request {
     pub map: TextMap,
     /// Bytes of `text` already handed to the model.
     pub committed: usize,
+    /// Where the chunk of sentences an incremental model is taking piece by piece starts.
+    pub group: usize,
+    /// The next text an incremental model takes starts a chunk of sentences.
+    pub fresh: bool,
     pub events: VecDeque<(usize, Barrier)>,
     pub marks: Marks,
     /// Units handed to the model; also the next unit id.
@@ -109,6 +112,8 @@ impl Request {
             input_length: 0,
             map: TextMap::default(),
             committed: 0,
+            group: 0,
+            fresh: true,
             events: VecDeque::new(),
             marks: Marks::default(),
             text_index: 0,
@@ -202,55 +207,13 @@ impl Request {
             && (self.deliverable() || (!self.rendering.is_empty() && (!self.waiting || self.end_of_input())))
     }
 
-    fn commit(&mut self, now: Instant) -> Result<()> {
-        let expired = self.deadline.is_some_and(|deadline| deadline <= now);
-        if self.run_drained() {
-            if self.forced || expired {
-                self.input_ended = true;
-            }
-            self.forced = false;
-            if self.drained() && self.input_ended {
-                self.deadline = None;
-            }
-            return Ok(());
-        }
-        let limit = self.limit();
-        let pending = &self.text[self.committed..limit];
-        // Text before an event is complete: the event cannot take effect until it renders.
-        // A finished stream sends no more text, however many runs its events split it into.
-        let input = match (self.forced || self.finished || !self.events.is_empty(), expired) {
-            (true, _) => Input::Ended,
-            (false, true) => Input::Paused,
-            (false, false) => Input::Open,
-        };
-        let whole = || vec![PreparedChunk { text: pending.to_owned(), source: self.committed..limit }];
-        let chunks = match (self.text_input, self.scope.controls.duration) {
-            (TextInput::Sentences, None) => self.chunker.prepare(pending, self.committed, input),
-            // A duration is fitted to the whole span, so its text stays one chunk.
-            (TextInput::Sentences, Some(_)) if input == Input::Open => Vec::new(),
-            (TextInput::Sentences, Some(_)) => whole(),
-            // An incremental model takes text as it arrives.
-            (TextInput::Incremental, _) => whole(),
-        };
-        let Some(last) = chunks.last() else {
-            // A pause with nothing to give up is over; the next text starts a new one.
-            if expired {
-                self.deadline = None;
-            }
-            return Ok(());
-        };
-        self.forced = false;
-        self.input_ended = input != Input::Open && last.source.end == limit;
-        self.chunks = chunks;
-        Ok(())
-    }
-
-    /// Units the stream's next step hands the model: a sentence model takes one at a time.
+    /// Takes the stream's next step asks the model to start: a sentence model takes a unit at
+    /// a time, and an incremental one goes on with what it renders.
     pub fn starting_units(&self) -> usize {
         match (self.deliverable(), self.text_input) {
             (false, _) => 0,
             (true, TextInput::Sentences) => 1,
-            (true, TextInput::Incremental) => self.prepared.iter().filter(|unit| !unit.tokens.is_empty()).count(),
+            (true, TextInput::Incremental) => usize::from(self.rendering.is_empty()),
         }
     }
 
@@ -273,7 +236,7 @@ impl Request {
             let id = self.text_index;
             self.text_index += 1;
             self.rendering.push_back(Rendering { id, source: unit.source, gain: self.scope.gain });
-            units.push(Unit { id, text: unit.text, scope: self.scope.clone(), styles: unit.styles, cues: unit.cues, tokens: unit.tokens });
+            units.push(Unit { id, text: unit.text, scope: self.scope.clone(), continues: unit.continues, styles: unit.styles, cues: unit.cues, tokens: unit.tokens });
         }
         if !units.is_empty() {
             self.start_time = Some(now);

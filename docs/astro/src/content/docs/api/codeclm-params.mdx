@@ -38,6 +38,18 @@ text tokens, and is admitted once its text fits. A sentence that needs a page wh
 free ends there, so size `cache_gb` for `max_batch` sentences of the usual length plus the
 cached voices.
 
+## Text that is still arriving
+
+A stream does not wait for a whole sentence. Speech starts once three words are there, and
+while more text may follow, the last two words that have arrived stay unsaid: how a word
+sounds depends on the words after it. About 150 ms before the audio already sent runs out,
+the model takes the words that have come since and goes on. A flush, the end of the input,
+or a pause after a sentence says the words held back. A pause in the middle of a sentence
+does not: they wait for more text or a flush.
+
+Words are followed with the export's word timing head. An export without it waits for
+whole sentences.
+
 The transformer's weights are stored as 8-bit integers with a scale per output, which
 halves the memory a step reads.
 

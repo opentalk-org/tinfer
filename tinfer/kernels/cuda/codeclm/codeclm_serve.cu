@@ -28,6 +28,7 @@ struct Slot {
   float guidance;
   float temperature;
   unsigned int seed;
+  int open;           // more of its text is to come: it does not sample the end code
 };
 
 // A uniform number in (0, 1) for one logit of one row of one stream, the same on every run.
@@ -107,6 +108,8 @@ extern "C" __global__ void codeclm_sample(SampleParams p) {
     const float shift = tagged_top + __logf(tagged_mass) - guided_top - __logf(guided_mass);
     for (int i = threadIdx.x; i < kBeginCode; i += blockDim.x) values[i] += shift;
   }
+  __syncthreads();
+  if (slot.open != 0 && threadIdx.x == 0) values[kEndCode] = -INFINITY;
   __syncthreads();
   const bool greedy = slot.temperature <= 1e-5f;
   float score = -INFINITY;

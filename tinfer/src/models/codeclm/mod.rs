@@ -6,23 +6,24 @@
 //! unit runs twice, with and without its tags, and samples from how the two differ.
 //!
 //! The model generates on a thread of its own, turn after turn for every stream at once;
-//! a step hands it new units and returns the audio that is ready.
+//! a step hands it new text and returns the audio that is ready.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::hash::{BuildHasher, RandomState};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use super::base::{Mark, Model, Progress, Recording, SessionSpec, StepInput, StepOutput, Styling, TextInput, Token, TokenizeInput, VoiceFiles};
+use super::base::{Model, Progress, Recording, SessionSpec, StepInput, StepOutput, TextInput, Token, TokenizeInput, VoiceFiles};
 use crate::gpu::Context;
 use crate::markup::Feature;
 use crate::{AlignmentType, Device, Error, ModelConfig, ModelInfo, Result};
 
 mod admit;
-mod carry;
 mod align;
+mod carry;
+mod flow;
 mod lanes;
 mod manifest;
 mod native;
@@ -35,11 +36,12 @@ mod tokens;
 mod voice;
 mod voices;
 
+use flow::{Flow, Next};
 use manifest::Manifest;
 use native::{Network, PointerHead};
 use serve::Serve;
 use settings::{Params, parse_settings};
-use shared::{Command, Request, Shared};
+use shared::{Command, Shared};
 use tokens::Vocabulary;
 use voice::Voice;
 
@@ -53,8 +55,7 @@ struct Session {
     params: Params,
     alignment: AlignmentType,
     seed: u64,
-    /// Units handed to the loop and not finished, oldest first.
-    units: VecDeque<u64>,
+    flow: Flow,
 }
 
 struct CodecLm {
@@ -66,7 +67,7 @@ struct CodecLm {
     /// Whether the export has the head that times words.
     timed: bool,
     sessions: Mutex<HashMap<u64, Session>>,
-    /// Units handed to the loop and not finished.
+    /// Streams with a take in the loop.
     running: AtomicUsize,
     max_batch: usize,
     shared: Arc<Shared>,
@@ -126,56 +127,6 @@ impl CodecLm {
     fn sessions(&self) -> std::sync::MutexGuard<'_, HashMap<u64, Session>> {
         self.sessions.lock().expect("codeclm session lock poisoned")
     }
-
-    /// The batch's new units as requests for the loop.
-    fn requests(&self, batch: &[StepInput]) -> Result<Vec<Command>> {
-        let mut sessions = self.sessions();
-        let mut commands = Vec::new();
-        for input in batch {
-            let session = sessions.get_mut(&input.stream).ok_or_else(|| Error::Inference(format!("codeclm stream {} is not open", input.stream)))?;
-            for unit in &input.units {
-                let ids = unit.tokens.iter().map(|token| token.id).collect::<Vec<_>>();
-                let ends = unit.cues.iter().rev().find_map(|cue| match &cue.mark {
-                    Mark::Styles(styles) => Some(styles),
-                    Mark::Action(_) => None,
-                });
-                let ends = ends.unwrap_or(&unit.styles);
-                // A unit continues from the one before only when both are said the same way,
-                // which the tags for its rate and pitch are part of.
-                let prosody = self.vocabulary.prosody(&unit.scope.controls);
-                let delivery = |styles: &[Styling]| prosody.iter().map(|tag| tag.name.to_owned()).chain(styles.iter().map(|style| style.name.clone())).collect::<Vec<_>>();
-                // The words tell where the unit is in its text: for timings, and to change
-                // the steering where a style opens or closes inside it.
-                let timed = matches!(session.alignment, AlignmentType::Word | AlignmentType::Char) || ends != &unit.styles;
-                // A unit that does not follow its words still has them, for the unit that
-                // continues from it to point into.
-                let words = self.timed.then(|| self.vocabulary.words(&unit.text, &unit.tokens)).flatten();
-                let timed = timed && words.is_some();
-                let steering = self.vocabulary.steering(unit, session.params.tag_guidance, words.as_deref().filter(|_| timed));
-                let guided = steering.guided() && ids.iter().any(|id| self.vocabulary.is_tag(*id));
-                session.units.push_back(unit.id);
-                commands.push(Command::Start(Box::new(Request {
-                    stream: input.stream,
-                    unit: unit.id,
-                    text: unit.text.clone(),
-                    voice: unit.scope.voice.clone(),
-                    voice_path: self.voices.path(&unit.scope.voice)?,
-                    opens: delivery(&unit.styles),
-                    closes: delivery(ends),
-                    ids: ids.iter().map(|id| *id as i32).collect(),
-                    plain: guided.then(|| self.vocabulary.plain(&ids)),
-                    words: words.unwrap_or_default(),
-                    timed,
-                    schedule: steering.later,
-                    alignment: session.alignment,
-                    params: Params { tag_guidance: steering.start, ..session.params.clone() },
-                    // Each unit of a stream draws its own numbers, repeatably for a given seed.
-                    seed: (session.seed.wrapping_add(unit.id).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) as u32,
-                })));
-            }
-        }
-        Ok(commands)
-    }
 }
 
 impl Model for CodecLm {
@@ -209,13 +160,13 @@ impl Model for CodecLm {
     }
 
     fn text_input(&self) -> TextInput {
-        TextInput::Sentences
+        TextInput::Incremental
     }
 
     fn open(&self, stream: u64, spec: &SessionSpec) -> Result<()> {
         let params = parse_settings(spec.settings)?;
         let seed = params.seed.unwrap_or_else(|| RandomState::new().hash_one(stream));
-        self.sessions().insert(stream, Session { params, alignment: spec.alignment, seed, units: VecDeque::new() });
+        self.sessions().insert(stream, Session { params, alignment: spec.alignment, seed, flow: Flow::default() });
         Ok(())
     }
 
@@ -232,34 +183,61 @@ impl Model for CodecLm {
     }
 
     fn step(&self, batch: &[StepInput]) -> Result<Vec<StepOutput>> {
-        let commands = self.requests(batch)?;
-        self.running.fetch_add(commands.len(), Ordering::Relaxed);
-        self.shared.send(commands);
-        let streams = batch.iter().map(|input| input.stream).collect::<Vec<_>>();
-        let chunks = self.shared.collect(&streams, PATIENCE)?;
+        let now = Instant::now();
         let mut sessions = self.sessions();
-        Ok(streams
-            .iter()
-            .zip(chunks)
-            .map(|(stream, chunk)| {
-                let session = sessions.get_mut(stream).expect("presence was checked with the batch's units");
-                let Some(chunk) = chunk else {
-                    let unit = *session.units.front().expect("a stream in a step has a unit the loop works on");
-                    return StepOutput { audio: Vec::new(), alignment: None, unit, progress: Progress::Rendering };
-                };
-                if chunk.last {
-                    assert_eq!(session.units.pop_front(), Some(chunk.unit), "units finish in the order they were given");
-                    self.running.fetch_sub(1, Ordering::Relaxed);
+        let (mut commands, mut nexts) = (Vec::new(), Vec::with_capacity(batch.len()));
+        for input in batch {
+            let session = sessions.get_mut(&input.stream).ok_or_else(|| Error::Inference(format!("codeclm stream {} is not open", input.stream)))?;
+            session.flow.receive(&input.units, input.end_of_input);
+            if session.flow.draft.is_none() {
+                session.flow.draft = self.draft(&session.flow)?;
+            }
+            let next = session.flow.next(now);
+            if let Next::Start(until) | Next::Extend(until) = next {
+                let draft = session.flow.draft.as_ref().expect("the loop is handed a draft");
+                let request = Box::new(self.request(input.stream, draft, &session.params, session.alignment, session.seed, until)?);
+                session.flow.begin(until);
+                commands.push(if matches!(next, Next::Start(_)) { Command::Start(request) } else { Command::Extend(request) });
+            }
+            nexts.push(next);
+        }
+        drop(sessions);
+        self.running.fetch_add(commands.iter().filter(|command| matches!(command, Command::Start(_))).count(), Ordering::Relaxed);
+        self.shared.send(commands);
+        let listens = |next: &Next| matches!(next, Next::Start(_) | Next::Extend(_) | Next::Collect);
+        let listening = batch.iter().zip(&nexts).filter(|(_, next)| listens(next)).map(|(input, _)| input.stream).collect::<Vec<_>>();
+        // A unit to report finished is reported at once: its stream starts nothing before.
+        let patience = if nexts.iter().any(|next| matches!(next, Next::Finish(_))) { Duration::ZERO } else { PATIENCE };
+        let mut chunks = self.shared.collect(&listening, patience)?.into_iter();
+        let mut sessions = self.sessions();
+        let outputs = batch.iter().zip(nexts).map(|(input, next)| {
+            let flow = &mut sessions.get_mut(&input.stream).expect("presence was checked above").flow;
+            let silent = |unit: u64, progress: Progress| StepOutput { audio: Vec::new(), alignment: None, unit, progress };
+            match next {
+                Next::Finish(unit) => {
+                    flow.finish();
+                    silent(unit, Progress::Finished)
                 }
-                let progress = if chunk.last { Progress::Finished } else { Progress::Rendering };
-                StepOutput { audio: chunk.audio, alignment: chunk.alignment, unit: chunk.unit, progress }
-            })
-            .collect())
+                Next::Wait => silent(flow.unit(), Progress::NeedsInput),
+                Next::Idle => silent(flow.unit(), Progress::Rendering),
+                Next::Start(_) | Next::Extend(_) | Next::Collect => {
+                    let Some(chunk) = chunks.next().expect("a listening stream has an answer") else {
+                        return silent(flow.unit(), Progress::Rendering);
+                    };
+                    let progress = flow.collected(chunk.stage, chunk.audio.len(), self.manifest.sample_rate, now);
+                    if progress == Progress::Finished {
+                        self.running.fetch_sub(1, Ordering::Relaxed);
+                    }
+                    StepOutput { audio: chunk.audio, alignment: chunk.alignment, unit: chunk.unit, progress }
+                }
+            }
+        });
+        Ok(outputs.collect())
     }
 
     fn close(&self, stream: u64) -> Result<()> {
         if let Some(session) = self.sessions().remove(&stream) {
-            self.running.fetch_sub(session.units.len(), Ordering::Relaxed);
+            self.running.fetch_sub(usize::from(session.flow.running()), Ordering::Relaxed);
             self.shared.send(vec![Command::Close(stream)]);
         }
         Ok(())

@@ -1,5 +1,5 @@
-//! What the engine's threads and the serve loop pass each other: units to generate and
-//! streams that closed one way, chunks of audio the other.
+//! What the engine's threads and the serve loop pass each other: text to say and streams
+//! that closed one way, chunks of audio the other.
 
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
@@ -9,9 +9,10 @@ use std::time::Duration;
 use super::settings::Params;
 use crate::{Alignment, AlignmentType, Error};
 
-/// A unit for the serve loop to generate.
+/// A text for the serve loop to say, or the longer text a paused take goes on with.
 pub(super) struct Request {
     pub stream: u64,
+    /// The unit its audio is reported under.
     pub unit: u64,
     pub text: String,
     pub voice: String,
@@ -26,6 +27,8 @@ pub(super) struct Request {
     pub words: Vec<(std::ops::Range<usize>, usize)>,
     /// Whether the take follows its words: for timings, or to change its steering.
     pub timed: bool,
+    /// Words to say before pausing for more text, when more may follow; none says it all.
+    pub until: Option<usize>,
     pub alignment: AlignmentType,
     /// Changes of the tag guidance: each holds once so many of the unit's words are said.
     pub schedule: Vec<(usize, f32)>,
@@ -35,6 +38,8 @@ pub(super) struct Request {
 
 pub(super) enum Command {
     Start(Box<Request>),
+    /// The text of its stream's paused take with the words that came since.
+    Extend(Box<Request>),
     Close(u64),
     /// Runs a voice's prefix into the cache now, so its first stream does not wait for it.
     Voice(String, PathBuf),
@@ -42,11 +47,20 @@ pub(super) enum Command {
     Forget(String),
 }
 
+/// Where a take stands after a chunk.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Stage {
+    Running,
+    /// It said the words it was to say and waits for a longer text.
+    Paused,
+    Ended,
+}
+
 pub(super) struct Chunk {
     pub unit: u64,
     pub audio: Vec<f32>,
     pub alignment: Option<Alignment>,
-    pub last: bool,
+    pub stage: Stage,
 }
 
 #[derive(Default)]
@@ -80,7 +94,7 @@ impl Shared {
             match command {
                 Command::Start(request) => drop(board.chunks.entry(request.stream).or_default()),
                 Command::Close(stream) => drop(board.chunks.remove(stream)),
-                Command::Voice(..) | Command::Forget(_) => {}
+                Command::Extend(_) | Command::Voice(..) | Command::Forget(_) => {}
             }
         }
         board.commands.extend(commands);
@@ -116,7 +130,7 @@ impl Shared {
     }
 
     /// Waits up to `patience` for a chunk of one of `streams`, then takes for each stream the
-    /// chunks of its first waiting unit, joined into one.
+    /// chunks of its first waiting unit, joined into one up to where its take pauses or ends.
     pub fn collect(&self, streams: &[u64], patience: Duration) -> Result<Vec<Option<Chunk>>, Error> {
         let mut board = self.board();
         let waiting = |board: &Board| board.failure.is_none() && !streams.iter().any(|stream| board.chunks.get(stream).is_some_and(|chunks| !chunks.is_empty()));
@@ -131,9 +145,9 @@ impl Shared {
             .map(|stream| {
                 let chunks = board.chunks.get_mut(stream)?;
                 let mut chunk = chunks.pop_front()?;
-                while !chunk.last && chunks.front().is_some_and(|next| next.unit == chunk.unit) {
+                while chunk.stage == Stage::Running && chunks.front().is_some_and(|next| next.unit == chunk.unit) {
                     let next = chunks.pop_front().expect("checked above");
-                    chunk.last = next.last;
+                    chunk.stage = next.stage;
                     chunk.alignment = join(chunk.alignment, next.alignment, chunk.audio.len());
                     chunk.audio.extend(next.audio);
                 }
