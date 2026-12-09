@@ -2,8 +2,10 @@ use std::env;
 use std::path::PathBuf;
 
 fn main() {
-    let protoc = protoc_bin_vendored::protoc_bin_path().expect("vendored protoc binary");
-    unsafe { env::set_var("PROTOC", protoc) };
+    if env::var_os("PROTOC").is_none() {
+        let protoc = protoc_bin_vendored::protoc_bin_path().expect("vendored protoc binary");
+        unsafe { env::set_var("PROTOC", protoc) };
+    }
     let output = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo output directory"));
     tonic_build::configure()
         .file_descriptor_set_path(output.join("styletts_descriptor.bin"))
@@ -52,17 +54,20 @@ fn main() {
         native.file("src/models/styletts2/cpp/gpu.cpp");
         let cuda_home = PathBuf::from(env::var_os("CUDA_HOME").expect("CUDA_HOME is required by native-cuda"));
         native.define("TINFER_CUDA", None).include(cuda_home.join("include"));
-        cc::Build::new()
+        let mut cuda_build = cc::Build::new();
+        cuda_build
             .cuda(true)
             .file("src/models/styletts2/cpp/cuda/kernels.cu")
             .include(workspace)
             .include(cuda_home.join("include"))
-            .flag("-std=c++20")
-            .flag("-Xcompiler")
-            .flag("-U_GNU_SOURCE")
-            .compile("tinfer_styletts2_cuda");
+            .flag("-std=c++20");
+        if env::var_os("TINFER_CUDART_NONE").is_some() {
+            cuda_build.cudart("none");
+        } else {
+            cuda_build.flag("-Xcompiler").flag("-U_GNU_SOURCE");
+        }
+        cuda_build.compile("tinfer_styletts2_cuda");
         println!("cargo:rustc-link-search=native={}", cuda_home.join("lib64").display());
-        println!("cargo:rustc-link-lib=dylib=cudart");
     }
     if tensorrt {
         let include = PathBuf::from(env::var_os("TENSORRT_INCLUDE_DIR").expect("TENSORRT_INCLUDE_DIR is required by tensorrt"));
@@ -82,6 +87,9 @@ fn main() {
         }
     }
     native.compile("tinfer_models_native");
+    if cuda {
+        println!("cargo:rustc-link-lib=dylib=cudart");
+    }
     if let Some(link) = onnx_link {
         println!("cargo:rustc-link-lib={link}");
     }

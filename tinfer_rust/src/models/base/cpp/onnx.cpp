@@ -122,9 +122,23 @@ Tensors OnnxExecution::run(const Tensors& inputs, void* stream) {
     output_names.push_back(program_->session_.GetOutputNameAllocated(index, allocator));
     output_name_views.push_back(output_names.back().get());
   }
-  auto outputs = program_->session_.Run(Ort::RunOptions{nullptr}, input_name_views.data(),
-                                        values.data(), values.size(), output_name_views.data(),
-                                        output_name_views.size());
+  std::vector<Ort::Value> outputs;
+  if (program_->device_ >= 0) {
+    Ort::IoBinding binding(program_->session_);
+    for (std::size_t index = 0; index < values.size(); ++index) {
+      binding.BindInput(input_name_views[index], values[index]);
+    }
+    for (const auto* name : output_name_views) {
+      binding.BindOutput(name, memory);
+    }
+    program_->session_.Run(Ort::RunOptions{nullptr}, binding);
+    binding.SynchronizeOutputs();
+    outputs = binding.GetOutputValues();
+  } else {
+    outputs = program_->session_.Run(Ort::RunOptions{nullptr}, input_name_views.data(),
+                                     values.data(), values.size(), output_name_views.data(),
+                                     output_name_views.size());
+  }
   Tensors result;
   for (std::size_t index = 0; index < outputs.size(); ++index) {
     auto info = outputs[index].GetTensorTypeAndShapeInfo();
