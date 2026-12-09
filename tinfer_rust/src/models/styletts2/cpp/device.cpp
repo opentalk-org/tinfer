@@ -33,6 +33,7 @@ Buffer StyleTts2Model::workspace(const std::string& name, DType dtype,
 void* StyleTts2Model::pinned(const std::string& name, std::size_t bytes,
                              std::size_t capacity) const {
 #ifdef TINFER_CUDA
+  capacity = std::max(capacity, bytes);
   auto found = upload_staging_.find(name);
   if (found == upload_staging_.end() || found->second.bytes < bytes) {
     void* memory = nullptr;

@@ -198,7 +198,7 @@ class EngineBC(nn.Module):
         harmonic = torch.cat((magnitude, source_phase), dim=1)
         next_phase = phases[:, 255, :]
         next_phase = next_phase - torch.floor(next_phase / (2.0 * torch.pi)) * (2.0 * torch.pi)
-        return harmonic, next_phase
+        return harmonic.to(f0.dtype), next_phase
 
     def forward(
         self,

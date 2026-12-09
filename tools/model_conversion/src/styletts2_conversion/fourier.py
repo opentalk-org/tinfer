@@ -9,6 +9,7 @@ import torch.nn.functional as F
 def stft20(source: torch.Tensor, window: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
     if source.ndim != 2:
         raise ValueError("stft20 expects [batch, samples]")
+    source = source.float()
     dtype = source.dtype
     device = source.device
     samples = F.pad(source.unsqueeze(1), (10, 10), mode="reflect")
@@ -20,8 +21,18 @@ def stft20(source: torch.Tensor, window: torch.Tensor) -> tuple[torch.Tensor, to
     transformed = F.conv1d(samples, filters.unsqueeze(1), stride=5)
     real = transformed[:, :11]
     imaginary = transformed[:, 11:]
-    magnitude = torch.sqrt(real.square() + imaginary.square())
-    return magnitude, torch.atan2(imaginary, real)
+    interior_real = real[:, 1:-1]
+    interior_imag = imaginary[:, 1:-1]
+    # The DC and Nyquist bins of a real FFT have zero imaginary components.
+    # Treat their angles explicitly so roundoff cannot flip pi to minus pi.
+    dc = real[:, :1]
+    nyquist = real[:, -1:]
+    dc_phase = torch.where(dc < 0, math.pi, 0.0)
+    nyquist_phase = torch.where(nyquist < 0, math.pi, 0.0)
+    interior_magnitude = torch.sqrt(interior_real.square() + interior_imag.square())
+    magnitude = torch.cat((dc.abs(), interior_magnitude, nyquist.abs()), dim=1)
+    phase = torch.cat((dc_phase, torch.atan2(interior_imag, interior_real), nyquist_phase), dim=1)
+    return magnitude, phase
 
 
 def _irfft20_basis(device: torch.device, dtype: torch.dtype) -> tuple[torch.Tensor, torch.Tensor]:
@@ -32,7 +43,7 @@ def _irfft20_basis(device: torch.device, dtype: torch.dtype) -> tuple[torch.Tens
     scale[:, 0] = 1.0 / 20.0
     scale[:, 10] = 1.0 / 20.0
     cos_basis = torch.cos(angle) * scale
-    sin_basis = -torch.sin(angle) * scale
+    sin_basis = -torch.sin(angle) * scale * ((k > 0) & (k < 10))
     return cos_basis, sin_basis
 
 
@@ -46,6 +57,9 @@ def onnx_istft20_inverse(
     if magnitude.shape[1] != 11 or phase.shape[1] != 11:
         raise ValueError("onnx_istft20_inverse expects 11 frequency bins for n_fft=20")
 
+    output_dtype = magnitude.dtype
+    magnitude = magnitude.float()
+    phase = phase.float()
     dtype = magnitude.dtype
     device = magnitude.device
     window = window.to(device=device, dtype=dtype)
@@ -69,4 +83,4 @@ def onnx_istft20_inverse(
     audio = audio / torch.clamp(norm, min=1e-8)
 
     center = 10
-    return audio[:, :, center:-center]
+    return audio[:, :, center:-center].to(output_dtype)

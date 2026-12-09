@@ -2,8 +2,10 @@ use std::env;
 use std::path::PathBuf;
 
 fn main() {
-    let protoc = protoc_bin_vendored::protoc_bin_path().expect("vendored protoc binary");
-    unsafe { env::set_var("PROTOC", protoc) };
+    if env::var_os("PROTOC").is_none() {
+        let protoc = protoc_bin_vendored::protoc_bin_path().expect("vendored protoc binary");
+        unsafe { env::set_var("PROTOC", protoc) };
+    }
     let output = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo output directory"));
     tonic_build::configure()
         .file_descriptor_set_path(output.join("styletts_descriptor.bin"))
@@ -29,38 +31,43 @@ fn main() {
     let onnx = env::var_os("CARGO_FEATURE_ONNX").is_some();
     let tensorrt = env::var_os("CARGO_FEATURE_TENSORRT").is_some();
     let cuda = env::var_os("CARGO_FEATURE_NATIVE_CUDA").is_some();
-    if onnx {
+    let onnx_link = if onnx {
         let include = PathBuf::from(env::var_os("ORT_INCLUDE_DIR").expect("ORT_INCLUDE_DIR is required by onnx"));
         let library = PathBuf::from(env::var_os("ORT_LIB_DIR").expect("ORT_LIB_DIR is required by onnx"));
         native.define("TINFER_ONNX", None).include(include);
         println!("cargo:rustc-link-search=native={}", library.display());
         let unversioned = library.join("libonnxruntime.so");
         if unversioned.exists() {
-            println!("cargo:rustc-link-lib=dylib=onnxruntime");
+            Some("dylib=onnxruntime".to_owned())
         } else {
             let versioned = std::fs::read_dir(&library)
                 .expect("read ORT_LIB_DIR")
                 .map(|entry| entry.expect("read ONNX Runtime library entry").file_name())
                 .find(|name| name.to_string_lossy().starts_with("libonnxruntime.so."))
                 .expect("ORT_LIB_DIR must contain libonnxruntime.so");
-            println!("cargo:rustc-link-lib=dylib:+verbatim={}", versioned.to_string_lossy());
+            Some(format!("dylib:+verbatim={}", versioned.to_string_lossy()))
         }
-    }
+    } else {
+        None
+    };
     if cuda {
         native.file("src/models/styletts2/cpp/gpu.cpp");
         let cuda_home = PathBuf::from(env::var_os("CUDA_HOME").expect("CUDA_HOME is required by native-cuda"));
         native.define("TINFER_CUDA", None).include(cuda_home.join("include"));
-        cc::Build::new()
+        let mut cuda_build = cc::Build::new();
+        cuda_build
             .cuda(true)
             .file("src/models/styletts2/cpp/cuda/kernels.cu")
             .include(workspace)
             .include(cuda_home.join("include"))
-            .flag("-std=c++20")
-            .flag("-Xcompiler")
-            .flag("-U_GNU_SOURCE")
-            .compile("tinfer_styletts2_cuda");
+            .flag("-std=c++20");
+        if env::var_os("TINFER_CUDART_NONE").is_some() {
+            cuda_build.cudart("none");
+        } else {
+            cuda_build.flag("-Xcompiler").flag("-U_GNU_SOURCE");
+        }
+        cuda_build.compile("tinfer_styletts2_cuda");
         println!("cargo:rustc-link-search=native={}", cuda_home.join("lib64").display());
-        println!("cargo:rustc-link-lib=dylib=cudart");
     }
     if tensorrt {
         let include = PathBuf::from(env::var_os("TENSORRT_INCLUDE_DIR").expect("TENSORRT_INCLUDE_DIR is required by tensorrt"));
@@ -80,6 +87,12 @@ fn main() {
         }
     }
     native.compile("tinfer_models_native");
+    if cuda {
+        println!("cargo:rustc-link-lib=dylib=cudart");
+    }
+    if let Some(link) = onnx_link {
+        println!("cargo:rustc-link-lib={link}");
+    }
     println!("cargo:rerun-if-changed=proto/styletts.proto");
     println!("cargo:rerun-if-changed=src/models/base/native.rs");
     println!("cargo:rerun-if-changed=src/models/base/cpp/model.hpp");
