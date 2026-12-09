@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Voice agent</title>
+<style>
+:root{color-scheme:dark;--bg:#0f1115;--panel:#171a21;--line:#262b36;--text:#e6e8ee;--dim:#8b93a5;--accent:#7aa2ff;--warn:#f0b45a}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 system-ui,sans-serif}
+main{max-width:1080px;margin:0 auto;padding:24px;display:grid;grid-template-columns:3fr 2fr;gap:16px}
+header{grid-column:1/-1;display:flex;align-items:center;gap:16px}
+h1{font-size:18px;margin:0;flex:1}
+h2{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);margin:0 0 10px}
+button{background:var(--accent);color:#0b1020;border:0;border-radius:999px;padding:10px 22px;font:inherit;font-weight:600;cursor:pointer}
+section{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;min-height:120px}
+#state{color:var(--dim);min-width:90px;text-align:right}
+#talk,#events{display:flex;flex-direction:column;gap:8px;max-height:60vh;overflow:auto}
+.turn{padding:8px 12px;border-radius:10px;max-width:85%}
+.user{background:#222838;align-self:flex-end}
+.agent{background:#1d2a23}
+.live{opacity:.6}
+.cut::after{content:" —";color:var(--warn)}
+.event{display:flex;gap:10px;font-size:13px}
+.event b{min-width:92px;color:var(--accent);font-weight:600}
+.event span{color:var(--dim)}
+dl{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;margin:0}
+dt{font-size:12px;color:var(--dim)}
+dd{margin:2px 0 0;font-size:20px;font-variant-numeric:tabular-nums}
+#latency{grid-column:1/-1;min-height:0}
+</style>
+</head>
+<body>
+<main>
+<header><h1>Voice agent</h1><span id="state">Idle</span><button id="toggle">Start call</button></header>
+<section id="latency"><h2>Latency, ms</h2><dl>
+<div><dt>Voice end to reply</dt><dd id="l-total">–</dd></div>
+<div><dt>Median</dt><dd id="l-median">–</dd></div>
+<div><dt>Last word heard</dt><dd id="l-heard">–</dd></div>
+<div><dt>LLM first token</dt><dd id="l-llm">–</dd></div>
+<div><dt>Speech first audio</dt><dd id="l-speech">–</dd></div>
+</dl></section>
+<section><h2>Conversation</h2><div id="talk"></div></section>
+<section><h2>Turn decisions</h2><div id="events"></div></section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const call = { socket: null, capture: null, playback: null, speaker: null, gain: null, stream: null, live: null, replying: false, played: 0, totals: [] };
+
+function line(kind, text) {
+  const node = document.createElement("div");
+  node.className = `turn ${kind}`;
+  node.textContent = text;
+  $("talk").append(node);
+  $("talk").scrollTop = $("talk").scrollHeight;
+  return node;
+}
+
+function note(label, text) {
+  const node = document.createElement("div");
+  node.className = "event";
+  node.innerHTML = "<b></b><span></span>";
+  node.firstChild.textContent = label;
+  node.lastChild.textContent = text;
+  $("events").prepend(node);
+}
+
+function heard(text) {
+  call.live = call.live || line("user live", "");
+  call.live.textContent = text;
+}
+
+function settle(text) {
+  heard(text);
+  call.live.classList.remove("live");
+  call.live = null;
+}
+
+function latency(event) {
+  call.totals.push(event.total_ms);
+  const sorted = [...call.totals].sort((a, b) => a - b);
+  $("l-total").textContent = event.total_ms;
+  $("l-median").textContent = sorted[Math.floor(sorted.length / 2)];
+  $("l-heard").textContent = event.heard_ms;
+  $("l-llm").textContent = event.llm_ms;
+  $("l-speech").textContent = event.speech_ms;
+}
+
+const handlers = {
+  heard: (event) => heard(event.text),
+  user: (event) => settle(event.text),
+  start: () => { call.speaker.port.postMessage("reset"); call.replying = true; $("state").textContent = "Speaking"; },
+  stop: () => { call.speaker.port.postMessage("reset"); note("Interrupted", ""); },
+  agent: (event) => { call.replying = false; $("state").textContent = "Listening"; if (event.text) line(event.cut ? "agent cut" : "agent", event.text); },
+  duck: (event) => { call.gain.gain.value = event.on ? 0.25 : 1; },
+  verdict: (event) => note(event.talking ? `Over: ${event.value}` : event.value, event.text),
+  ignored: (event) => { note(`Ignored: ${event.why}`, event.text); if (call.live) { call.live.remove(); call.live = null; } },
+  aside: (event) => note("Other voice", event.text),
+  latency,
+};
+
+function receive(message) {
+  if (typeof message.data === "string") {
+    const event = JSON.parse(message.data);
+    handlers[event.type](event);
+    return;
+  }
+  const pcm = new Int16Array(message.data);
+  const samples = new Float32Array(pcm.length);
+  for (let i = 0; i < pcm.length; i++) samples[i] = pcm[i] / 32768;
+  call.speaker.port.postMessage(samples.buffer, [samples.buffer]);
+}
+
+function report(played) {
+  if (call.replying && call.socket.readyState === WebSocket.OPEN) call.socket.send(JSON.stringify({ played: played / 24000 }));
+}
+
+async function start() {
+  call.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+  call.capture = new AudioContext({ sampleRate: 16000 });
+  call.playback = new AudioContext({ sampleRate: 24000 });
+  await Promise.all([call.capture.audioWorklet.addModule("audio.js"), call.playback.audioWorklet.addModule("audio.js")]);
+  call.socket = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/call`);
+  call.socket.binaryType = "arraybuffer";
+  call.socket.onmessage = receive;
+  call.socket.onclose = stop;
+  call.speaker = new AudioWorkletNode(call.playback, "speaker");
+  call.speaker.port.onmessage = (event) => report(event.data);
+  call.gain = call.playback.createGain();
+  call.speaker.connect(call.gain).connect(call.playback.destination);
+  const microphone = new AudioWorkletNode(call.capture, "microphone");
+  microphone.port.onmessage = (event) => { if (call.socket.readyState === WebSocket.OPEN) call.socket.send(event.data); };
+  call.capture.createMediaStreamSource(call.stream).connect(microphone);
+  $("toggle").textContent = "End call";
+  $("state").textContent = "Listening";
+}
+
+function stop() {
+  if (!call.socket) return;
+  const socket = call.socket;
+  call.socket = null;
+  socket.close();
+  call.stream.getTracks().forEach((track) => track.stop());
+  call.capture.close();
+  call.playback.close();
+  call.replying = false;
+  $("toggle").textContent = "Start call";
+  $("state").textContent = "Idle";
+}
+
+$("toggle").onclick = () => (call.socket ? stop() : start());
+</script>
+</body>
+</html>
