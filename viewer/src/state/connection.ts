@@ -27,6 +27,8 @@ interface ConnectionState {
 
 /** Protocol identifiers carry the provider prefix; the catalog lists bare ids. */
 export const PROVIDER = "tinfer/";
+/** The extension namespace whose object is a stream's model settings. */
+export const MODEL_SETTINGS = "tinfer.model.v1";
 
 function sameServer(a: Endpoints, b: Endpoints): boolean {
   return a.host === b.host && a.grpcPort === b.grpcPort && a.httpPort === b.httpPort;

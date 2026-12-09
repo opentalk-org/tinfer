@@ -1,6 +1,6 @@
 import { create } from "zustand";
 
-import type { GrpcMethod, HttpEndpoint } from "../../shared/protocol";
+import type { GrpcMethod, HttpEndpoint, JsonObject } from "../../shared/protocol";
 import { load, save } from "./persist";
 
 export type Transport = "grpc" | "http" | "ws";
@@ -29,6 +29,8 @@ export interface GrpcSettings {
   previousSsml: string;
   nextSsml: string;
   extensions: string;
+  /** The model's settings this stream sets over the model's own. */
+  modelSettings: JsonObject;
   lexicons: { key: string; xml: string }[];
   /** How an incremental call feeds the document: characters per input event and the gap between them. */
   chunkChars: number;
@@ -46,8 +48,6 @@ export interface WebSettings {
   stability: number | undefined;
   similarityBoost: number | undefined;
   style: number | undefined;
-  alpha: number | undefined;
-  beta: number | undefined;
   speakerBoost: boolean | undefined;
   seed: number | undefined;
   normalization: string;
@@ -83,6 +83,7 @@ const GRPC: GrpcSettings = {
   previousSsml: "",
   nextSsml: "",
   extensions: "",
+  modelSettings: {},
   lexicons: [],
   chunkChars: 24,
   chunkDelayMs: 60,
@@ -98,8 +99,6 @@ const WEB: WebSettings = {
   stability: undefined,
   similarityBoost: undefined,
   style: undefined,
-  alpha: undefined,
-  beta: undefined,
   speakerBoost: undefined,
   seed: undefined,
   normalization: "",

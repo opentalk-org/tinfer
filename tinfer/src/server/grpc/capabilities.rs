@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 
 use super::pb;
 use super::elements::elements;
-use super::setup::{Setup, native};
+use super::setup::{MODEL_SETTINGS, Setup, native};
 use crate::GrpcSettings;
 
 
@@ -35,7 +35,7 @@ pub(super) fn capabilities(setup: &Setup, settings: &GrpcSettings) -> pb::Capabi
             "output_buffer_bytes": settings.max_output_bytes,
             "idle_timeout_ms": settings.idle_timeout_ms,
         },
-        "extensions": {},
+        "extensions": {MODEL_SETTINGS: {}},
         "update": {"schema": false, "boundary": "next_uncommitted", "evidence": []},
         "clear_pending": {"supported": false, "evidence": [], "source_ranges_complete": false},
         "audio_framings": ["byte_stream"],

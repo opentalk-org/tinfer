@@ -163,6 +163,10 @@ impl Model for CodecLm {
         TextInput::Incremental
     }
 
+    fn fixed_settings(&self) -> &'static [&'static str] {
+        &["cache_gb"]
+    }
+
     fn open(&self, stream: u64, spec: &SessionSpec) -> Result<()> {
         let params = parse_settings(spec.settings)?;
         let seed = params.seed.unwrap_or_else(|| RandomState::new().hash_one(stream));

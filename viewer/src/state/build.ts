@@ -1,7 +1,7 @@
 import type { GrpcConfig, IncrementalStep, JsonObject, RunSpec, SocketMessage } from "../../shared/protocol";
 import { parseWebFormat, type StreamFormat } from "../audio/format";
 import { scan } from "../speech/scan";
-import { PROVIDER, useConnection } from "./connection";
+import { MODEL_SETTINGS, PROVIDER, useConnection } from "./connection";
 import { useRequest, type GrpcSettings, type WebSettings } from "./request";
 
 /** A problem in the settings that stops a request from being built. */
@@ -48,6 +48,7 @@ export function grpcConfig(model: string, voice: string, grpc: GrpcSettings): Gr
       throw new SettingsError("extensions", "Extensions must be a JSON object.");
     }
   }
+  if (Object.keys(grpc.modelSettings).length > 0) config.extensions = { ...config.extensions, [MODEL_SETTINGS]: grpc.modelSettings };
   return config;
 }
 
@@ -91,8 +92,6 @@ function voiceSettings(web: WebSettings): JsonObject {
     stability: web.stability,
     similarity_boost: web.similarityBoost,
     style: web.style,
-    alpha: web.alpha,
-    beta: web.beta,
     use_speaker_boost: web.speakerBoost,
   });
 }

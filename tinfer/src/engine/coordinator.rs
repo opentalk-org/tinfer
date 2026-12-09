@@ -190,6 +190,9 @@ fn create(
         return Err(Error::Busy(format!("model {model} serves its limit of {} streams", entry.config.max_streams)));
     }
     let overrides = params.model.as_object().ok_or_else(|| Error::Validation("model request settings must be an object".into()))?;
+    if let Some(fixed) = overrides.keys().find(|name| entry.model.fixed_settings().contains(&name.as_str())) {
+        return Err(Error::Validation(format!("model {model} holds {fixed} for all its streams; a stream cannot set it")));
+    }
     let mut settings = entry.settings.clone();
     settings.extend(overrides.clone());
     let voices = entry.model.voices();

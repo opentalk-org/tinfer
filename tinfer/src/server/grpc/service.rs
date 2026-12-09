@@ -136,6 +136,7 @@ impl Speech {
         let params = StreamParams {
             alignment_type: setup.timing.map_or(AlignmentType::None, |timing| timing.alignment),
             language: Some(setup.info.default_language.clone()),
+            model: serde_json::Value::Object(setup.settings.clone()),
             ..self.engine.stream_params()
         };
         let stream = self.engine.create_stream(&setup.model, &setup.default_voice, params).await.map_err(status)?;

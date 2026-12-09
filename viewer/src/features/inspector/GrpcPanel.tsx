@@ -8,6 +8,7 @@ import { Segmented } from "../../ui/Segmented";
 import { Select } from "../../ui/Select";
 import { ToggleChip } from "../../ui/Switch";
 import { Context, Extensions, Lexicons, RequiredFeatures, Speakers } from "./GrpcExtras";
+import { ModelSettings } from "./ModelSettings";
 import { Chips, Pair, Problem, SwitchRow, useFieldError } from "./parts";
 
 const KINDS = ["word", "character", "phoneme", "mark", "break", "viseme", "action"];
@@ -89,6 +90,9 @@ export function GrpcPanel() {
           <NumberInput value={grpc.seed} placeholder="random" min={0} onChange={(seed) => set({ seed })} />
         </Field>
         <RequiredFeatures />
+      </Section>
+      <Section title="Model settings" extra={<Count>{Object.keys(grpc.modelSettings).length}</Count>} defaultOpen={Object.keys(grpc.modelSettings).length > 0}>
+        <ModelSettings />
       </Section>
       <Section title="Context" defaultOpen={false}>
         <Context />

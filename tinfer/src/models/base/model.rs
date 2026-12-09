@@ -157,6 +157,9 @@ pub trait Model: Send + Sync {
     fn remove_voice(&self, name: &str) -> Result<()>;
     fn sample_rate(&self) -> u32;
     fn text_input(&self) -> TextInput;
+    /// The settings that hold for the whole model, as the memory it reserves when it loads:
+    /// a stream may set every setting but these.
+    fn fixed_settings(&self) -> &'static [&'static str];
     fn open(&self, stream: u64, spec: &SessionSpec) -> Result<()>;
     /// Converts committed text to the model's tokens, once per text, with the open stream's
     /// settings; one result per input, in order. Called beside `step`, never inside it.

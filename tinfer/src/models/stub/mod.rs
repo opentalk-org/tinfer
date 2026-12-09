@@ -106,6 +106,10 @@ impl Model for Stub {
         self.text_input
     }
 
+    fn fixed_settings(&self) -> &'static [&'static str] {
+        &[]
+    }
+
     fn open(&self, stream: u64, spec: &SessionSpec) -> Result<()> {
         let settings: Settings = serde_json::from_value(serde_json::Value::Object(spec.settings.clone()))
             .map_err(|error| Error::Validation(format!("invalid stub settings: {error}")))?;

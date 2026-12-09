@@ -69,8 +69,6 @@ export function WebPanel() {
         <Tunable label="Stability" value={web.stability} min={0} max={1} step={0.01} rest={0.5} error={useFieldError("stability")} onChange={(stability) => set({ stability })} />
         <Tunable label="Similarity boost" value={web.similarityBoost} min={0} max={1} step={0.01} rest={0.5} error={useFieldError("similarity_boost")} onChange={(similarityBoost) => set({ similarityBoost })} />
         <Tunable label="Style" value={web.style} min={0} max={1} step={0.01} rest={0} error={useFieldError("style")} onChange={(style) => set({ style })} />
-        <Tunable label="Alpha" value={web.alpha} min={0} max={1} step={0.01} rest={0.3} error={useFieldError("alpha")} onChange={(alpha) => set({ alpha })} />
-        <Tunable label="Beta" value={web.beta} min={0} max={1} step={0.01} rest={0.7} error={useFieldError("beta")} onChange={(beta) => set({ beta })} />
         <Field label="Speaker boost">
           <Segmented stretch value={web.speakerBoost === undefined ? "" : String(web.speakerBoost)} onChange={(value) => set({ speakerBoost: value === "" ? undefined : value === "true" })} options={BOOST} />
         </Field>

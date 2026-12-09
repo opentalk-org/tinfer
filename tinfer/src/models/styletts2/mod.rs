@@ -131,6 +131,10 @@ impl Model for StyleTts2 {
         TextInput::Sentences
     }
 
+    fn fixed_settings(&self) -> &'static [&'static str] {
+        &[]
+    }
+
     fn open(&self, stream: u64, spec: &SessionSpec) -> Result<()> {
         let params = parse_settings(spec.settings)?;
         let settings = TextSettings { phonemized: params.phonemized, normalization: params.apply_text_normalization.clone() };

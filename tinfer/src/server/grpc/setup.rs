@@ -1,5 +1,7 @@
 use std::collections::HashMap;
 
+use prost_types::value::Kind;
+use serde_json::{Map, Value, json};
 use tonic::Status;
 
 use super::pb;
@@ -49,7 +51,46 @@ pub(super) struct Setup {
     pub breaks: bool,
     pub format: AudioFormat,
     pub manual_flush: bool,
+    /// The model settings the stream sets over the model's own.
+    pub settings: Map<String, Value>,
     pub effective: pb::Config,
+}
+
+/// The extension namespace whose object is the stream's model settings.
+pub(super) const MODEL_SETTINGS: &str = "tinfer.model.v1";
+
+/// A protobuf value as JSON; None when it or a value in it holds nothing, which no JSON says.
+/// A protobuf number is a double, and a setting that counts is read as an integer, so a
+/// whole number becomes one.
+fn plain(value: &prost_types::Value) -> Option<Value> {
+    Some(match value.kind.as_ref()? {
+        Kind::NullValue(_) => Value::Null,
+        Kind::BoolValue(value) => json!(value),
+        Kind::NumberValue(number) if number.fract() == 0.0 && number.abs() < 9e15 => json!(*number as i64),
+        Kind::NumberValue(number) => json!(number),
+        Kind::StringValue(text) => json!(text),
+        Kind::ListValue(list) => Value::Array(list.values.iter().map(plain).collect::<Option<_>>()?),
+        Kind::StructValue(fields) => Value::Object(fields.fields.iter().map(|(name, value)| Some((name.clone(), plain(value)?))).collect::<Option<_>>()?),
+    })
+}
+
+/// The model settings a config asks for: its seed, and the object under `MODEL_SETTINGS`
+/// in its extensions. The model checks their names and values when the stream opens.
+pub(super) fn settings(config: &pb::Config) -> Result<Map<String, Value>, Status> {
+    let mut settings = Map::new();
+    if let Some(seed) = config.seed {
+        settings.insert("seed".into(), json!(seed));
+    }
+    for (namespace, value) in config.extensions.iter().flat_map(|extensions| &extensions.fields) {
+        if namespace != MODEL_SETTINGS {
+            return Err(unsupported(format!("config.extensions: {namespace} is not supported")));
+        }
+        let Some(Value::Object(fields)) = plain(value) else {
+            return Err(Status::invalid_argument(format!("config.extensions: {namespace} must be an object of values")));
+        };
+        settings.extend(fields);
+    }
+    Ok(settings)
 }
 
 fn unsupported(message: impl Into<String>) -> Status {
@@ -97,12 +138,10 @@ pub(super) async fn resolve(engine: &AsyncEngine, config: pb::Config, unary: boo
     if !unused_context(&config.previous) || !unused_context(&config.next) {
         return Err(unsupported("config.previous/next: conditioning context is not supported"));
     }
-    if config.seed.is_some() {
-        return Err(unsupported("config.seed: seeded generation is not supported"));
+    if !config.lexicons.is_empty() {
+        return Err(unsupported("config.lexicons are not supported"));
     }
-    if config.extensions.as_ref().is_some_and(|extensions| !extensions.fields.is_empty()) || !config.lexicons.is_empty() {
-        return Err(unsupported("config.extensions/lexicons are not supported"));
-    }
+    let settings = settings(&config)?;
     let resolution = Resolution::new(&info, &voices);
     if let Some(feature) = config.required_features.iter().find(|feature| !native(&resolution).contains(&feature.as_str())) {
         return Err(unsupported(format!("config.required_features: {feature} is not supported")));
@@ -121,6 +160,7 @@ pub(super) async fn resolve(engine: &AsyncEngine, config: pb::Config, unary: boo
         breaks,
         format,
         manual_flush: config.manual_flush,
+        settings,
         effective,
     })
 }

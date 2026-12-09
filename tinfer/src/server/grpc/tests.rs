@@ -36,6 +36,7 @@ fn setup(features: Vec<Feature>, styles: &[&str], timing: Option<Timing>) -> Set
         breaks: false,
         format: "pcm_24000".parse().unwrap(),
         manual_flush: false,
+        settings: serde_json::Map::new(),
         effective: pb::Config::default(),
     }
 }
@@ -113,4 +114,18 @@ fn repeated_phonemes_of_a_word_stay_separate_unless_they_meet() {
         annotations(&mut writer, vec![chunk(0, vec![("l", 0..5, 0, 50), ("l", 0..5, 50, 100)]), chunk(500_000, vec![("l", 0..5, 0, 50)])]);
 
     assert_eq!(phonemes.len(), 3);
+}
+
+#[test]
+fn a_config_sets_model_settings_by_its_seed_and_its_extension() {
+    let number = |number: f64| prost_types::Value { kind: Some(prost_types::value::Kind::NumberValue(number)) };
+    let object = |fields: Vec<(&str, prost_types::Value)>| prost_types::Struct { fields: fields.into_iter().map(|(name, value)| (name.to_owned(), value)).collect() };
+    let nested = |fields| prost_types::Value { kind: Some(prost_types::value::Kind::StructValue(object(fields))) };
+    let model = nested(vec![("top_k", number(20.0)), ("temperature", number(0.6))]);
+    let config = pb::Config { seed: Some(7), extensions: Some(object(vec![(super::setup::MODEL_SETTINGS, model.clone())])), ..pb::Config::default() };
+    assert_eq!(serde_json::Value::Object(super::setup::settings(&config).unwrap()), serde_json::json!({"seed": 7, "top_k": 20, "temperature": 0.6}));
+    let other = pb::Config { extensions: Some(object(vec![("other.v1", model)])), ..pb::Config::default() };
+    assert_eq!(super::setup::settings(&other).unwrap_err().code(), tonic::Code::Unimplemented);
+    let empty = pb::Config { extensions: Some(object(vec![(super::setup::MODEL_SETTINGS, nested(vec![("top_k", prost_types::Value::default())]))])), ..pb::Config::default() };
+    assert_eq!(super::setup::settings(&empty).unwrap_err().code(), tonic::Code::InvalidArgument);
 }

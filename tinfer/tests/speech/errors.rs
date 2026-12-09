@@ -16,7 +16,7 @@ async fn unsupported_and_invalid_requests_fail_before_generation() {
     let cases = [
         (pb::Config { model: "tinfer/missing".into(), ..config() }, hello.clone(), Code::NotFound),
         (pb::Config { default_voice: None, ..config() }, hello.clone(), Code::InvalidArgument),
-        (pb::Config { seed: Some(1), ..config() }, hello.clone(), Code::Unimplemented),
+        (pb::Config { extensions: Some(prost_types::Struct { fields: [("other.v1".to_owned(), prost_types::Value::default())].into() }), ..config() }, hello.clone(), Code::Unimplemented),
         (pb::Config { annotations: vec!["character".into()], ..config() }, hello.clone(), Code::Unimplemented),
         (pb::Config { annotations: vec!["word".into(), "phoneme".into()], ..config() }, hello.clone(), Code::Unimplemented),
         (pb::Config { required_features: vec!["tts.style".into()], ..config() }, hello.clone(), Code::Unimplemented),
