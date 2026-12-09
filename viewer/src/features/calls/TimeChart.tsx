@@ -4,7 +4,7 @@ import styled, { useTheme } from "styled-components";
 import { useSize } from "../result/use-size";
 import type { Bucket } from "./stats";
 
-const Box = styled.div`
+export const Box = styled.div`
   position: relative;
   flex: 1;
   min-height: 0;
@@ -12,7 +12,7 @@ const Box = styled.div`
   font-family: ${({ theme }) => theme.font.mono};
 `;
 
-const Tip = styled.div`
+export const Tip = styled.div`
   position: absolute;
   top: 30px;
   padding: ${({ theme }) => theme.space(1.5)} ${({ theme }) => theme.space(2)};
@@ -24,10 +24,10 @@ const Tip = styled.div`
   line-height: 1.5;
 `;
 
-const PAD = { left: 64, right: 16, top: 26, bottom: 22 };
+export const PAD = { left: 64, right: 16, top: 26, bottom: 22 };
 
 /** A round number at or above `value`, for the top of the scale. */
-function ceiling(value: number): number {
+export function ceiling(value: number): number {
   const unit = 10 ** Math.floor(Math.log10(value));
   return [1, 2, 5, 10].map((step) => step * unit).find((step) => step >= value)!;
 }

@@ -1,12 +1,14 @@
 import { Play, Square } from "lucide-react";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import styled, { useTheme } from "styled-components";
 
 import { useCalls } from "../../state/calls";
 import { Button } from "../../ui/Button";
+import { Segmented } from "../../ui/Segmented";
 import { Card, Mono, Muted, Scroll } from "../../ui/layout";
 import { CallGrid, CallKey } from "./CallGrid";
 import { TimeChart, type Series } from "./TimeChart";
+import { LoadChart } from "./LoadChart";
 import { Script } from "./Script";
 import { buckets, summary, type Summary } from "./stats";
 
@@ -87,6 +89,7 @@ function StepRow({ label, of }: { label: string; of: Summary }) {
 /** Simulated phone calls against the server, and how fast their audio starts. */
 export function CallsView() {
   const theme = useTheme();
+  const [axis, setAxis] = useState<"time" | "load">("time");
   const { settings, running, samples, lines, labels, startedAt, endedAt, start, stop } = useCalls();
   const all = useMemo(() => summary(samples), [samples]);
   const series = useMemo(() => buckets(samples, Math.max(1, Math.round(settings.seconds / 120))), [samples, settings.seconds]);
@@ -131,8 +134,15 @@ export function CallsView() {
         ))}
       </Tiles>
       <Pane style={{ gridColumn: "2 / -1" }}>
-        <Head>First audio <Muted style={{ fontWeight: 400 }}>ms, by request start</Muted></Head>
-        <TimeChart buckets={series} seconds={settings.seconds} series={latency} unit="ms" floor={100} label="Time to first audio" />
+        <Head>
+          First audio
+          <Segmented value={axis} onChange={setAxis} options={[{ value: "time", label: "Over time" }, { value: "load", label: "By requests/s" }]} />
+        </Head>
+        {axis === "time" ? (
+          <TimeChart buckets={series} seconds={settings.seconds} series={latency} unit="ms" floor={100} label="Time to first audio" />
+        ) : (
+          <LoadChart buckets={series} series={latency} />
+        )}
       </Pane>
       <Pane style={{ gridColumn: "2 / -1" }}>
         <Head>Requests <Muted style={{ fontWeight: 400 }}>per second, by request start</Muted></Head>
