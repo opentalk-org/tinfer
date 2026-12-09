@@ -15,7 +15,8 @@ import { useRequest } from "./request";
 /** A kind of request in a call's script. */
 export interface Step {
   label: string;
-  /** What it says; empty sends a preset picked at random each time. */
+  /** Sends a preset picked at random each time, in place of `text`. */
+  random: boolean;
   text: string;
   /** How many requests in a row are of this kind. */
   times: number;
@@ -34,9 +35,9 @@ export interface CallSettings {
 
 const DEFAULTS: CallSettings = {
   script: [
-    { label: "Greeting", text: "Dzień dobry, tu wirtualna asystentka biura obsługi. W czym mogę pomóc?", times: 1 },
-    { label: "Name", text: "Czy mogę prosić o pani imię i nazwisko?", times: 1 },
-    { label: "Reply", text: "", times: 2 },
+    { label: "Greeting", random: false, text: "Dzień dobry, tu wirtualna asystentka biura obsługi. W czym mogę pomóc?", times: 1 },
+    { label: "Name", random: false, text: "Czy mogę prosić o pani imię i nazwisko?", times: 1 },
+    { label: "Reply", random: true, text: "", times: 2 },
   ],
   calls: 50,
   seconds: 60,
@@ -76,8 +77,24 @@ function prompt(text: string, language: string): { prompt: CallPrompt; bytesPerS
   return { prompt: { chars: text.length, spec: built.spec }, bytesPerSecond };
 }
 
+/** The texts a step may say. */
+export function textsOf(step: Step, language: string): string[] {
+  return step.random ? [...usePresets.getState().saved, ...builtInPresets(language)] : [step.text.trim()];
+}
+
+/** Characters a second of speech takes, to guess the load before any audio exists. */
+const CHARS_PER_SECOND = 14;
+
+/** The requests a second the settings should make once every call is under way. */
+export function expectedRate(settings: CallSettings, language: string): number {
+  const steps = settings.script.flatMap((step) => Array.from({ length: step.times }, () => step));
+  const chars = steps.map((step) => textsOf(step, language)).map((texts) => texts.reduce((sum, text) => sum + text.length, 0) / texts.length);
+  const gap = chars.reduce((sum, count) => sum + count, 0) / steps.length / CHARS_PER_SECOND / (1 - settings.callerShare / 100);
+  return settings.calls / gap;
+}
+
 export const useCalls = create<CallsState>((set, get) => ({
-  settings: load("calls", DEFAULTS),
+  settings: load("call-plan", DEFAULTS),
   running: false,
   labels: [],
   samples: [],
@@ -87,7 +104,7 @@ export const useCalls = create<CallsState>((set, get) => ({
 
   change: (change) => {
     const settings = { ...get().settings, ...change };
-    save("calls", settings);
+    save("call-plan", settings);
     set({ settings });
   },
 
@@ -95,10 +112,11 @@ export const useCalls = create<CallsState>((set, get) => ({
     const { settings } = get();
     const { model, catalog } = useConnection.getState();
     const language = catalog.models.find((candidate) => candidate.id === model)?.defaultLanguage ?? "";
-    const presets = [...usePresets.getState().saved, ...builtInPresets(language)];
     const steps = settings.script.flatMap((step) => Array.from({ length: step.times }, () => step));
+    const blank = steps.find((step) => !step.random && !step.text.trim());
+    if (blank) return toast("bad", `${blank.label} has no text.`);
     try {
-      const built = steps.map((step) => (step.text.trim() ? [step.text.trim()] : presets).map((text) => prompt(text, language)));
+      const built = steps.map((step) => textsOf(step, language).map((text) => prompt(text, language)));
       if (built.length === 0) return;
       pending.length = 0;
       lines = Array.from({ length: settings.calls }, () => ({ step: null, last: null }));
