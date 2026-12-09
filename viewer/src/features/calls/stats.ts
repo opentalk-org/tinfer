@@ -35,6 +35,8 @@ export function summary(samples: CallSample[]): Summary {
 export interface Bucket extends Summary {
   /** Seconds from the start to the bucket's start. */
   at: number;
+  /** Requests started per second. */
+  rate: number;
 }
 
 /** The samples by when their request started, in buckets of `width` seconds. */
@@ -44,5 +46,5 @@ export function buckets(samples: CallSample[], width: number): Bucket[] {
     const index = Math.floor(sample.at / 1000 / width);
     groups.set(index, [...(groups.get(index) ?? []), sample]);
   }
-  return [...groups.entries()].sort((left, right) => left[0] - right[0]).map(([index, group]) => ({ at: index * width, ...summary(group) }));
+  return [...groups.entries()].sort((left, right) => left[0] - right[0]).map(([index, group]) => ({ at: index * width, rate: group.length / width, ...summary(group) }));
 }

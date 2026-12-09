@@ -27,6 +27,8 @@ export interface CallSettings {
   seconds: number;
   /** Percent of the time between two requests that is the caller's. */
   callerShare: number;
+  /** Percent: how much the caller's time varies, as the sigma of a log-normal factor. */
+  callerSpread: number;
   staggerSeconds: number;
 }
 
@@ -39,6 +41,7 @@ const DEFAULTS: CallSettings = {
   calls: 50,
   seconds: 60,
   callerShare: 50,
+  callerSpread: 80,
   staggerSeconds: 6,
 };
 
@@ -104,6 +107,7 @@ export const useCalls = create<CallsState>((set, get) => ({
         calls: settings.calls,
         seconds: settings.seconds,
         callerShare: settings.callerShare / 100,
+        callerSpread: settings.callerSpread / 100,
         staggerMs: settings.staggerSeconds * 1000,
         bytesPerSecond: built[0][0].bytesPerSecond,
         script: built.map((options) => options.map((option) => option.prompt)),

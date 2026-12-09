@@ -1,19 +1,19 @@
 import { Play, Square } from "lucide-react";
 import { useMemo } from "react";
-import styled from "styled-components";
+import styled, { useTheme } from "styled-components";
 
 import { useCalls } from "../../state/calls";
 import { Button } from "../../ui/Button";
 import { Card, Mono, Muted, Scroll } from "../../ui/layout";
 import { CallGrid } from "./CallGrid";
-import { LatencyChart } from "./LatencyChart";
+import { TimeChart, type Series } from "./TimeChart";
 import { Script } from "./Script";
 import { buckets, summary, type Summary } from "./stats";
 
 const Page = styled.div`
   display: grid;
   grid-template-columns: 440px minmax(0, 1.1fr) minmax(0, 1fr);
-  grid-template-rows: auto minmax(0, 1.2fr) minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1.2fr) minmax(0, 0.7fr) minmax(0, 1fr);
   gap: ${({ theme }) => theme.space(3)};
   height: 100%;
   padding: ${({ theme }) => theme.space(3)};
@@ -77,10 +77,13 @@ function StepRow({ label, of }: { label: string; of: Summary }) {
 
 /** Simulated phone calls against the server, and how fast their audio starts. */
 export function CallsView() {
+  const theme = useTheme();
   const { settings, running, samples, lines, labels, startedAt, endedAt, start, stop } = useCalls();
   const all = useMemo(() => summary(samples), [samples]);
   const series = useMemo(() => buckets(samples, Math.max(1, Math.round(settings.seconds / 120))), [samples, settings.seconds]);
   const steps = useMemo(() => labels.map((label, step) => ({ label, of: summary(samples.filter((sample) => sample.step === step)) })), [samples, labels]);
+  const latency: Series[] = [["p95", theme.series[1], (bucket) => bucket.p95], ["p50", theme.series[0], (bucket) => bucket.p50]];
+  const rate: Series[] = [["Requests", theme.series[0], (bucket) => bucket.rate]];
   const elapsed = ((endedAt ?? performance.now()) - startedAt) / 1000;
   const tiles: [string, string, ("bad" | "warn")?][] = [
     ["Requests", String(all.requests)],
@@ -115,7 +118,11 @@ export function CallsView() {
       </Tiles>
       <Pane style={{ gridColumn: "2 / -1" }}>
         <Head>First audio <Muted style={{ fontWeight: 400 }}>ms, by request start</Muted></Head>
-        <LatencyChart buckets={series} seconds={settings.seconds} />
+        <TimeChart buckets={series} seconds={settings.seconds} series={latency} unit="ms" floor={100} label="Time to first audio" />
+      </Pane>
+      <Pane style={{ gridColumn: "2 / -1" }}>
+        <Head>Requests <Muted style={{ fontWeight: 400 }}>per second, by request start</Muted></Head>
+        <TimeChart buckets={series} seconds={settings.seconds} series={rate} unit="/s" floor={1} label="Requests per second" />
       </Pane>
       <Pane>
         <Scroll>

@@ -24,7 +24,7 @@ export function Script() {
   const { settings, change, running } = useCalls();
   const { script } = settings;
   const edit = (index: number, step: Partial<Step>) => change({ script: script.map((old, at) => (at === index ? { ...old, ...step } : old)) });
-  const number = (key: "calls" | "seconds" | "callerShare" | "staggerSeconds", label: string, min: number, max: number) => (
+  const number = (key: "calls" | "seconds" | "callerShare" | "callerSpread" | "staggerSeconds", label: string, min: number, max: number) => (
     <Field label={label}>
       <NumberInput value={settings[key]} min={min} max={max} disabled={running} onChange={(value) => value !== undefined && change({ [key]: Math.max(min, Math.min(max, value)) })} />
     </Field>
@@ -53,6 +53,7 @@ export function Script() {
         {number("calls", "Calls at once", 1, 2000)}
         {number("seconds", "Seconds", 5, 3600)}
         {number("callerShare", "Caller's share of the time, %", 0, 95)}
+        {number("callerSpread", "Variation of the caller's time, %", 0, 200)}
         {number("staggerSeconds", "Start spread, s", 0, 120)}
       </Pair>
     </Col>

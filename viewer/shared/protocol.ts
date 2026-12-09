@@ -201,6 +201,9 @@ export interface CallPlan {
   seconds: number;
   /** The share of the time between two requests that is the caller's, after the agent's audio. */
   callerShare: number;
+  /** How much the caller's time varies from one request to the next: the sigma of a log-normal
+   * factor whose mean is one. Zero makes every caller take exactly their share. */
+  callerSpread: number;
   /** Calls start at random moments within this long, so they do not arrive as one burst. */
   staggerMs: number;
   /** Bytes of a second of audio, to tell its length; zero when the stream's Ready event says. */

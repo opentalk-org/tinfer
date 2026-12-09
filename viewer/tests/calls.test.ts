@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { CallEvent, CallPlan, CallSample, RunSpec } from "../shared/protocol";
-import { Calls } from "../electron/calls";
+import { Calls, spread } from "../electron/calls";
 import type { Run } from "../electron/runs";
 
 const SPEC = { transport: "http" } as RunSpec;
@@ -16,7 +16,7 @@ function answer(run: Run): void {
 
 function simulate(plan: Partial<CallPlan>): Promise<CallSample[]> {
   const samples: CallSample[] = [];
-  const whole = { calls: 2, seconds: 0.5, callerShare: 0.5, staggerMs: 0, bytesPerSecond: 48000, script: [[{ chars: 5, spec: SPEC }], [{ chars: 9, spec: SPEC }]], ...plan };
+  const whole = { calls: 2, seconds: 0.5, callerShare: 0.5, callerSpread: 0, staggerMs: 0, bytesPerSecond: 48000, script: [[{ chars: 5, spec: SPEC }], [{ chars: 9, spec: SPEC }]], ...plan };
   return new Promise((resolve) => {
     new Calls(whole, answer, (event: CallEvent) => {
       if (event.type === "sample") samples.push(event.sample);
@@ -40,10 +40,20 @@ describe("simulated calls", () => {
     expect(new Set(samples.map((sample) => sample.call)).size).toBe(2);
   });
 
+  it("varies the caller's time around its share", () => {
+    const factors = Array.from({ length: 20000 }, () => spread(0.8));
+    const mean = factors.reduce((sum, factor) => sum + factor, 0) / factors.length;
+    const median = factors.sort((left, right) => left - right)[10000];
+    expect(mean).toBeGreaterThan(0.94);
+    expect(mean).toBeLessThan(1.06);
+    expect(median).toBeLessThan(0.8);
+    expect(spread(0)).toBe(1);
+  });
+
   it("stops when told to", async () => {
     const samples: CallSample[] = [];
     const done = new Promise<void>((resolve) => {
-      const calls = new Calls({ calls: 3, seconds: 60, callerShare: 0.5, staggerMs: 0, bytesPerSecond: 48000, script: [[{ chars: 5, spec: SPEC }]] }, answer, (event) => {
+      const calls = new Calls({ calls: 3, seconds: 60, callerShare: 0.5, callerSpread: 0, staggerMs: 0, bytesPerSecond: 48000, script: [[{ chars: 5, spec: SPEC }]] }, answer, (event) => {
         if (event.type === "sample") samples.push(event.sample);
         if (event.type === "done") resolve();
       });

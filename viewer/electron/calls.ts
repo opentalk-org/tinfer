@@ -4,6 +4,13 @@ import { Run, wait } from "./runs";
 /** A request that failed has no audio to wait out; the call tries its next one after this. */
 const FAILED_GAP_MS = 1000;
 
+/** A random factor with mean one, log-normal with `sigma`: mostly a little under one, now
+ * and then several times it, as people who answer at once and people who take their time. */
+export function spread(sigma: number): number {
+  const normal = Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random());
+  return Math.exp(sigma * normal - (sigma * sigma) / 2);
+}
+
 type Launch = (run: Run, spec: RunSpec) => void;
 type Outcome = Pick<CallSample, "firstMs" | "totalMs" | "audioMs" | "stallMs" | "error">;
 
@@ -42,8 +49,10 @@ export class Calls {
         this.send({ type: "begin", call, step });
         const outcome = await this.request(prompt);
         this.send({ type: "sample", sample: { call, step, at: begun - this.started, chars: prompt.chars, ...outcome } });
-        // The gap runs from the request's start: the audio, then the caller's share.
-        const gap = outcome.error === null ? outcome.audioMs / (1 - this.plan.callerShare) : FAILED_GAP_MS;
+        // The gap runs from the request's start: the audio, then the caller's time, which
+        // is their share of the gap on average.
+        const caller = ((outcome.audioMs * this.plan.callerShare) / (1 - this.plan.callerShare)) * spread(this.plan.callerSpread);
+        const gap = outcome.error === null ? outcome.audioMs + caller : FAILED_GAP_MS;
         const pause = Math.max(0, begun + gap - performance.now());
         if (this.stopping.signal.aborted || this.left() <= pause) return;
         await wait(pause, this.stopping.signal);
