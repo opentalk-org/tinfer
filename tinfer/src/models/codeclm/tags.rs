@@ -130,8 +130,8 @@ impl Vocabulary {
         Ok(tokens)
     }
 
-    /// The words of `text`, runs of letters outside tags with what is written against their
-    /// end, each with the index in `tokens` of
+    /// The words of `text`: every piece between spaces or tags that has a letter or a digit
+    /// in it, from its first letter or digit to its end, each with the index in `tokens` of
     /// its last token: the last token that ends after the word starts and before the next
     /// word does. None when `text` does not tokenize to `tokens`, as a piece cut from a
     /// longer text may not, or when a word has no token of its own.
@@ -152,12 +152,15 @@ impl Vocabulary {
             (first, start) = (index + 1, at);
         }
         let tagged = |at: usize| spans.iter().any(|(_, id, start, end)| self.tags.contains(id) && (*start..*end).contains(&at));
-        // A letter that starts where the last word ends goes on with that word.
+        // All that the model says is in a word, so the pointer never stands still while it
+        // speaks: a number, a time or an address is one word however it is written, and what
+        // has no letter or digit is not said. The head was trained on words cut this way.
+        let apart = |from: usize, to: usize| text[from..to].char_indices().any(|(offset, character)| character.is_whitespace() || tagged(from + offset));
         let mut words = Vec::<Range<usize>>::new();
-        for (at, character) in text.char_indices().filter(|(at, character)| character.is_alphabetic() && !tagged(*at)) {
+        for (at, character) in text.char_indices().filter(|(at, character)| character.is_alphanumeric() && !tagged(*at)) {
             let end = at + character.len_utf8();
             match words.last_mut() {
-                Some(word) if word.end == at => word.end = end,
+                Some(word) if !apart(word.end, at) => word.end = end,
                 _ => words.push(at..end),
             }
         }

@@ -12,6 +12,11 @@ const FRAME_MS: u64 = 40;
 /// key of the text, and a word that comes again later scores as well as where the speech is,
 /// so only the words just ahead can call the pointer on.
 const AHEAD: usize = 2;
+/// How far above the pointer's word one of the next must score to move it on. The pointer never
+/// goes back, so a step taken on a near tie is an error that stays: without the margin those
+/// errors add up over a long text, and the pointer is done with it at half its audio. The
+/// head's scores are trained at a sixteenth of the dot product, where the margin is 2.
+const MARGIN: f32 = 32.0;
 
 /// A dot product in eight running sums, which the compiler turns into vector code.
 fn dot(left: &[f32], right: &[f32]) -> f32 {
@@ -71,12 +76,12 @@ impl Pointer {
         }
     }
 
-    /// Moves on a word when a row's `query` points past where the pointer is.
+    /// Moves on a word when a row's `query` points clearly past where the pointer is.
     pub fn advance(&mut self, query: &[f32]) {
         let before = self.said.last().copied().unwrap_or(self.carried);
         let last = (before + AHEAD).min(self.tokens.len() - 1);
-        let scores = (before..=last).map(|key| dot(query, &self.keys[key * query.len()..][..query.len()]));
-        let moved = scores.enumerate().max_by(|left, right| left.1.total_cmp(&right.1)).is_some_and(|(best, _)| best > 0);
+        let score = |key: usize| dot(query, &self.keys[key * query.len()..][..query.len()]);
+        let moved = (before + 1..=last).any(|key| score(key) > score(before) + MARGIN);
         self.said.push(before + usize::from(moved));
     }
 
@@ -175,10 +180,13 @@ mod tests {
     #[test]
     fn a_row_moves_the_pointer_to_the_next_word_only_and_carried_words_are_said() {
         // One carried word, two of the unit; a key is one number, the query the other factor.
-        let mut pointer = Pointer { keys: vec![0.0, 1.0, 2.0, 9.0], ..Pointer::new(&[0], vec![(0..3, 0), (4..6, 1)], 2) };
+        let mut pointer = Pointer { keys: vec![0.0, 100.0, 200.0, 900.0], ..Pointer::new(&[0], vec![(0..3, 0), (4..6, 1)], 2) };
         assert_eq!(pointer.tokens, [0, 1, 3, 4]);
         // The last word scores best from the first row; the pointer still goes word by word.
         pointer.advance(&[1.0]);
+        assert_eq!(pointer.said(), 1);
+        // A next word that scores only a little above the current one does not move it.
+        pointer.advance(&[0.01]);
         assert_eq!(pointer.said(), 1);
         pointer.advance(&[-1.0]);
         assert_eq!(pointer.said(), 1);
@@ -192,7 +200,7 @@ mod tests {
         let mut pointer = Pointer { keys: vec![0.0, 1.0], said: vec![0, 1, 1, 1], ..Pointer::new(&[], vec![(0..3, 0)], 0) };
         pointer.extend(vec![(0..3, 0), (4..6, 2), (7..11, 3)], 0, 2);
         assert_eq!((pointer.tokens.as_slice(), pointer.said(), pointer.keys.len()), ([0, 1, 3, 4].as_slice(), 1, 0));
-        pointer.keys = vec![0.0, 0.0, 5.0, 9.0];
+        pointer.keys = vec![0.0, 0.0, 500.0, 900.0];
         pointer.advance(&[1.0]);
         assert_eq!((pointer.said(), pointer.words.len()), (2, 3));
     }
