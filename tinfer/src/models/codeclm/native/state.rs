@@ -36,8 +36,9 @@ pub struct Slot {
     pub guidance: f32,
     pub temperature: f32,
     pub seed: u32,
-    /// More of its text is to come, so it cannot end: after a finished sentence the model
-    /// would end at a few words of the next instead of starting on them.
+    /// It cannot end: more of its text is to come, or it is not at the last of its text yet.
+    /// After a finished sentence the model would end at a few words of the next instead of
+    /// starting on them, and it ends some takes with their text unsaid.
     pub open: i32,
 }
 
@@ -155,6 +156,12 @@ impl State {
     pub fn set_live(&self, gpu: &mut Gpu, index: usize, live: bool) -> Result<()> {
         let ptr = self.slots.ptr + (index * size_of::<Slot>()) as u64;
         gpu.upload(&Tensor { ptr, dtype: DType::I32, batch: 1, rows: 1, cols: 1, halo: 0 }, &[i32::from(live)])
+    }
+
+    /// Sets whether a slot is kept from sampling the end code, from its next row on.
+    pub fn set_open(&self, gpu: &mut Gpu, index: usize, open: bool) -> Result<()> {
+        let ptr = self.slots.ptr + (index * size_of::<Slot>() + std::mem::offset_of!(Slot, open)) as u64;
+        gpu.upload(&Tensor { ptr, dtype: DType::I32, batch: 1, rows: 1, cols: 1, halo: 0 }, &[i32::from(open)])
     }
 
     /// Sets how hard a slot's tags steer its sampling from its next row on.

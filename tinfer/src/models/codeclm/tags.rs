@@ -29,6 +29,18 @@ const STRENGTH_GUIDANCE: f64 = 2.0;
 
 /// The guidance while `styles` are open: none when none is, so the text is said as without
 /// tags; else the innermost style's strength, or `default` when it gives none.
+/// The bare element tags in `text`, as the `<speak>` a text may come wrapped in: the model
+/// reads them and says nothing, so no word is in them.
+fn elements(text: &str) -> Vec<Range<usize>> {
+    let element = |(at, _): (usize, &str)| {
+        let end = at + text[at..].find('>')?;
+        let name = text[at + 1..end].trim_start_matches('/');
+        let named = name.starts_with(|first: char| first.is_ascii_alphabetic()) && name.chars().all(|character| character.is_ascii_alphanumeric());
+        named.then_some(at..end + 1)
+    };
+    text.match_indices('<').filter_map(element).collect()
+}
+
 fn guidance(styles: &[Styling], default: f32) -> f32 {
     match styles.last() {
         None => 0.0,
@@ -151,7 +163,8 @@ impl Vocabulary {
             spans.extend(own.map(|(offset, (id, (from, to)))| (first + offset, *id, start + from, start + to)));
             (first, start) = (index + 1, at);
         }
-        let tagged = |at: usize| spans.iter().any(|(_, id, start, end)| self.tags.contains(id) && (*start..*end).contains(&at));
+        let elements = elements(text);
+        let tagged = |at: usize| spans.iter().any(|(_, id, start, end)| self.tags.contains(id) && (*start..*end).contains(&at)) || elements.iter().any(|element| element.contains(&at));
         // All that the model says is in a word, so the pointer never stands still while it
         // speaks: a number, a time or an address is one word however it is written, and what
         // has no letter or digit is not said. The head was trained on words cut this way.

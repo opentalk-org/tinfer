@@ -104,7 +104,7 @@ impl Serve {
                 guidance: request.params.tag_guidance,
                 temperature: request.params.temperature,
                 seed: request.seed,
-                open: i32::from(request.until.is_some()),
+                open: i32::from(request.until.is_some() || request.timed),
                 ..Slot::default()
             };
             self.state.write(&mut self.lm, *slot, state)?;
@@ -120,9 +120,10 @@ impl Serve {
             delivery: (request.voice, request.closes),
             alignment: request.alignment,
             words: request.words.iter().map(|(_, last)| *last).collect(),
-            pointer: request.timed.then(|| Pointer::new(carry.as_ref().map_or(&[], |carry| &carry.words), request.words, shift)),
+            pointer: request.timed.then(|| Pointer::new(carry.as_ref().map_or(&[], |carry| &carry.words), carry.as_ref().map_or(0, |carry| carry.said), request.words, shift)),
             schedule: request.schedule.into(),
             until: request.until,
+            held: request.timed,
             pause: None,
             resting: false,
             record: None,

@@ -219,7 +219,9 @@ impl CodecLm {
             // A take that does not follow its words still has them, for the unit that
             // continues from it to point into.
             words: draft.words.clone().unwrap_or_default(),
-            timed,
+            // Every take whose words are known follows them, so that it cannot end before
+            // the last of them.
+            timed: draft.words.is_some(),
             until,
             schedule: steering.later,
             alignment,

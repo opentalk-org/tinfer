@@ -30,12 +30,12 @@ const FADE_OUT: usize = 360;
 
 /// What a turn queued, for the next turn to read.
 pub(super) struct Turn {
-    index: u64,
+    pub(super) index: u64,
     /// Marks the end of its steps and of the copy of the slots after them.
     event: Event,
-    slots: usize,
+    pub(super) slots: usize,
     /// Each step's queries and keys for the word pointer, when a take reports timings.
-    pointed: Vec<Pinned<f32>>,
+    pub(super) pointed: Vec<Pinned<f32>>,
     /// The first step's text rows that are words' keys: take, token, row.
     pub(super) keys: Vec<(usize, usize, usize)>,
 }
@@ -199,34 +199,7 @@ impl Serve {
         self.spent.steps += started.elapsed();
         let snapshot = self.snapshots[(turn.index % 2) as usize].values()[..turn.slots].to_vec();
         if !turn.pointed.is_empty() {
-            let pointed = |step: usize, row: usize| &turn.pointed[step].values()[row * POINTER..][..POINTER];
-            for (take, token, row) in &turn.keys {
-                if let Some(pointer) = &mut self.takes[*take].pointer {
-                    pointer.key(*token, pointed(0, turn.slots + row));
-                }
-            }
-            for take in self.takes.iter_mut().filter(|take| take.pause.is_none() && take.ready.is_some_and(|ready| ready <= turn.index)) {
-                let (slot, before, after) = (take.slot(), take.rows, snapshot[take.slot()].count as usize);
-                let Some(pointer) = &mut take.pointer else { continue };
-                // A live slot records a row every step of a turn, from its first. The rows
-                // after the one that said the last word to say are dropped.
-                for step in 0..after - before {
-                    pointer.advance(pointed(step, slot));
-                    if take.until.is_some_and(|until| pointer.said() >= until) {
-                        take.pause = Some(before + step + 1);
-                        break;
-                    }
-                }
-                if take.pause.is_some() {
-                    for track in &take.tracks {
-                        self.state.set_live(&mut self.lm, track.slot, false)?;
-                    }
-                }
-                let said = pointer.said();
-                while let Some((_, guidance)) = take.schedule.pop_front_if(|(words, _)| *words <= said) {
-                    self.state.set_guidance(&mut self.lm, slot, guidance)?;
-                }
-            }
+            self.follow(&turn, &snapshot)?;
         }
         self.spare_pointed.extend(turn.pointed);
         let (mut firsts, mut rested) = (Vec::new(), Vec::new());

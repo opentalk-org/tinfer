@@ -2,7 +2,7 @@
 //! row's hidden state points at how many of the text's words have been said by then. Each
 //! word has a key, the hidden state of its last token, and "no word yet" has the text token's.
 
-use std::ops::Range;
+use std::ops::{Range, RangeInclusive};
 
 use crate::{Alignment, AlignmentItem, AlignmentType};
 
@@ -17,6 +17,10 @@ const AHEAD: usize = 2;
 /// errors add up over a long text, and the pointer is done with it at half its audio. The
 /// head's scores are trained at a sixteenth of the dot product, where the margin is 2.
 const MARGIN: f32 = 32.0;
+/// Rows in a row that must point at the unit's own words before a pointer still among the
+/// carried ones gives those up. A take's first rows open its codebooks one by one and point
+/// anywhere, so one row is no proof that the unit before was said to its end.
+const SURE: usize = 12;
 
 /// A dot product in eight running sums, which the compiler turns into vector code.
 fn dot(left: &[f32], right: &[f32]) -> f32 {
@@ -32,8 +36,8 @@ fn dot(left: &[f32], right: &[f32]) -> f32 {
 }
 
 /// How far into its words a take is, row by row. A take that continues a unit points into
-/// one text, the carried words and then its own, as its prompt reads; the carried ones are
-/// said before its first row.
+/// one text, the carried words and then its own, as its prompt reads. The unit before may
+/// have ended before its text did, and the take then says the rest of it first.
 pub(super) struct Pointer {
     /// Each of the unit's words: its span of the unit's text.
     pub words: Vec<Range<usize>>,
@@ -42,6 +46,10 @@ pub(super) struct Pointer {
     tokens: Vec<usize>,
     /// Words of the carried text.
     carried: usize,
+    /// The carried words said before the take's first row.
+    start: usize,
+    /// The last rows in a row that pointed past the carried words while the pointer was among them.
+    past: usize,
     /// The projected keys, in the order of `tokens`; filled in as the text's rows run.
     keys: Vec<f32>,
     /// Words said by the end of each row, the carried ones among them; a row moves it on
@@ -51,11 +59,12 @@ pub(super) struct Pointer {
 
 impl Pointer {
     /// `carried` and `words` name each word's last token in its own text; in the prompt the
-    /// text token comes before them, and `shift` more tokens before the unit's.
-    pub fn new(carried: &[usize], words: Vec<(Range<usize>, usize)>, shift: usize) -> Self {
+    /// text token comes before them, and `shift` more tokens before the unit's. `start` of
+    /// the carried words were heard in the unit before.
+    pub fn new(carried: &[usize], start: usize, words: Vec<(Range<usize>, usize)>, shift: usize) -> Self {
         let own = words.iter().map(|(_, last)| last + 1 + shift);
         let tokens = std::iter::once(0).chain(carried.iter().map(|last| last + 1)).chain(own).collect();
-        Self { words: words.into_iter().map(|(span, _)| span).collect(), tokens, carried: carried.len(), keys: Vec::new(), said: Vec::new() }
+        Self { words: words.into_iter().map(|(span, _)| span).collect(), tokens, carried: carried.len(), start, past: 0, keys: Vec::new(), said: Vec::new() }
     }
 
     /// Points into a longer text from here on: `words` as `new` takes them, with `rows` rows
@@ -78,16 +87,27 @@ impl Pointer {
 
     /// Moves on a word when a row's `query` points clearly past where the pointer is.
     pub fn advance(&mut self, query: &[f32]) {
-        let before = self.said.last().copied().unwrap_or(self.carried);
+        let before = self.said.last().copied().unwrap_or(self.start);
         let last = (before + AHEAD).min(self.tokens.len() - 1);
         let score = |key: usize| dot(query, &self.keys[key * query.len()..][..query.len()]);
+        let best = |keys: RangeInclusive<usize>| keys.map(score).fold(f32::NEG_INFINITY, f32::max);
+        // The pointer may have ended the unit before behind its speech. A row that points at
+        // the unit's own words, not at the carried ones the pointer is among, says so.
+        let behind = before < self.carried && best(self.carried..=(self.carried + AHEAD).min(self.tokens.len() - 1)) > best(before..=last.min(self.carried - 1)) + MARGIN;
         let moved = (before + 1..=last).any(|key| score(key) > score(before) + MARGIN);
-        self.said.push(before + usize::from(moved));
+        self.past = if behind { self.past + 1 } else { 0 };
+        self.said.push(if self.past >= SURE { self.carried } else { before + usize::from(moved) });
+    }
+
+    /// Text tokens from the word the pointer is at to the end of the last word.
+    pub fn left(&self) -> usize {
+        let at = self.said.last().copied().unwrap_or(self.start);
+        self.tokens[self.tokens.len() - 1] - self.tokens[at]
     }
 
     /// Words of the unit said so far.
     pub fn said(&self) -> usize {
-        self.said.last().map_or(0, |said| said - self.carried)
+        self.said.last().map_or(0, |said| said.saturating_sub(self.carried))
     }
 
     /// The first frame by whose end `count` of the unit's words are said; `frames` when not said yet.
@@ -140,11 +160,11 @@ impl Pointer {
 
 #[cfg(test)]
 mod tests {
-    use super::Pointer;
+    use super::{Pointer, SURE};
     use crate::AlignmentType;
 
     fn pointer(said: &[usize]) -> Pointer {
-        Pointer { said: said.to_vec(), ..Pointer::new(&[], vec![(0..3, 0), (4..6, 1), (7..11, 2)], 0) }
+        Pointer { said: said.to_vec(), ..Pointer::new(&[], 0, vec![(0..3, 0), (4..6, 1), (7..11, 2)], 0) }
     }
 
     #[test]
@@ -180,7 +200,7 @@ mod tests {
     #[test]
     fn a_row_moves_the_pointer_to_the_next_word_only_and_carried_words_are_said() {
         // One carried word, two of the unit; a key is one number, the query the other factor.
-        let mut pointer = Pointer { keys: vec![0.0, 100.0, 200.0, 900.0], ..Pointer::new(&[0], vec![(0..3, 0), (4..6, 1)], 2) };
+        let mut pointer = Pointer { keys: vec![0.0, 100.0, 200.0, 900.0], ..Pointer::new(&[0], 1, vec![(0..3, 0), (4..6, 1)], 2) };
         assert_eq!(pointer.tokens, [0, 1, 3, 4]);
         // The last word scores best from the first row; the pointer still goes word by word.
         pointer.advance(&[1.0]);
@@ -197,7 +217,7 @@ mod tests {
 
     #[test]
     fn a_longer_text_keeps_what_was_said_and_points_at_its_new_words() {
-        let mut pointer = Pointer { keys: vec![0.0, 1.0], said: vec![0, 1, 1, 1], ..Pointer::new(&[], vec![(0..3, 0)], 0) };
+        let mut pointer = Pointer { keys: vec![0.0, 1.0], said: vec![0, 1, 1, 1], ..Pointer::new(&[], 0, vec![(0..3, 0)], 0) };
         pointer.extend(vec![(0..3, 0), (4..6, 2), (7..11, 3)], 0, 2);
         assert_eq!((pointer.tokens.as_slice(), pointer.said(), pointer.keys.len()), ([0, 1, 3, 4].as_slice(), 1, 0));
         pointer.keys = vec![0.0, 0.0, 500.0, 900.0];
@@ -212,5 +232,24 @@ mod tests {
         let timed =
             alignment.items.iter().map(|item| (item.item.as_str(), item.span.clone(), item.start_ms, item.end_ms)).collect::<Vec<_>>();
         assert_eq!(timed, [("A", 0..1, 0, 40), ("l", 1..2, 40, 80), ("a", 2..3, 80, 120)]);
+    }
+
+    #[test]
+    fn a_take_first_says_what_the_unit_before_left_unsaid() {
+        // Four carried words, one of them heard, and one word of the unit.
+        let mut pointer = Pointer { keys: vec![0.0, 100.0, 200.0, 300.0, 300.0, 400.0], ..Pointer::new(&[0, 1, 2, 3], 1, vec![(0..3, 0)], 5) };
+        pointer.keys[2] = 500.0;
+        pointer.advance(&[1.0]);
+        assert_eq!((pointer.said.as_slice(), pointer.said()), ([2].as_slice(), 0));
+        // Rows that keep pointing at the unit's own word end the carried ones.
+        pointer.keys[5] = 900.0;
+        for _ in 0..SURE - 1 {
+            pointer.advance(&[1.0]);
+        }
+        assert_eq!(pointer.said.last(), Some(&2));
+        pointer.advance(&[1.0]);
+        assert_eq!(pointer.said.last(), Some(&4));
+        pointer.advance(&[1.0]);
+        assert_eq!(pointer.said(), 1);
     }
 }

@@ -9,8 +9,9 @@
 use std::collections::VecDeque;
 
 use super::admit::{AHEAD, FRAME};
-use super::native::{BEGIN_CODE, CODEBOOKS, PAGE, Slot, TABLE_PAGES};
-use super::serve::Serve;
+use super::align::Pointer;
+use super::native::{BEGIN_CODE, CODEBOOKS, PAGE, POINTER, Slot, TABLE_PAGES};
+use super::serve::{Serve, Turn};
 use super::shared::{Chunk, Request, Stage};
 use super::take::{MAX_ROWS, row_limit};
 use crate::Result;
@@ -22,6 +23,12 @@ use crate::trace::stamp;
 /// leaves its table room for its own audio.
 pub(super) const CARRY_ROWS: usize = 750;
 
+/// The most text tokens a take may have left to say when it ends. The model ends some takes
+/// with little or none of their text said, most often one that continues a unit in a voice
+/// whose reference breaks off, and their words would be missing from the audio. So a take
+/// that follows its words cannot sample the end code before the last of them.
+const LEAST: usize = 6;
+
 pub(super) struct Carry {
     /// The unit's voice and the styles open where it ended.
     delivery: (String, Vec<String>),
@@ -29,6 +36,9 @@ pub(super) struct Carry {
     pub ids: Vec<i32>,
     /// The last token of each of its words, for the next unit's word pointer.
     pub words: Vec<usize>,
+    /// How many of its words its pointer heard said: all of them, unless the model ended the
+    /// unit before its text did.
+    pub said: usize,
     rows: Pinned<i32>,
     /// Rows of `rows` that are the unit's audio.
     pub count: usize,
@@ -80,8 +90,52 @@ impl Serve {
         }
         let mut rows = Pinned::new(self.lm.context, CARRY_ROWS * CODEBOOKS)?;
         self.state.read_rows_later(&mut self.lm, take.slot(), &mut rows, count)?;
-        let carry = Carry { delivery: take.delivery.clone(), ids: take.ids.clone(), words: take.words.clone(), rows, count, copied: self.lm.mark_event()? };
+        let said = take.pointer.as_ref().map_or(take.words.len(), Pointer::said);
+        let carry = Carry { delivery: take.delivery.clone(), ids: take.ids.clone(), words: take.words.clone(), said, rows, count, copied: self.lm.mark_event()? };
         self.carried.insert(take.stream, carry);
+        Ok(())
+    }
+
+    /// Moves the takes' pointers on by the rows `turn` recorded, as `snapshot` counts them,
+    /// and acts on where they are: a take pauses once the words it was to say are said, its
+    /// steering changes where a style opens or closes, and it may end once it is at the last
+    /// of its text.
+    pub(super) fn follow(&mut self, turn: &Turn, snapshot: &[Slot]) -> Result<()> {
+        let pointed = |step: usize, row: usize| &turn.pointed[step].values()[row * POINTER..][..POINTER];
+        for (take, token, row) in &turn.keys {
+            if let Some(pointer) = &mut self.takes[*take].pointer {
+                pointer.key(*token, pointed(0, turn.slots + row));
+            }
+        }
+        for take in self.takes.iter_mut().filter(|take| take.pause.is_none() && take.ready.is_some_and(|ready| ready <= turn.index)) {
+            let (slot, before, after) = (take.slot(), take.rows, snapshot[take.slot()].count as usize);
+            let Some(pointer) = &mut take.pointer else { continue };
+            // A live slot records a row every step of a turn, from its first. The rows
+            // after the one that said the last word to say are dropped.
+            for step in 0..after - before {
+                pointer.advance(pointed(step, slot));
+                if take.until.is_some_and(|until| pointer.said() >= until) {
+                    take.pause = Some(before + step + 1);
+                    break;
+                }
+            }
+            if take.pause.is_some() {
+                for track in &take.tracks {
+                    self.state.set_live(&mut self.lm, track.slot, false)?;
+                }
+            }
+            // The end code comes into reach at the last of the text; while more text is to
+            // come the take pauses there instead.
+            let free = take.held && take.until.is_none() && pointer.left() <= LEAST;
+            take.held &= !free;
+            for track in take.tracks.iter().filter(|_| free) {
+                self.state.set_open(&mut self.lm, track.slot, false)?;
+            }
+            let said = pointer.said();
+            while let Some((_, guidance)) = take.schedule.pop_front_if(|(words, _)| *words <= said) {
+                self.state.set_guidance(&mut self.lm, slot, guidance)?;
+            }
+        }
         Ok(())
     }
 
@@ -145,7 +199,7 @@ impl Serve {
                 fill: track.prompt() as i32,
                 cap: row_limit(request.ids.len() + FRAME, track.tokens.len() + carried) as i32,
                 guidance,
-                open: i32::from(request.until.is_some()),
+                open: 1,
                 ..take.sampling
             };
             self.state.write(&mut self.lm, track.slot, state)?;
@@ -154,7 +208,7 @@ impl Serve {
         take.words = request.words.iter().map(|(_, last)| *last).collect();
         take.pointer.as_mut().expect("checked above").extend(request.words.clone(), shift, rows);
         (take.text, take.ids, take.delivery.1) = (request.text.clone(), request.ids.clone(), request.closes.clone());
-        (take.schedule, take.until, take.pause, take.resting, take.ready) = (schedule, request.until, None, false, None);
+        (take.schedule, take.until, take.pause, take.resting, take.ready, take.held) = (schedule, request.until, None, false, None, true);
         take.prompts += 1;
         take.prompt_rows += take.tracks.iter().map(|track| track.prompt()).sum::<usize>();
         Ok(true)
