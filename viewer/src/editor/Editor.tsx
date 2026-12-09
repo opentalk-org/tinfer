@@ -9,6 +9,7 @@ import styled, { useTheme } from "styled-components";
 
 import type { LintContext, LintResult } from "../speech/lint";
 import type { EditorHandle } from "../state/document";
+import { completionKeys, template } from "./complete";
 import { completionHover, relint, reported, setReported, setSpotlight, spotlight, ssmlHover, ssmlLinter } from "./extensions";
 import { ssmlLanguage } from "./schema";
 import { editorTheme } from "./theme";
@@ -29,11 +30,6 @@ interface Props {
   onLint: (result: LintResult) => void;
   onSubmit: () => void;
   onReady: (handle: EditorHandle | null) => void;
-}
-
-/** `$1` takes the selection; the other fields become tab stops, visited before the content. */
-function template(source: string, selection: string): string {
-  return source.replace(/\$(\d)/g, (_match, digit: string) => (digit === "1" ? selection || "${9}" : `\${${Number(digit) - 1}}`));
 }
 
 function handle(view: EditorView): EditorHandle {
@@ -81,6 +77,7 @@ export function Editor({ value, onChange, mode, context, onLint, onSubmit, onRea
           closeBrackets(),
           autocompletion({ icons: true, defaultKeymap: true }),
           completionHover,
+          completionKeys,
           EditorView.lineWrapping,
           spotlight,
           reported,

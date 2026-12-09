@@ -7,6 +7,7 @@ import { EMPTY_ELEMENTS, GLOBAL_ATTRIBUTES } from "../speech/elements";
 import { offered, profile, type Attribute, type Element } from "../speech/profile";
 import { supportOf } from "../speech/features";
 import type { LintContext } from "../speech/lint";
+import { tag } from "./complete";
 
 /** Marks a completion with how the model handles its feature; unsupported ones sink in the list. */
 function marked(feature: string, doc: string, context: LintContext): Partial<Completion> {
@@ -38,7 +39,7 @@ export function ssmlLanguage(context: LintContext): Extension {
       top: element.name === "speak",
       children: element.content === "mixed" ? undefined : [],
       attributes: element.attributes.map((spec) => attribute(element, spec, context)),
-      completion: { ...marked(element.feature, element.doc, context), detail: element.title },
+      completion: { ...marked(element.feature, element.doc, context), detail: element.title, apply: tag(element.name, element.snippet) },
     })),
     attributes: GLOBAL_ATTRIBUTES.map((spec) => ({ name: spec.name, global: true, completion: { info: spec.doc } })),
   })];
