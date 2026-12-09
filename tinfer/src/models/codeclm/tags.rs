@@ -4,7 +4,7 @@
 use std::ops::Range;
 
 use super::tokens::Vocabulary;
-use crate::models::{Cue, Mark, Styling, Token, Unit};
+use crate::models::{Controls, Cue, Mark, Styling, Token, Unit};
 use crate::text::{Boundary, boundary_before};
 use crate::{Error, Result};
 
@@ -38,7 +38,9 @@ fn guidance(styles: &[Styling], default: f32) -> f32 {
 
 impl Vocabulary {
     /// The steering of `unit`, whose guidance is `default` where its styles give no strength.
-    /// A unit without styles is steered by `default` throughout, for its sounds. A style
+    /// A unit without styles is steered by `default` throughout, for its sounds. A rate or a
+    /// pitch needs a guidance of its own to be what was asked: the unit is steered at least
+    /// that hard throughout, and exactly so where no style is open. A style
     /// that opens or closes inside the unit changes the steering once the words before that
     /// point are said, which takes `words`, the unit's words; without them the unit is
     /// steered throughout as where its first style is open.
@@ -48,20 +50,22 @@ impl Vocabulary {
             Mark::Action(_) => None,
         });
         let sets = std::iter::once((0, &unit.styles)).chain(changes).collect::<Vec<_>>();
+        let asked = self.prosody(&unit.scope.controls).iter().map(|tag| tag.guidance).reduce(f32::max);
+        let guidance = |styles: &[Styling]| guidance(styles, default).max(asked.unwrap_or(0.0));
         match (sets.iter().find(|(_, styles)| !styles.is_empty()), words) {
-            (None, _) => Steering { start: default, later: Vec::new() },
-            (Some((_, styles)), None) => Steering { start: guidance(styles, default), later: Vec::new() },
+            (None, _) => Steering { start: asked.unwrap_or(default), later: Vec::new() },
+            (Some((_, styles)), None) => Steering { start: guidance(styles), later: Vec::new() },
             (Some(_), Some(words)) => Steering {
-                start: guidance(&unit.styles, default),
-                later: sets[1..].iter().map(|(at, styles)| (words.partition_point(|(word, _)| word.start < *at), guidance(styles, default))).collect(),
+                start: guidance(&unit.styles),
+                later: sets[1..].iter().map(|(at, styles)| (words.partition_point(|(word, _)| word.start < *at), guidance(styles))).collect(),
             },
         }
     }
 
-    /// The unit's tokens without the tags that are steered: its style tags when it has any,
-    /// so its sounds stay where no style is open; else its sound tags.
+    /// The unit's tokens without the tags that are steered: its style, speed and pitch tags
+    /// when it has any, so its sounds stay where no style is open; else its sound tags.
     pub fn plain(&self, ids: &[u32]) -> Vec<i32> {
-        let style = |id: &u32| self.styles.values().any(|tag| tag == id);
+        let style = |id: &u32| self.is_steered(*id);
         let steered = |id: &u32| if ids.iter().any(style) { style(id) } else { self.tags.contains(id) };
         ids.iter().filter(|id| !steered(id)).map(|id| *id as i32).collect()
     }
@@ -69,12 +73,14 @@ impl Vocabulary {
     /// The tokens of `text` with the tags its markup asks for: a style's tag where the style
     /// opens, or at the start for one open already, and an action's tag where it stands. A
     /// style tag says how the text after it is said, so none is written where no text
-    /// follows. A tag from the markup has an empty source, as no text renders it.
-    pub fn tokenize(&self, text: &str, styles: &[Styling], cues: &[Cue]) -> Result<Vec<Token>> {
+    /// follows. A tag from the markup has an empty source, as no text renders it. The tags
+    /// for the rate and pitch of `controls` come first.
+    pub fn tokenize(&self, text: &str, controls: &Controls, styles: &[Styling], cues: &[Cue]) -> Result<Vec<Token>> {
         let tag = |id: u32, at: usize| Token { id, source: at..at, boundary: Boundary::None };
         let spoken = |from: usize| !text[from..].trim().is_empty();
         let mut tokens = Vec::new();
         if spoken(0) {
+            tokens.extend(self.prosody(controls).into_iter().map(|prosody| tag(prosody.id, 0)));
             tokens.extend(styles.iter().map(|style| tag(self.styles[&style.name], 0)));
         }
         let (mut start, mut open) = (0, styles);
@@ -124,7 +130,8 @@ impl Vocabulary {
         Ok(tokens)
     }
 
-    /// The words of `text`, runs of letters outside tags, each with the index in `tokens` of
+    /// The words of `text`, runs of letters outside tags with what is written against their
+    /// end, each with the index in `tokens` of
     /// its last token: the last token that ends after the word starts and before the next
     /// word does. None when `text` does not tokenize to `tokens`, as a piece cut from a
     /// longer text may not, or when a word has no token of its own.
@@ -154,6 +161,13 @@ impl Vocabulary {
                 _ => words.push(at..end),
             }
         }
+        // What is written against a word, as the mark that ends a sentence is, is reported
+        // with it: the word goes on to the next space, tag or word.
+        let starts = words.iter().skip(1).map(|word| word.start).chain([text.len()]).collect::<Vec<_>>();
+        for (word, next) in words.iter_mut().zip(starts) {
+            let attached = text[word.end..next].char_indices().find(|(at, character)| character.is_whitespace() || tagged(word.end + at));
+            word.end = attached.map_or(next, |(at, _)| word.end + at);
+        }
         let mut last = vec![None; words.len()];
         for (index, id, _, end) in &spans {
             let started = words.partition_point(|word| word.start < *end);
@@ -170,7 +184,7 @@ mod tests {
     use std::path::PathBuf;
 
     use super::Vocabulary;
-    use crate::models::{Cue, Mark, Scope, Styling, Unit};
+    use crate::models::{Controls, Cue, Mark, Scope, Styling, Unit};
 
     fn vocabulary() -> Vocabulary {
         let weights = PathBuf::from(std::env::var("TINFER_CODECLM_WEIGHTS").expect("TINFER_CODECLM_WEIGHTS names weights.safetensors"));
@@ -188,11 +202,11 @@ mod tests {
             Cue { at: 12, mark: Mark::Action("laughter".into()) },
             Cue { at: 14, mark: Mark::Styles(Vec::new()) },
         ];
-        let tokens = vocabulary.tokenize(text, &[], &cues).unwrap();
+        let tokens = vocabulary.tokenize(text, &Controls::NEUTRAL, &[], &cues).unwrap();
         let tags = tokens.iter().filter(|token| token.source.is_empty()).map(|token| (token.id, token.source.start)).collect::<Vec<_>>();
         assert_eq!(tags, [(vocabulary.styles["whispering"], 7), (vocabulary.actions["laughter"], 12)]);
         let words = vocabulary.words(text, &tokens).expect("the pieces tokenize as they did");
-        assert_eq!(words.iter().map(|(word, _)| &text[word.clone()]).collect::<Vec<_>>(), ["Ala", "ma", "kota", "i", "psa"]);
+        assert_eq!(words.iter().map(|(word, _)| &text[word.clone()]).collect::<Vec<_>>(), ["Ala", "ma", "kota", "i", "psa."]);
         assert!(words.iter().all(|(_, last)| !tokens[*last].source.is_empty()));
 
         let scope = Scope { voice: String::new(), language: String::new(), controls: crate::models::Controls::NEUTRAL, gain: 1.0 };
@@ -203,6 +217,6 @@ mod tests {
         let plain = vocabulary.plain(&ids);
         assert!(plain.contains(&(vocabulary.actions["laughter"] as i32)) && !plain.contains(&(vocabulary.styles["whispering"] as i32)));
 
-        assert!(vocabulary.tokenize("  ", &whisper, &[]).unwrap().iter().all(|token| !vocabulary.is_tag(token.id)));
+        assert!(vocabulary.tokenize("  ", &Controls::NEUTRAL, &whisper, &[]).unwrap().iter().all(|token| !vocabulary.is_tag(token.id)));
     }
 }

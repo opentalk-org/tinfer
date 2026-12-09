@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use super::base::{Mark, Model, Progress, SessionSpec, StepInput, StepOutput, TextInput, Token, TokenizeInput};
+use super::base::{Mark, Model, Progress, SessionSpec, StepInput, StepOutput, Styling, TextInput, Token, TokenizeInput};
 use crate::gpu::Context;
 use crate::markup::Feature;
 use crate::{AlignmentType, Device, Error, ModelConfig, ModelInfo, Result};
@@ -96,7 +96,7 @@ pub fn load(config: &ModelConfig) -> Result<Arc<dyn Model>> {
             supported_languages: manifest.supported_languages.clone(),
             default_language: manifest.default_language.clone(),
             sample_rate: manifest.sample_rate,
-            features: vec![Feature::Style, Feature::Action],
+            features: vec![Feature::Style, Feature::Action, Feature::Rate, Feature::Pitch],
             styles: vocabulary.styles.keys().cloned().collect(),
             actions: vocabulary.actions.keys().cloned().collect(),
         },
@@ -137,6 +137,10 @@ impl CodecLm {
                     Mark::Action(_) => None,
                 });
                 let ends = ends.unwrap_or(&unit.styles);
+                // A unit continues from the one before only when both are said the same way,
+                // which the tags for its rate and pitch are part of.
+                let prosody = self.vocabulary.prosody(&unit.scope.controls);
+                let delivery = |styles: &[Styling]| prosody.iter().map(|tag| tag.name.to_owned()).chain(styles.iter().map(|style| style.name.clone())).collect::<Vec<_>>();
                 // The words tell where the unit is in its text: for timings, and to change
                 // the steering where a style opens or closes inside it.
                 let timed = matches!(session.alignment, AlignmentType::Word | AlignmentType::Char) || ends != &unit.styles;
@@ -153,8 +157,8 @@ impl CodecLm {
                     text: unit.text.clone(),
                     voice: unit.scope.voice.clone(),
                     voice_path: self.manifest.voices[&unit.scope.voice].clone(),
-                    opens: unit.styles.iter().map(|style| style.name.clone()).collect(),
-                    closes: ends.iter().map(|style| style.name.clone()).collect(),
+                    opens: delivery(&unit.styles),
+                    closes: delivery(ends),
                     ids: ids.iter().map(|id| *id as i32).collect(),
                     plain: guided.then(|| self.vocabulary.plain(&ids)),
                     words: words.unwrap_or_default(),
@@ -196,7 +200,7 @@ impl Model for CodecLm {
     }
 
     fn tokenize(&self, inputs: &[TokenizeInput]) -> Vec<Result<Vec<Token>>> {
-        inputs.iter().map(|input| self.vocabulary.tokenize(input.text, input.styles, input.cues)).collect()
+        inputs.iter().map(|input| self.vocabulary.tokenize(input.text, &input.scope.controls, input.styles, input.cues)).collect()
     }
 
     fn max_tokens(&self) -> usize {

@@ -44,7 +44,7 @@ halves the memory a step reads.
 ## Control tags
 
 The model's tags are asked for through the shared markup, and the names it lists are in
-its capabilities: `style` takes a `name` from its emotion and style tags, `do` a
+its capabilities: `style` takes a `name` from its emotion, style, prosody and environment tags, `do` a
 `kind` from its sound tags. A name it does not list is refused.
 
 ```xml
@@ -55,8 +55,23 @@ To było zabawne <do kind="laughter"/> naprawdę.
 
 | Markup | Tags | Where |
 | --- | --- | --- |
-| `style name` | `emotion:*`, `style:*` | Where the style opens, and at the start of each later sentence inside it; nested styles add up |
+| `style name` | `emotion:*`, `style:*`, `env:*`, and the `prosody:*` tags other than speed and pitch | Where the style opens, and at the start of each later sentence inside it; nested styles add up |
 | `do kind` | `sfx:*` | Where the element stands in the text |
+
+`prosody rate` and `prosody pitch` are said with the model's speed and pitch tags. How far a
+tag moves the voice was measured at each guidance, and a unit is steered at the guidance
+that gives what is asked:
+
+| Markup | Tag | Reach |
+| --- | --- | --- |
+| `prosody rate` below 100% | `speed_slow` | down to about 84% |
+| `prosody rate` above 100% | `speed_very_fast` | up to about 113% |
+| `prosody pitch` below 0 | `pitch_low` | down to about −3.6 semitones; it also slows the voice by about a sixth |
+| `prosody pitch` above 0 | `pitch_high` | up to about +8.4 semitones |
+
+A value past a tag's reach gets the reach. The numbers are medians over sentences, so one
+sentence may land a few percent or a semitone off. A unit has one guidance: with a rate and a
+pitch, or a style of a set strength, the largest applies to all its tags.
 
 A style cuts no sentence. With `carry`, a sentence continues from the one before only when
 it starts in the same voice with the same styles open as that one ended.
