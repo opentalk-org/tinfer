@@ -15,6 +15,6 @@ in
     buildInputs = [pkgs.espeak-ng];
     CUDA_HOME = "${cuda.toolkit}";
     postFixup = ''
-      wrapProgram $out/bin/tinfer --prefix LD_LIBRARY_PATH : ${cuda.libraryPath}
+      wrapProgram $out/bin/tinfer --prefix LD_LIBRARY_PATH : ${cuda.libraryPath}:${pkgs.lib.makeLibraryPath [pkgs.lame pkgs.libopus]}
     '';
   }

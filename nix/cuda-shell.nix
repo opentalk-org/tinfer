@@ -6,5 +6,5 @@ in
     nativeBuildInputs = old.nativeBuildInputs ++ [cuda.toolkit];
     CUDA_HOME = "${cuda.toolkit}";
     CUDA_PATH = "${cuda.toolkit}";
-    LD_LIBRARY_PATH = "${cuda.libraryPath}:${cuda.toolkit}/lib";
+    LD_LIBRARY_PATH = "${old.LD_LIBRARY_PATH}:${cuda.libraryPath}:${cuda.toolkit}/lib";
   })
