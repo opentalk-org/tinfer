@@ -70,16 +70,15 @@ export function profile(capabilities: Capabilities | null): Map<string, Element>
   return elements;
 }
 
-/** Why `value` is not one the schema takes, or null when it is. `also` are further values to accept. */
-export function mismatch(schema: ValueSchema, value: string, also: string[]): "listed" | "format" | null {
+/** Why `value` is not one the schema takes, or null when it is. */
+export function mismatch(schema: ValueSchema, value: string): "listed" | "format" | null {
   const listed = schema.enum ?? (schema.const === undefined ? undefined : [schema.const]);
-  if (listed) return listed.includes(value) || also.includes(value) ? null : "listed";
+  if (listed) return listed.includes(value) ? null : "listed";
   return schema.pattern === undefined || new RegExp(schema.pattern).test(value) ? null : "format";
 }
 
-/** The values to offer for an attribute: the model's list and the speakers, else the examples. */
-export function offered(attribute: Attribute, speakers: string[]): string[] {
+/** The values to offer for an attribute: the model's list, else the examples. */
+export function offered(attribute: Attribute): string[] {
   const listed = attribute.schema?.enum ?? (attribute.schema?.const === undefined ? undefined : [attribute.schema.const]);
-  const aliases = attribute.speakers ? speakers : [];
-  return listed ? [...aliases, ...listed] : [...aliases, ...(attribute.values ?? [])];
+  return listed ?? attribute.values ?? [];
 }

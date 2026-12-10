@@ -2,7 +2,9 @@ use super::profile::Scope;
 use super::lexer::Attribute;
 use super::values;
 use super::{Code, SsmlError};
-use crate::markup::{Action, Control, DateOrder, Event, Language, Level, Mode, Normalize, Prosody, Strength, Style};
+use crate::markup::{Action, Control, DateOrder, Event, Language, Mode, Normalize, Prosody, Source, Style};
+
+const INTERPRETATIONS: &str = "cardinal, ordinal, digits, date, time, telephone or currency";
 
 pub(super) enum Element {
     Scope(Scope),
@@ -49,57 +51,47 @@ impl Attributes {
     }
 }
 
-/// Reads one element's attributes. `id` is its `xml:id`, which every element may carry.
-pub(super) fn element(name: &str, mut attributes: Attributes, id: Option<String>, offset: usize) -> Result<Element, SsmlError> {
+/// Reads one element's attributes.
+pub(super) fn element(name: &str, mut attributes: Attributes, offset: usize) -> Result<Element, SsmlError> {
     let invalid = |message: String| SsmlError::new(Code::InvalidArgument, offset, message);
     let language = |attributes: &mut Attributes| attributes.parse("xml:lang", values::language, "a BCP-47 tag or und");
     let element = match name {
         "speak" => Element::Scope(Scope::Speak { language: language(&mut attributes)? }),
-        "voice" => Element::Scope(Scope::Voice {
-            name: required(attributes.nonempty("name")?, "name", offset)?,
-            stability: attributes.parse("stability", values::fraction, "a number in [0, 1]")?,
-        }),
         "lang" => Element::Scope(Scope::Control(Control::Language(required(language(&mut attributes)?, "xml:lang", offset)?))),
         "prosody" => Element::Scope(Scope::Control(Control::Prosody(prosody(&mut attributes, offset)?))),
-        "emphasis" => Element::Scope(Scope::Control(Control::Emphasis(
-            attributes.parse("level", level, "strong, moderate, none or reduced")?.unwrap_or(Level::Moderate),
-        ))),
-        "break" => Element::Event(Event::Break {
-            time: attributes.parse("time", values::time, "a nonnegative time in ms or s")?,
-            strength: attributes.parse("strength", strength, "none, x-weak, weak, medium, strong or x-strong")?,
+        "emphasis" => Element::Scope(Scope::Control(Control::Emphasis(required(
+            attributes.parse("strength", values::fraction, "a number in [0, 1]")?,
+            "strength",
+            offset,
+        )?))),
+        "break" => Element::Event(match attributes.parse("time", values::time_range, "a time in ms or s, or a range such as 300ms-500ms")? {
+            None => Event::Break { time: None },
+            Some((min, max)) if min == max => Event::Break { time: Some(min) },
+            Some((min, max)) => Event::Pause { min, max },
         }),
         "mark" => Element::Event(Event::Mark(required(attributes.nonempty("name")?, "name", offset)?)),
         "say-as" => Element::Scope(Scope::Control(Control::SayAs {
-            interpret_as: required(attributes.nonempty("interpret-as")?, "interpret-as", offset)?,
+            interpret_as: required(attributes.check("interpret-as", values::interpretation, INTERPRETATIONS)?, "interpret-as", offset)?,
             format: attributes.nonempty("format")?,
             detail: attributes.nonempty("detail")?,
         })),
+        "spell" => Element::Scope(Scope::Control(Control::Spell)),
         "sub" => Element::Scope(Scope::Control(Control::Substitute(required(attributes.text("alias"), "alias", offset)?))),
         "phoneme" => Element::Scope(Scope::Control(Control::Phoneme {
             alphabet: required(attributes.nonempty("alphabet")?, "alphabet", offset)?,
             ph: required(attributes.nonempty("ph")?, "ph", offset)?,
         })),
-        "lexicon" => {
-            let uri = required(attributes.check("uri", values::lexicon_uri, "an asset: or request:lexicon/ URI")?, "uri", offset)?;
-            attributes.check("type", |kind| kind == "application/pls+xml", "application/pls+xml")?;
-            Element::Event(Event::Lexicon { id: required(id, "xml:id", offset)?, uri })
-        }
         "lookup" => Element::Scope(Scope::Control(Control::Lookup(required(attributes.nonempty("ref")?, "ref", offset)?))),
-        "audio" => Element::Event(Event::Audio(required(attributes.check("src", values::asset, "an asset: URI")?, "src", offset)?)),
-        "style" => Element::Scope(Scope::Control(Control::Style(style(&mut attributes, offset)?))),
+        "style" => Element::Scope(Scope::Control(Control::Style(Style {
+            source: source(&mut attributes, "name", "style", offset)?,
+            strength: attributes.parse("strength", values::fraction, "a number in [0, 1]")?,
+        }))),
         "normalize" => Element::Scope(Scope::Control(Control::Normalize(normalize(&mut attributes, offset)?))),
         "turn" => Element::Scope(Scope::Turn {
-            speaker: required(attributes.check("speaker", values::alias, "a speaker alias")?, "speaker", offset)?,
+            voice: source(&mut attributes, "voice", "turn", offset)?,
+            stability: attributes.parse("stability", values::fraction, "a number in [0, 1]")?,
         }),
         "do" => Element::Event(Event::Action(action(&mut attributes, offset)?)),
-        "pause" => {
-            let min = required(attributes.parse("min", values::time, "a nonnegative time in ms or s")?, "min", offset)?;
-            let max = required(attributes.parse("max", values::time, "a nonnegative time in ms or s")?, "max", offset)?;
-            if min > max {
-                return Err(invalid("pause min exceeds max".into()));
-            }
-            Element::Event(Event::Pause { min, max })
-        }
         "options" => {
             let schema = required(attributes.check("schema", values::urn, "a provider namespace URN")?, "schema", offset)?;
             let value = required(attributes.take("value"), "value", offset)?;
@@ -107,7 +99,6 @@ pub(super) fn element(name: &str, mut attributes: Attributes, id: Option<String>
                 .map_err(|error| SsmlError::new(Code::InvalidArgument, value.offset, format!("invalid options value: {error}")))?;
             Element::Scope(Scope::Control(Control::Options { schema, value }))
         }
-        "native" => Element::Scope(Scope::Control(Control::Native(required(attributes.nonempty("dialect")?, "dialect", offset)?))),
         name => return Err(invalid(format!("element is not in the profile: {name}"))),
     };
     attributes.finish()?;
@@ -125,7 +116,6 @@ fn prosody(attributes: &mut Attributes, offset: usize) -> Result<Prosody, SsmlEr
         pitch: attributes.parse("pitch", values::pitch, "signed semitones such as -2st, or default")?,
         volume: attributes.parse("volume", values::volume, "signed decibels such as -6dB, silent or default")?,
         duration: attributes.parse("duration", values::positive_time, time)?,
-        tolerance: attributes.parse("tolerance", values::time, "a nonnegative time in ms or s")?,
     };
     let invalid = |message: &str| Err(SsmlError::new(Code::InvalidArgument, offset, message));
     match prosody {
@@ -133,24 +123,21 @@ fn prosody(attributes: &mut Attributes, offset: usize) -> Result<Prosody, SsmlEr
             invalid("prosody requires rate, pitch, volume or duration")
         }
         Prosody { rate: Some(_), duration: Some(_), .. } => invalid("prosody rate and duration are mutually exclusive"),
-        Prosody { duration: None, tolerance: Some(_), .. } => invalid("tolerance requires duration"),
         prosody => Ok(prosody),
     }
 }
 
-fn style(attributes: &mut Attributes, offset: usize) -> Result<Style, SsmlError> {
-    let style = Style {
-        name: attributes.nonempty("name")?,
-        strength: attributes.parse("strength", values::fraction, "a number in [0, 1]")?,
-        prompt: attributes.text("prompt"),
-        preset: attributes.nonempty("preset")?,
-        reference: attributes.check("reference", values::asset, "an asset: URI")?,
-    };
-    match (&style.name, &style.prompt, &style.preset, &style.reference) {
-        (None, None, None, None) => {
-            Err(SsmlError::new(Code::InvalidArgument, offset, "style requires name, prompt, preset or reference"))
-        }
-        _ => Ok(style),
+/// What a turn's voice or a style is asked for by: its listed name in the attribute `named`,
+/// a prompt or a reference recording, and exactly one of them.
+fn source(attributes: &mut Attributes, named: &str, element: &str, offset: usize) -> Result<Source, SsmlError> {
+    let name = attributes.nonempty(named)?;
+    let prompt = attributes.nonempty("prompt")?;
+    let reference = attributes.check("reference", values::asset, "an asset: URI")?;
+    match (name, prompt, reference) {
+        (Some(name), None, None) => Ok(Source::Name(name)),
+        (None, Some(prompt), None) => Ok(Source::Prompt(prompt)),
+        (None, None, Some(reference)) => Ok(Source::Reference(reference)),
+        _ => Err(SsmlError::new(Code::InvalidArgument, offset, format!("{element} requires exactly one of {named}, prompt and reference"))),
     }
 }
 
@@ -158,7 +145,7 @@ fn normalize(attributes: &mut Attributes, offset: usize) -> Result<Normalize, Ss
     let normalize = Normalize {
         mode: attributes.parse("mode", mode, "auto or verbatim")?.unwrap_or(Mode::Auto),
         profile: attributes.check("profile", values::profile_id, "a registered profile such as general/1")?,
-        locale: attributes.parse("locale", locale, "a BCP-47 tag")?,
+        locale: attributes.parse("xml:lang", locale, "a BCP-47 tag")?,
         date_order: attributes.parse("date-order", date_order, "dmy, mdy or ymd")?,
         time_zone: attributes.check("time-zone", values::time_zone, "an IANA time zone")?,
         reference_date: attributes.check("reference-date", values::date, "a YYYY-MM-DD date")?,
@@ -174,15 +161,16 @@ fn normalize(attributes: &mut Attributes, offset: usize) -> Result<Normalize, Ss
 }
 
 fn action(attributes: &mut Attributes, offset: usize) -> Result<Action, SsmlError> {
-    let kind =
-        attributes.nonempty("kind")?.ok_or_else(|| SsmlError::new(Code::InvalidArgument, offset, "missing required attribute: kind"))?;
-    let (prompt, text) = (attributes.text("prompt"), attributes.nonempty("text")?);
-    let phonemes = match (attributes.nonempty("alphabet")?, attributes.nonempty("ph")?) {
-        (Some(alphabet), Some(ph)) => Some((alphabet, ph)),
-        (None, None) => None,
-        _ => return Err(SsmlError::new(Code::InvalidArgument, offset, "do alphabet and ph must appear together")),
-    };
-    Ok(Action { kind, prompt, text, phonemes })
+    let invalid = |message: &str| Err(SsmlError::new(Code::InvalidArgument, offset, message));
+    let (name, prompt, text) = (attributes.nonempty("name")?, attributes.nonempty("prompt")?, attributes.nonempty("text")?);
+    match (name, prompt, text, attributes.nonempty("alphabet")?, attributes.nonempty("ph")?) {
+        (Some(name), None, None, None, None) => Ok(Action::Name(name)),
+        (None, Some(prompt), None, None, None) => Ok(Action::Prompt(prompt)),
+        (None, None, Some(text), None, None) => Ok(Action::Text(text)),
+        (None, None, None, Some(alphabet), Some(ph)) => Ok(Action::Phonemes { alphabet, ph }),
+        (None, None, None, Some(_), None) | (None, None, None, None, Some(_)) => invalid("do alphabet and ph must appear together"),
+        _ => invalid("do requires exactly one of name, prompt, text and ph"),
+    }
 }
 
 fn locale(text: &str) -> Option<String> {
@@ -190,28 +178,6 @@ fn locale(text: &str) -> Option<String> {
         Language::Tag(tag) => Some(tag),
         Language::Detect => None,
     }
-}
-
-fn level(text: &str) -> Option<Level> {
-    Some(match text {
-        "strong" => Level::Strong,
-        "moderate" => Level::Moderate,
-        "none" => Level::None,
-        "reduced" => Level::Reduced,
-        _ => return None,
-    })
-}
-
-fn strength(text: &str) -> Option<Strength> {
-    Some(match text {
-        "none" => Strength::None,
-        "x-weak" => Strength::ExtraWeak,
-        "weak" => Strength::Weak,
-        "medium" => Strength::Medium,
-        "strong" => Strength::Strong,
-        "x-strong" => Strength::ExtraStrong,
-        _ => return None,
-    })
 }
 
 fn mode(text: &str) -> Option<Mode> {

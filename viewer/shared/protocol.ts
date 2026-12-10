@@ -73,11 +73,6 @@ export interface Instance {
   config: ModelConfig;
 }
 
-export interface VoiceSpec {
-  id?: string;
-  prompt?: string;
-}
-
 export interface AudioFormatSpec {
   codec?: string;
   container?: string;
@@ -97,7 +92,6 @@ export interface ContextSpec {
 export interface GrpcConfig {
   model: string;
   defaultVoice?: string;
-  speakers?: Record<string, VoiceSpec>;
   previous?: ContextSpec;
   next?: ContextSpec;
   output?: AudioFormatSpec;
@@ -108,7 +102,6 @@ export interface GrpcConfig {
   allowApproximation?: boolean;
   requiredFeatures?: string[];
   extensions?: JsonObject;
-  lexicons?: Record<string, string>;
 }
 
 export type GrpcMethod = "unary" | "stream" | "incremental";

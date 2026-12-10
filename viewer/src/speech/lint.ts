@@ -7,8 +7,6 @@ import { scan, type AttributeToken, type TagToken } from "./scan";
 export interface LintContext {
   capabilities: Capabilities | null;
   model: string;
-  /** The request's speaker aliases, which name voices beside the model's own. */
-  speakers: string[];
 }
 
 export interface Problem {
@@ -34,7 +32,6 @@ function featuresOf(spec: Element, tag: TagToken): { feature: string; from: numb
   });
   const whole = { from: tag.nameFrom, to: tag.nameTo };
   if (spec.name === "prosody") return own;
-  if (spec.name === "break") return own.length > 0 ? own : [{ feature: "ssml.break.strength", ...whole }];
   const language = tag.attributes.find((attribute) => attribute.name === "xml:lang");
   if (spec.name === "lang" && language?.value === "und") return [{ feature: "ssml.lang.und", from: language.from, to: language.to }];
   return [{ feature: spec.feature, ...whole }, ...own];
@@ -44,9 +41,9 @@ function featuresOf(spec: Element, tag: TagToken): { feature: string; from: numb
 function checkValue(spec: Attribute, attribute: AttributeToken, context: LintContext): Problem | null {
   if (!spec.schema) return null;
   const at = { from: attribute.valueFrom, to: Math.max(attribute.valueTo, attribute.valueFrom + 1) };
-  const reason = mismatch(spec.schema, attribute.value, spec.speakers ? context.speakers : []);
+  const reason = mismatch(spec.schema, attribute.value);
   if (reason === "listed") {
-    const listed = [...(spec.speakers ? context.speakers : []), ...(spec.schema.enum ?? [spec.schema.const])];
+    const listed = spec.schema.enum ?? [spec.schema.const];
     return { ...at, severity: "error", message: `Model ${context.model} has no ${spec.name} “${attribute.value}”. It has ${listed.join(", ")}.` };
   }
   if (reason === "format") {

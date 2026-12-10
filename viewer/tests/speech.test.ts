@@ -19,15 +19,15 @@ const SPEAK = listed("speak", { "xml:lang": LANGUAGE });
 
 function context(features: string[], elements: object[] = []): LintContext {
   const capabilities = { revision: "1", features: features.map((id) => ({ id, implementation: "native", detail: "" })), constraints: { ssml: [SPEAK, ...elements] } } as unknown as Capabilities;
-  return { capabilities, model: "magda", speakers: ["anna"] };
+  return { capabilities, model: "magda" };
 }
 
 describe("model lists", () => {
   it("rejects a value the model's manifest does not list for an attribute", () => {
-    const elements = [listed("style", { name: { enum: ["whispering"] } }, ["name"]), listed("do", { kind: { enum: ["laughter"] } }, ["kind"])];
-    const document = `${OPEN}<style name="cheerful">a</style><style name="whispering">b</style><do kind="laugh"/><do kind="laughter"/></speak>`;
+    const elements = [listed("style", { name: { enum: ["whispering"] } }, ["name"]), listed("do", { name: { enum: ["laughter"] } }, ["name"])];
+    const document = `${OPEN}<style name="cheerful">a</style><style name="whispering">b</style><do name="laugh"/><do name="laughter"/></speak>`;
     const messages = lint(document, context(["ssml.speak", "tts.style", "tts.do"], elements)).problems.map((problem) => problem.message);
-    expect(messages).toEqual(["Model magda has no name “cheerful”. It has whispering.", "Model magda has no kind “laugh”. It has laughter."]);
+    expect(messages).toEqual(["Model magda has no name “cheerful”. It has whispering.", "Model magda has no name “laugh”. It has laughter."]);
   });
 
   it("takes what an element accepts from the manifest alone", () => {
@@ -69,23 +69,19 @@ describe("lint", () => {
     expect(text.slice(problem.from, problem.to)).toBe('pitch="+2st"');
   });
 
-  it("treats a bare break as a strength break", () => {
-    expect(lint(`${OPEN}<break/></speak>`, context(["ssml.speak", "ssml.break.strength"])).used).toContain("ssml.break.strength");
-  });
-
   it("rejects bad values, unknown voices and unbalanced tags", () => {
     const elements = [
-      listed("voice", { name: { enum: ["tinfer/magda"] } }, ["name"]),
+      listed("turn", { voice: { enum: ["tinfer/magda"] } }, ["voice"]),
       listed("break", { time: { type: "string", pattern: "^[0-9]+(\\.[0-9]+)?(ms|s)$" } }),
     ];
-    const check = (body: string) => lint(`${OPEN}${body}</speak>`, context(["ssml.speak", "ssml.voice", "ssml.break"], elements)).problems.map((problem) => problem.message);
-    expect(check('<voice name="x"><break time="soon"/>')).toEqual([
-      "Model magda has no name “x”. It has anna, tinfer/magda.",
-      "Invalid time “soon”: expected a time such as 300ms or 1.5s.",
-      "Expected </voice> here.",
+    const check = (body: string) => lint(`${OPEN}${body}</speak>`, context(["ssml.speak", "tts.turn", "ssml.break"], elements)).problems.map((problem) => problem.message);
+    expect(check('<turn voice="x"><break time="soon"/>')).toEqual([
+      "Model magda has no voice “x”. It has tinfer/magda.",
+      "Invalid time “soon”: expected a time such as 300ms or 1.5s, or a range such as 300ms-500ms.",
+      "Expected </turn> here.",
       "<speak> is never closed.",
     ]);
-    expect(check('<voice name="anna">a</voice><voice name="tinfer/magda">b</voice>')).toEqual([]);
+    expect(check('<turn voice="tinfer/magda">b</turn>')).toEqual([]);
   });
 
   it("matches languages as the manifest's pattern does", () => {
@@ -110,7 +106,7 @@ describe("ByteMap", () => {
 
 describe("built-in presets", () => {
   it("are documents the profile accepts", () => {
-    const offline: LintContext = { capabilities: null, model: "", speakers: [] };
+    const offline: LintContext = { capabilities: null, model: "" };
     for (const language of ["pl", "en"]) {
       const presets = builtInPresets(language);
       expect(presets.length).toBeGreaterThanOrEqual(50);
@@ -121,8 +117,8 @@ describe("built-in presets", () => {
 
 describe("elements without content", () => {
   it("need no closing slash", () => {
-    const document = '<speak>a<break time="1s">b<mark name="m"><do kind="laughter">c</speak>';
+    const document = '<speak>a<break time="1s">b<mark name="m"><do name="laughter">c</speak>';
     expect(scan(document).tags.map((tag) => tag.kind)).toEqual(["open", "empty", "empty", "empty", "close"]);
-    expect(lint(document, { capabilities: null, model: "", speakers: [] }).problems).toEqual([]);
+    expect(lint(document, { capabilities: null, model: "" }).problems).toEqual([]);
   });
 });

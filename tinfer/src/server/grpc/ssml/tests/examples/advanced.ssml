@@ -1,6 +1,7 @@
 <speak xml:lang="und">
   <style prompt="Restrained grief, trying not to cry" strength="0.3">I'm fine.</style>
-  <do kind="vocalization" text="hmm" alphabet="ipa" ph="mː"/>
+  <do text="hmm"/>
+  <do alphabet="ipa" ph="mː"/>
   <normalize profile="code-example/1">a  b
 c  d</normalize>
   <options schema="urn:speech:provider:vocu:1" value='{"emotionBlend":{"sadness":8},"randomSeed":-1}'>A native-style passage.</options>

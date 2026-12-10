@@ -13,12 +13,11 @@ than ignoring it, so anything outside the subset below fails with a gRPC error.
 | Field | Supported |
 | --- | --- |
 | `model` | `tinfer/<model id>` of a loaded model; unknown models fail `NOT_FOUND` |
-| `speakers` | Aliases bound to saved voices `tinfer/<voice id>`; prompts, references, blends, conditioning, and voice extensions fail `UNIMPLEMENTED` |
-| `default_voice` | Required: an alias or `tinfer/<voice id>` |
+| `default_voice` | Required: `tinfer/<voice id>` |
 | `output` | `codec` + `container`: `pcm` + `raw` (the default), `pcm` + `wav` for `Synthesize` only, `opus` + `ogg`, `mp3` + `mp3`, `ulaw` + `raw`, `alaw` + `raw`; mono, `byte_stream` framing. `sample_rate_hz` is the model's rate when left out. `bit_rate_bps` is required for Opus and MP3 |
 | `annotations` | `mark`, `break`, and one of `word`, `phoneme`, or `character`; `character` is estimated and needs `allow_approximation` |
 | `manual_flush` | Supported: input is validated immediately but rendered only at flush or finish |
-| `previous`, `next`, `seed`, `extensions`, `lexicons` | `UNIMPLEMENTED` when set |
+| `previous`, `next`, `seed`, `extensions` | `UNIMPLEMENTED` when set |
 | `required_features` | Must be among the features `GetCapabilities` lists as native |
 
 `Ready.effective_config.output` reports the fully resolved format.
@@ -37,35 +36,32 @@ version: an `xmlns` declaration, a `version` or a prefixed name such as `tts:sty
 model's default language. `xml:lang` and `xml:id` keep their standard names.
 
 An element without content is complete at its tag, so the closing slash is optional:
-`<break time="400ms">`, `<mark name="here">`, `<do kind="laughter">` and
-`<pause min="1s" max="2s">` read the same as with `/>`. A closing tag for one of them fails
+`<break time="400ms">`, `<mark name="here">` and `<do name="laughter">` read the same as
+with `/>`. A closing tag for one of them fails
 `INVALID_ARGUMENT`.
 
 The parser checks the whole revision 1 profile: every element, attribute value grammar
-(times, percentages, semitones, decibels, fractions, language tags, `xml:id`, asset and
-lexicon URIs, normalizer profiles, time zones, dates, strict JSON for `options`),
-containment rule, lexicon position, and mark and `xml:id` uniqueness. A malformed or
+(times and time ranges, percentages, semitones, decibels, fractions, language tags, `xml:id`,
+asset URIs, normalizer profiles, time zones, dates, strict JSON for `options`),
+containment rule, and mark and `xml:id` uniqueness. A malformed or
 misplaced element fails `INVALID_ARGUMENT` even when its feature is unsupported; a valid
 element this server does not render fails `UNIMPLEMENTED` at its start tag, naming the feature.
 
 | Rendered | Behavior |
 | --- | --- |
 | `speak` | The root. `speak xml:lang` sets the document's language |
-| `voice name` | A `Config.speakers` alias or `tinfer/<voice id>` |
 | `lang xml:lang` | Matched case-insensitively; a model language without a region (`pl`) serves every region of it (`pl-PL`) |
-| `style name` | For models that list styles: a name from the model's list, with an optional `strength`; `prompt`, `preset` and `reference` fail `UNIMPLEMENTED` |
-| `do kind` | For models that list actions: a kind from the model's list, made where the element stands; `prompt`, `text` and `ph` fail `UNIMPLEMENTED` |
-| `break time` | Exact silence on the utterance clock, at most 30 s (longer fails `UNIMPLEMENTED`) |
-| `break strength` | Silence of x-weak 100, weak 200, medium 400, strong 700, x-strong 1000 ms; `none` adds no pause; a `break` with neither is strong; `time` wins |
+| `style name` | For models that list styles: a name from the model's list, with an optional `strength`; `prompt` and `reference` fail `UNIMPLEMENTED`. A style takes exactly one of the three |
+| `do name` | For models that list sounds: a name from the model's list, made where the element stands; `prompt`, `text` and `ph` fail `UNIMPLEMENTED`. A `do` takes exactly one of the four |
+| `break time` | Exact silence on the utterance clock, at most 30 s (longer fails `UNIMPLEMENTED`). A range such as `300ms-500ms` is silence of one length picked within it. Without a time, 700 ms. Each is reported as a `break` annotation |
 | `prosody rate` | Scales the predicted durations; nested rates multiply |
 | `prosody pitch` | Shifts the predicted F0 by semitones; nested shifts add |
 | `prosody volume` | Gain in dB on the audio; `silent` keeps the timing |
-| `prosody duration` | The span renders as one unit fitted to the duration in whole 25 ms frames; a `tolerance` it cannot meet fails |
-| `voice stability` | Blends each unit's style with the previous unit's, as the HTTP `stability` setting does |
+| `prosody duration` | The span renders as one unit fitted to the duration in whole 25 ms frames, as closely as its text allows |
+| `turn stability` | Blends each unit's style with the previous unit's, as the HTTP `stability` setting does |
 | `mark name` | Always reported as a `mark` annotation |
 | `sub alias` | The alias is spoken; its annotations map to the replaced text; an empty alias is silent |
-| `turn speaker` | Speaks with the speaker's voice and restores the previous voice after the turn |
-| `pause min max` | Exact silence of the midpoint of the range, reported as a `break` annotation; `max` at most 30 s |
+| `turn voice` | Speaks with the voice `tinfer/<voice id>` and restores the previous voice after the turn; `prompt` and `reference` fail `UNIMPLEMENTED`. A turn takes exactly one of the three |
 
 `GetCapabilities` lists, under `constraints.ssml`, every element this server renders for the
 configuration with every attribute it accepts: each attribute's value as a JSON Schema (`enum`,
@@ -75,9 +71,8 @@ can complete and check a document from that list alone.
 This frontend only translates SSML into engine input; the engine decides what renders, from
 the features the model declares and those the engine renders for any model, and
 `GetCapabilities` lists the result. With the current models, these are not rendered
-(`UNIMPLEMENTED`): `emphasis`, `say-as`, `phoneme`, `lexicon`, `lookup`, `audio`,
-`voice` inside `turn`, `normalize`, `options`,
-`native`, and `xml:lang="und"`, because no model detects language.
+(`UNIMPLEMENTED`): `emphasis`, `say-as`, `spell`, `phoneme`, `lookup`, `normalize`,
+`options`, and `xml:lang="und"`, because no model detects language.
 
 Voice and language changes, turns, breaks, marks, and flushes are engine barriers: text is not
 packed across them and later text waits for the audio before them. Errors name the SSML byte
@@ -88,7 +83,7 @@ offset where they were detected.
 The first event is `config` with sequence 1; every later event increments the sequence.
 `ssml_chunk` may split tags and entities anywhere. `flush` is rejected with
 `FAILED_PRECONDITION` before the root opens, inside incomplete markup,
-or inside an atomic region (`sub`, `say-as`, `phoneme`, `native`, or a `prosody duration` subtree);
+or inside an atomic region (`sub`, `say-as`, `spell`, `phoneme`, or a `prosody duration` subtree);
 it is acknowledged with `flushed` after the audio before it. `finish` or client half-close requires
 a closed document. `cancel` ends with `End(cancelled=true)`. `update` and `clear_pending` fail
 `UNIMPLEMENTED`. An idle client fails `DEADLINE_EXCEEDED` after `idle_timeout_ms`.

@@ -39,8 +39,8 @@ impl Parser {
             Some(Kind::Text) => return Err(SsmlError::new(Code::InvalidArgument, offset, "this element accepts character data only")),
             _ => {}
         }
-        let id = self.id(attributes.take("xml:id"))?;
-        let element = element(name, attributes, id, offset)?;
+        self.id(attributes.take("xml:id"))?;
+        let element = element(name, attributes, offset)?;
         let frame = self.contain(element, name, source.clone())?;
         // An element without content is complete at its tag, with or without the slash.
         match empty || matches!(frame.kind, Kind::Empty(_)) {
@@ -68,34 +68,21 @@ impl Parser {
                 return Ok(frame);
             }
             _ if self.root != Root::Open => return invalid("the root element must be speak"),
-            Element::Event(Event::Lexicon { .. }) if self.stack.len() > 1 || self.rendering => {
-                return invalid("lexicon declarations must be speak children before any renderable content");
-            }
-            Element::Event(Event::Lexicon { id, uri }) => {
-                self.lexicons.insert(id.clone());
-                frame.kind = Kind::Empty(Event::Lexicon { id, uri });
-                return Ok(frame);
-            }
             Element::Event(Event::Mark(name)) if !self.marks.insert(name.clone()) => return invalid("mark names must be unique"),
             Element::Event(event) => {
-                self.rendering = true;
                 frame.kind = Kind::Empty(event);
                 return Ok(frame);
             }
             Element::Scope(scope) => scope,
         };
-        self.rendering = true;
         match &scope {
             Scope::Turn { .. } if !inherited => return invalid("turn is not allowed here"),
-            Scope::Voice { .. } | Scope::Control(Control::Style(_) | Control::Normalize(_)) => frame.turns = inherited,
-            Scope::Control(Control::Lookup(lexicon)) if !self.lexicons.contains(lexicon) => {
-                return invalid("lookup ref must name an earlier lexicon");
-            }
+            Scope::Control(Control::Style(_) | Control::Normalize(_)) => frame.turns = inherited,
             Scope::Control(Control::Prosody(Prosody { rate, duration, .. })) if timed && (rate.is_some() || duration.is_some()) => {
                 return invalid("rate and duration are not allowed inside a duration-controlled prosody");
             }
             Scope::Control(Control::Prosody(Prosody { duration: Some(_), .. })) => (frame.atomic, frame.timed) = (true, true),
-            Scope::Control(Control::SayAs { .. } | Control::Substitute(_) | Control::Phoneme { .. } | Control::Native(_)) => {
+            Scope::Control(Control::SayAs { .. } | Control::Spell | Control::Substitute(_) | Control::Phoneme { .. }) => {
                 (frame.kind, frame.atomic) = (Kind::Text, true);
             }
             _ => {}
@@ -108,14 +95,15 @@ impl Parser {
         Ok(frame)
     }
 
-    fn id(&mut self, attribute: Option<Attribute>) -> Result<Option<String>, SsmlError> {
-        let Some(attribute) = attribute else { return Ok(None) };
+    /// Every element may carry an `xml:id`, unique in its document.
+    fn id(&mut self, attribute: Option<Attribute>) -> Result<(), SsmlError> {
+        let Some(attribute) = attribute else { return Ok(()) };
         if !values::xml_id(&attribute.value) {
             return Err(SsmlError::new(Code::InvalidArgument, attribute.offset, format!("invalid xml:id: {:?}", attribute.value)));
         }
         if !self.ids.insert(attribute.value.clone()) {
             return Err(SsmlError::new(Code::InvalidArgument, attribute.offset, format!("duplicate xml:id: {}", attribute.value)));
         }
-        Ok(Some(attribute.value))
+        Ok(())
     }
 }

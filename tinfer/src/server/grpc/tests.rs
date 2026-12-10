@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
@@ -30,7 +29,6 @@ fn setup(features: Vec<Feature>, styles: &[&str], timing: Option<Timing>) -> Set
         resolution: Resolution::new(&info, &voices),
         info,
         voices,
-        speakers: HashMap::new(),
         default_voice: "default".into(),
         timing,
         breaks: false,

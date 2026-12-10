@@ -39,6 +39,20 @@ pub fn time(text: &str) -> Option<Duration> {
     decimal(number).and_then(|value| Duration::try_from_secs_f64(value * scale).ok())
 }
 
+/// One time, or the two ends of a range written `300ms-500ms`, the lesser first.
+pub fn time_range(text: &str) -> Option<(Duration, Duration)> {
+    let (min, max) = match text.split_once('-') {
+        Some((min, max)) => (time(min)?, time(max)?),
+        None => (time(text)?, time(text)?),
+    };
+    (min <= max).then_some((min, max))
+}
+
+/// The kinds of content a `say-as` reads; letters one by one are `spell`'s.
+pub fn interpretation(text: &str) -> bool {
+    matches!(text, "cardinal" | "ordinal" | "digits" | "date" | "time" | "telephone" | "currency")
+}
+
 pub fn positive_time(text: &str) -> Option<Duration> {
     time(text).filter(|duration| !duration.is_zero())
 }
@@ -91,20 +105,9 @@ pub fn xml_id(text: &str) -> bool {
         && characters.all(|character| character.is_alphanumeric() || matches!(character, '_' | '-' | '.'))
 }
 
-/// The speaker alias grammar shared with `Config.speakers`.
-pub fn alias(text: &str) -> bool {
-    let mut characters = text.chars();
-    characters.next().is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
-        && characters.all(|character| character.is_ascii_alphanumeric() || matches!(character, '_' | '.' | '-'))
-}
-
 /// An immutable asset reference; other URI schemes are never fetched.
 pub fn asset(text: &str) -> bool {
     text.strip_prefix("asset:").is_some_and(|id| !id.is_empty() && !id.contains(char::is_whitespace))
-}
-
-pub fn lexicon_uri(text: &str) -> bool {
-    asset(text) || text.strip_prefix("request:lexicon/").is_some_and(alias)
 }
 
 /// A registered normalizer profile such as `general/1`.

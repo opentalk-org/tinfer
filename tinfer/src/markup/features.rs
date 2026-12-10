@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use super::{Control, Event, Input, Language};
+use super::{Action, Control, Event, Input, Language, Source};
 use crate::{Error, ModelInfo, Result};
 
 /// Longest silence one break or pause may ask for; the engine renders it as one buffer.
@@ -14,6 +14,7 @@ pub enum Feature {
     LanguageDetection,
     Substitution,
     SayAs,
+    Spell,
     Normalization,
     Lexicon,
     Phoneme,
@@ -25,13 +26,9 @@ pub enum Feature {
     Style,
     Stability,
     Options,
-    Native,
     Break,
-    BreakStrength,
-    Pause,
     Mark,
     Action,
-    Audio,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -43,12 +40,13 @@ pub enum Handling {
 }
 
 impl Feature {
-    pub const ALL: [Feature; 23] = [
+    pub const ALL: [Feature; 20] = [
         Self::Voice,
         Self::Language,
         Self::LanguageDetection,
         Self::Substitution,
         Self::SayAs,
+        Self::Spell,
         Self::Normalization,
         Self::Lexicon,
         Self::Phoneme,
@@ -60,24 +58,21 @@ impl Feature {
         Self::Style,
         Self::Stability,
         Self::Options,
-        Self::Native,
         Self::Break,
-        Self::BreakStrength,
-        Self::Pause,
         Self::Mark,
         Self::Action,
-        Self::Audio,
     ];
 
     /// The speech.v1 feature id: the protocol's own where it defines one, otherwise its
     /// element-based naming.
     pub fn id(self) -> &'static str {
         match self {
-            Self::Voice => "ssml.voice",
+            Self::Voice => "tts.turn",
             Self::Language => "ssml.lang",
             Self::LanguageDetection => "ssml.lang.und",
             Self::Substitution => "ssml.sub",
             Self::SayAs => "ssml.say-as",
+            Self::Spell => "tts.spell",
             Self::Normalization => "tts.normalize",
             Self::Lexicon => "ssml.lexicon",
             Self::Phoneme => "ssml.phoneme",
@@ -87,15 +82,11 @@ impl Feature {
             Self::Duration => "ssml.prosody.duration",
             Self::Emphasis => "ssml.emphasis",
             Self::Style => "tts.style",
-            Self::Stability => "ssml.voice.stability",
+            Self::Stability => "tts.turn.stability",
             Self::Options => "tts.options",
-            Self::Native => "tts.native",
             Self::Break => "ssml.break",
-            Self::BreakStrength => "ssml.break.strength",
-            Self::Pause => "tts.pause",
             Self::Mark => "ssml.mark",
             Self::Action => "tts.do",
-            Self::Audio => "ssml.audio",
         }
     }
 
@@ -103,7 +94,7 @@ impl Feature {
     fn engine(self) -> bool {
         matches!(
             self,
-            Self::Voice | Self::Language | Self::Substitution | Self::Volume | Self::Break | Self::BreakStrength | Self::Pause | Self::Mark
+            Self::Voice | Self::Language | Self::Substitution | Self::Volume | Self::Break | Self::Mark
         )
     }
 }
@@ -119,6 +110,7 @@ impl Input {
                 Control::Language(Language::Detect) => vec![Feature::LanguageDetection],
                 Control::Substitute(_) => vec![Feature::Substitution],
                 Control::SayAs { .. } => vec![Feature::SayAs],
+                Control::Spell => vec![Feature::Spell],
                 Control::Phoneme { .. } => vec![Feature::Phoneme],
                 Control::Lookup(_) => vec![Feature::Lexicon],
                 Control::Normalize(_) => vec![Feature::Normalization],
@@ -135,17 +127,11 @@ impl Input {
                 Control::Style(_) => vec![Feature::Style],
                 Control::Stability(_) => vec![Feature::Stability],
                 Control::Options { .. } => vec![Feature::Options],
-                Control::Native(_) => vec![Feature::Native],
             },
             Input::Event(event) => match event {
-                Event::Break { time: Some(_), strength: None } => vec![Feature::Break],
-                Event::Break { time: Some(_), strength: Some(_) } => vec![Feature::Break, Feature::BreakStrength],
-                Event::Break { time: None, .. } => vec![Feature::BreakStrength],
-                Event::Pause { .. } => vec![Feature::Pause],
+                Event::Break { .. } | Event::Pause { .. } => vec![Feature::Break],
                 Event::Mark(_) => vec![Feature::Mark],
                 Event::Action(_) => vec![Feature::Action],
-                Event::Audio(_) => vec![Feature::Audio],
-                Event::Lexicon { .. } => vec![Feature::Lexicon],
             },
         }
     }
@@ -205,7 +191,7 @@ impl Resolution {
         &self.languages
     }
 
-    /// The kinds a `do` may ask for.
+    /// The sounds a `do` may ask for by name.
     pub fn actions(&self) -> &[String] {
         &self.actions
     }
@@ -229,34 +215,37 @@ impl Resolution {
                 Input::Event(Event::Pause { min, max }) if min > max => {
                     return Err(Error::Validation(format!("input {index} is a pause whose minimum exceeds its maximum")));
                 }
-                Input::Event(Event::Break { time: Some(time), .. }) if *time > MAX_BREAK => {
+                Input::Event(Event::Break { time: Some(longest) } | Event::Pause { max: longest, .. }) if *longest > MAX_BREAK => {
                     return unsupported(format!("ssml.break: breaks are limited to {}s", MAX_BREAK.as_secs()));
-                }
-                Input::Event(Event::Pause { max, .. }) if *max > MAX_BREAK => {
-                    return unsupported(format!("tts.pause: pauses are limited to {}s", MAX_BREAK.as_secs()));
                 }
                 Input::Open(Control::Language(Language::Tag(tag))) if self.language(tag).is_none() => {
                     return unsupported(format!("ssml.lang: model {} does not support language {tag}", self.model));
                 }
-                Input::Open(Control::Style(style)) => {
-                    if style.prompt.is_some() || style.preset.is_some() || style.reference.is_some() {
-                        return unsupported(format!("tts.style: model {} renders styles by name only", self.model));
-                    }
-                    if !style.name.as_ref().is_some_and(|name| self.styles.contains(name)) {
+                Input::Open(Control::Style(style)) => match &style.source {
+                    Source::Name(name) if self.styles.contains(name) => {}
+                    Source::Name(_) => {
                         return unsupported(format!("tts.style: model {} renders the styles {}", self.model, self.styles.join(", ")));
                     }
-                }
-                Input::Event(Event::Action(action)) => {
-                    if action.prompt.is_some() || action.text.is_some() || action.phonemes.is_some() {
-                        return unsupported(format!("tts.do: model {} renders actions by kind only", self.model));
+                    Source::Prompt(_) | Source::Reference(_) => {
+                        return unsupported(format!("tts.style: model {} renders styles by name only", self.model));
                     }
-                    if !self.actions.contains(&action.kind) {
-                        return unsupported(format!("tts.do: model {} renders the kinds {}", self.model, self.actions.join(", ")));
+                },
+                Input::Event(Event::Action(action)) => match action {
+                    Action::Name(name) if self.actions.contains(name) => {}
+                    Action::Name(_) => {
+                        return unsupported(format!("tts.do: model {} renders the sounds {}", self.model, self.actions.join(", ")));
                     }
-                }
-                Input::Open(Control::Voice(voice)) if !self.voices.contains(voice) => {
-                    return Err(Error::Catalog(format!("voice not found: {voice}")));
-                }
+                    Action::Prompt(_) | Action::Text(_) | Action::Phonemes { .. } => {
+                        return unsupported(format!("tts.do: model {} renders sounds by name only", self.model));
+                    }
+                },
+                Input::Open(Control::Voice(voice)) => match voice {
+                    Source::Name(voice) if self.voices.contains(voice) => {}
+                    Source::Name(voice) => return Err(Error::Catalog(format!("voice not found: {voice}"))),
+                    Source::Prompt(_) | Source::Reference(_) => {
+                        return unsupported(format!("tts.turn: model {} speaks saved voices only", self.model));
+                    }
+                },
                 _ => {}
             }
         }

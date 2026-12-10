@@ -7,7 +7,7 @@ import { Section } from "../../ui/Section";
 import { Segmented } from "../../ui/Segmented";
 import { Select } from "../../ui/Select";
 import { ToggleChip } from "../../ui/Switch";
-import { Context, Extensions, Lexicons, RequiredFeatures, Speakers } from "./GrpcExtras";
+import { Context, Extensions, RequiredFeatures } from "./GrpcExtras";
 import { ModelSettings } from "./ModelSettings";
 import { Chips, Pair, Problem, SwitchRow, useFieldError } from "./parts";
 
@@ -82,9 +82,6 @@ export function GrpcPanel() {
         </Field>
         {outputError && <Problem>{outputError}</Problem>}
       </Section>
-      <Section title="Speakers" extra={<Count>{grpc.speakers.length}</Count>} defaultOpen={grpc.speakers.length > 0}>
-        <Speakers />
-      </Section>
       <Section title="Generation" defaultOpen={grpc.seed !== undefined || grpc.requiredFeatures.length > 0}>
         <Field label="Seed" error={seedError}>
           <NumberInput value={grpc.seed} placeholder="random" min={0} onChange={(seed) => set({ seed })} />
@@ -96,9 +93,6 @@ export function GrpcPanel() {
       </Section>
       <Section title="Context" defaultOpen={false}>
         <Context />
-      </Section>
-      <Section title="Lexicons" extra={<Count>{grpc.lexicons.length}</Count>} defaultOpen={false}>
-        <Lexicons />
       </Section>
       <Section title="Extensions" defaultOpen={false}>
         <Extensions />

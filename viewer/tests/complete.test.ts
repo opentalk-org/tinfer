@@ -8,7 +8,7 @@ import { ssmlLanguage } from "../src/editor/schema";
 /** A view that only holds a state, which is all that applying a completion touches. */
 function editor(doc: string, at: number) {
   const view = {
-    state: EditorState.create({ doc, selection: EditorSelection.cursor(at), extensions: [ssmlLanguage({ capabilities: null, model: "", speakers: [] })] }),
+    state: EditorState.create({ doc, selection: EditorSelection.cursor(at), extensions: [ssmlLanguage({ capabilities: null, model: "" })] }),
     dispatch(...specs: TransactionSpec[]) {
       view.state = view.state.update(...specs).state;
     },

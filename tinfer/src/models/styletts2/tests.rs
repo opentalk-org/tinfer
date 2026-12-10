@@ -1,7 +1,7 @@
 use std::fs;
 use std::time::Duration;
 
-use super::controls::{check_duration, fitted_frames, pitch_factor, unit_frames};
+use super::controls::{fitted_frames, pitch_factor, unit_frames};
 use super::manifest::Manifest;
 use super::postprocessing::alignment;
 use super::preprocessing::{StyleTts2Params, diffusion_schedule, gaussian};
@@ -193,10 +193,6 @@ fn markup_controls_scale_durations_and_pitch() {
     assert_eq!(fitted_frames(&[1.0, 3.0, 0.0, 4.0], Duration::from_millis(500)), vec![3, 7, 1, 9]);
     assert_eq!(fitted_frames(&[1.0, 1.0, 1.0], Duration::from_millis(125)), vec![2, 2, 1], "remainders go to the largest shares");
     assert_eq!(fitted_frames(&[2.0, 2.0], Duration::from_millis(10)), vec![1, 1], "every token keeps one frame");
-    let fitted = controls(|controls| (controls.duration, controls.tolerance) = (Some(Duration::from_millis(500)), Some(Duration::from_millis(10))));
-    assert!(check_duration(&fitted, 10).is_ok());
-    assert!(check_duration(&fitted, 30).is_err(), "31 frames cannot fit 500 ms");
-    assert!(check_duration(&controls(|controls| controls.duration = Some(Duration::from_millis(10))), 30).is_ok(), "without tolerance the target is soft");
     assert_eq!(unit_frames(&[2.0, 4.0], 1.0, &controls(|controls| controls.rate = 2.0)), vec![1, 2]);
     assert!((pitch_factor(&controls(|controls| controls.pitch = 12.0)) - 2.0).abs() < 1e-6);
 }

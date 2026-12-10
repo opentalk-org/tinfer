@@ -77,8 +77,8 @@ fn language(setup: &Setup) -> Value {
 fn all(setup: &Setup) -> Vec<Element> {
     let time = || pattern("^[0-9]+(\\.[0-9]+)?(ms|s)$");
     let fraction = || pattern("^(0(\\.[0-9]+)?|1(\\.0+)?)$");
-    let voices = setup.speakers.keys().cloned().chain(setup.voices.iter().map(|voice| format!("{PROVIDER}{voice}"))).collect::<Vec<_>>();
-    let speakers = setup.speakers.keys().collect::<Vec<_>>();
+    let voices = setup.voices.iter().map(|voice| format!("{PROVIDER}{voice}")).collect::<Vec<_>>();
+    let range = || pattern("^[0-9]+(\\.[0-9]+)?(ms|s)(-[0-9]+(\\.[0-9]+)?(ms|s))?$");
     let element = |name, feature, when: &[Feature], content, attributes| Element {
         name,
         feature,
@@ -93,50 +93,42 @@ fn all(setup: &Setup) -> Vec<Element> {
         gated("pitch", pattern("^(default|[+-][0-9]+(\\.[0-9]+)?st)$"), Feature::Pitch),
         gated("volume", pattern("^(default|silent|[+-][0-9]+(\\.[0-9]+)?dB)$"), Feature::Volume),
         gated("duration", time(), Feature::Duration),
-        gated("tolerance", time(), Feature::Duration),
     ];
     let normalize = vec![
         optional("mode", listed(["auto", "verbatim"])),
         optional("profile", text()),
-        optional("locale", language(setup)),
+        optional(XML_LANG, language(setup)),
         optional("date-order", listed(["dmy", "mdy", "ymd"])),
         optional("time-zone", text()),
         optional("reference-date", pattern("^[0-9]{4}-[0-9]{2}-[0-9]{2}$")),
     ];
     vec![
         element("speak", "ssml.speak", &[], "mixed", vec![optional(XML_LANG, language(setup))]),
-        element("voice", "ssml.voice", &[Feature::Voice], "mixed", vec![
-            required("name", listed(voices)),
+        element("turn", "tts.turn", &[Feature::Voice], "mixed", vec![
+            required("voice", listed(voices)),
             gated("stability", fraction(), Feature::Stability),
         ]),
-        element("turn", "tts.turn", &[Feature::Voice], "mixed", vec![required("speaker", listed(speakers))]),
         element("lang", "ssml.lang", &[Feature::Language], "mixed", vec![required(XML_LANG, language(setup))]),
         Element {
             any_of: &["rate", "pitch", "volume", "duration"],
             ..element("prosody", "ssml.prosody", &[Feature::Rate, Feature::Pitch, Feature::Volume, Feature::Duration], "mixed", prosody)
         },
-        element("emphasis", "ssml.emphasis", &[Feature::Emphasis], "mixed", vec![optional("level", listed(["strong", "moderate", "none", "reduced"]))]),
+        element("emphasis", "ssml.emphasis", &[Feature::Emphasis], "mixed", vec![required("strength", fraction())]),
         element("style", "tts.style", &[Feature::Style], "mixed", vec![required("name", listed(setup.resolution.styles())), optional("strength", fraction())]),
-        element("do", "tts.do", &[Feature::Action], "empty", vec![required("kind", listed(setup.resolution.actions()))]),
-        element("break", "ssml.break", &[Feature::Break, Feature::BreakStrength], "empty", vec![
-            gated("time", time(), Feature::Break),
-            gated("strength", listed(["none", "x-weak", "weak", "medium", "strong", "x-strong"]), Feature::BreakStrength),
-        ]),
-        element("pause", "tts.pause", &[Feature::Pause], "empty", vec![required("min", time()), required("max", time())]),
+        element("do", "tts.do", &[Feature::Action], "empty", vec![required("name", listed(setup.resolution.actions()))]),
+        element("break", "ssml.break", &[Feature::Break], "empty", vec![optional("time", range())]),
         element("mark", "ssml.mark", &[Feature::Mark], "empty", vec![required("name", text())]),
         Element { buffering: "element", ..element("sub", "ssml.sub", &[Feature::Substitution], "text", vec![required("alias", json!({"type": "string"}))]) },
-        element("say-as", "ssml.say-as", &[Feature::SayAs], "text", vec![required("interpret-as", text()), optional("format", text()), optional("detail", text())]),
-        element("phoneme", "ssml.phoneme", &[Feature::Phoneme], "text", vec![required("alphabet", text()), required("ph", text())]),
-        element("lexicon", "ssml.lexicon", &[Feature::Lexicon], "empty", vec![
-            required("uri", pattern("^(asset:|request:lexicon/).+$")),
-            optional("type", json!({"const": "application/pls+xml"})),
-            required(XML_ID, json!({"type": "string"})),
+        element("say-as", "ssml.say-as", &[Feature::SayAs], "text", vec![
+            required("interpret-as", listed(["cardinal", "ordinal", "digits", "date", "time", "telephone", "currency"])),
+            optional("format", text()),
+            optional("detail", text()),
         ]),
+        element("spell", "tts.spell", &[Feature::Spell], "text", vec![]),
+        element("phoneme", "ssml.phoneme", &[Feature::Phoneme], "text", vec![required("alphabet", text()), required("ph", text())]),
         element("lookup", "ssml.lexicon", &[Feature::Lexicon], "mixed", vec![required("ref", text())]),
-        element("audio", "ssml.audio", &[Feature::Audio], "empty", vec![required("src", pattern("^asset:.+$"))]),
         element("normalize", "tts.normalize", &[Feature::Normalization], "mixed", normalize),
         element("options", "tts.options", &[Feature::Options], "mixed", vec![required("schema", pattern("^urn:.+$")), required("value", json!({"type": "string"}))]),
-        element("native", "tts.native", &[Feature::Native], "text", vec![required("dialect", text())]),
     ]
 }
 

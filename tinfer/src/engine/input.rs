@@ -1,8 +1,8 @@
 use super::request::Request;
 use super::timeline::Barrier;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use crate::markup::{Control, Event, Input, Language, Prosody, Setting, Strength, Volume};
+use crate::markup::{Action, Control, Event, Input, Language, Prosody, Setting, Source, Style, Volume};
 use crate::models::{Controls, Cue, Mark, Scope, Styling};
 use crate::text::Chunker;
 use crate::{Error, Result};
@@ -70,7 +70,7 @@ impl Request {
                     self.append(text);
                 }
             }
-            Input::Open(Control::Voice(voice)) => self.open_scope(Scope { voice, ..self.input_scope.clone() })?,
+            Input::Open(Control::Voice(Source::Name(voice))) => self.open_scope(Scope { voice, ..self.input_scope.clone() })?,
             Input::Open(Control::Language(Language::Tag(tag))) => {
                 let language = self.resolution.language(&tag).expect("checked languages match a model language");
                 self.open_scope(Scope { language, ..self.input_scope.clone() })?;
@@ -86,12 +86,12 @@ impl Request {
                 self.open_scope(Scope { controls, ..self.input_scope.clone() })?;
             }
             // A style cuts nothing: it is a point in the text, so sentences stay whole.
-            Input::Open(Control::Style(style)) => {
+            Input::Open(Control::Style(Style { source: Source::Name(name), strength })) => {
                 self.opened.push(Opened::Styles(self.marks.input.clone()));
-                self.marks.input.push(Styling { name: style.name.expect("checked styles have a name"), strength: style.strength });
+                self.marks.input.push(Styling { name, strength });
                 self.marks.pending.push_back(Cue { at: self.text.len(), mark: Mark::Styles(self.marks.input.clone()) });
             }
-            Input::Event(Event::Action(action)) => self.marks.pending.push_back(Cue { at: self.text.len(), mark: Mark::Action(action.kind) }),
+            Input::Event(Event::Action(Action::Name(name))) => self.marks.pending.push_back(Cue { at: self.text.len(), mark: Mark::Action(name) }),
             Input::Open(Control::Substitute(alias)) => self.opened.push(Opened::Substitute { alias, input: self.input_length }),
             Input::Close => match self.opened.pop().expect("closes are checked against opens") {
                 Opened::Scope(scope) => {
@@ -108,15 +108,13 @@ impl Request {
                     self.append(alias);
                 }
             },
-            // An explicit time sets the length, whatever the strength.
-            Input::Event(Event::Break { time: Some(time), .. }) => self.insert(Barrier::Break(time)),
-            // A break with neither time nor strength asks for a strong boundary.
-            Input::Event(Event::Break { time: None, strength }) => {
-                if let Some(time) = strength_pause(strength.unwrap_or(Strength::Strong)) {
-                    self.insert(Barrier::Break(time));
-                }
+            Input::Event(Event::Break { time }) => self.insert(Barrier::Break(time.unwrap_or(SENTENCE_BREAK))),
+            Input::Event(Event::Pause { min, max }) => {
+                // Pauses of one length in a row sound made; the clock's sub-second part is
+                // as even a draw over the range as any, and nothing else here needs one.
+                let share = f64::from(SystemTime::now().duration_since(UNIX_EPOCH).expect("the clock is past 1970").subsec_nanos()) / 1e9;
+                self.insert(Barrier::Break(min + (max - min).mul_f64(share)));
             }
-            Input::Event(Event::Pause { min, max }) => self.insert(Barrier::Break(min + (max - min) / 2)),
             Input::Event(Event::Mark(name)) => self.insert(Barrier::Mark(name)),
             input => unreachable!("check rejects {input:?}: neither the engine nor the model renders it"),
         }
@@ -166,20 +164,9 @@ fn prosody_scope(scope: &Scope, prosody: &Prosody) -> Scope {
         Some(Volume::Silent) => 0.0,
         Some(Volume::Decibels(decibels)) => scope.gain * 10f64.powf(decibels / 20.0),
     };
-    let (duration, tolerance) = (prosody.duration.or(controls.duration), prosody.tolerance.or(controls.tolerance));
-    Scope { controls: Controls { rate, pitch, duration, tolerance, ..controls }, gain, ..scope.clone() }
+    let duration = prosody.duration.or(controls.duration);
+    Scope { controls: Controls { rate, pitch, duration, ..controls }, gain, ..scope.clone() }
 }
 
-/// The engine's pause for a break strength without a time: a prosodic boundary is rendered as
-/// silence of a fixed length per strength, and `none` asks for no boundary at all.
-fn strength_pause(strength: Strength) -> Option<Duration> {
-    let milliseconds = match strength {
-        Strength::None => return None,
-        Strength::ExtraWeak => 100,
-        Strength::Weak => 200,
-        Strength::Medium => 400,
-        Strength::Strong => 700,
-        Strength::ExtraStrong => 1000,
-    };
-    Some(Duration::from_millis(milliseconds))
-}
+/// The silence of a break that names no time: what a speaker leaves between sentences.
+const SENTENCE_BREAK: Duration = Duration::from_millis(700);

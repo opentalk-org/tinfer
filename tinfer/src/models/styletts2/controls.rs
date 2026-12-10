@@ -28,25 +28,6 @@ pub(super) fn pitch_factor(controls: &Controls) -> f32 {
     2f64.powf(controls.pitch / 12.0) as f32
 }
 
-/// Fails a unit whose duration cannot be met within its tolerance: every token, the leading pad
-/// included, takes at least one frame, and lengths come in whole frames.
-pub(super) fn check_duration(controls: &Controls, tokens: usize) -> Result<()> {
-    let (Some(target), Some(tolerance)) = (controls.duration, controls.tolerance) else { return Ok(()) };
-    let frames = target_frames(target).max(tokens + 1);
-    let achieved = Duration::from_secs_f64(frames as f64 * FRAME_SECONDS);
-    let miss = if achieved > target { achieved - target } else { target - achieved };
-    match miss <= tolerance {
-        true => Ok(()),
-        false => Err(Error::Validation(format!(
-            "ssml.prosody.duration: {} tokens render in {:.3}s at the closest, outside {:.3}s ± {:.3}s",
-            tokens,
-            achieved.as_secs_f64(),
-            target.as_secs_f64(),
-            tolerance.as_secs_f64()
-        ))),
-    }
-}
-
 fn target_frames(target: Duration) -> usize {
     (target.as_secs_f64() / FRAME_SECONDS).round() as usize
 }

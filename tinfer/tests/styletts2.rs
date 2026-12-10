@@ -130,7 +130,7 @@ fn styletts2_renders_markup_controls() {
         stream.close().unwrap();
         audio
     };
-    let prosody = |rate, pitch, duration| Input::Open(Control::Prosody(Prosody { rate, pitch, volume: None, duration, tolerance: None }));
+    let prosody = |rate, pitch, duration| Input::Open(Control::Prosody(Prosody { rate, pitch, volume: None, duration }));
     let text = |text: &str| Input::Text(text.into());
     let none = serde_json::json!({});
 

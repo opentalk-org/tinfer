@@ -17,8 +17,7 @@ message Request {
 }
 message Config {
   string model = 1; // Qualified provider/model/revision identifier.
-  map<string, Voice> speakers = 2; // Aliases used by voice/@name and turn/@speaker.
-  optional string default_voice = 3; // Alias or qualified saved-voice ID.
+  optional string default_voice = 3; // Qualified saved-voice ID.
   Context previous = 4;
   Context next = 5;
   AudioFormat output = 6;
@@ -29,27 +28,10 @@ message Config {
   bool allow_approximation = 11;
   repeated string required_features = 12;
   google.protobuf.Struct extensions = 13; // Versioned namespace -> validated object.
-  map<string, string> lexicons = 14; // Request-local PLS XML, referenced as request:lexicon/<key>.
-}
-message Voice {
-  oneof source {
-    string id = 1; // Qualified saved-voice identifier.
-    string prompt = 2; // Voice identity description, not delivery instructions.
-    References references = 3;
-    Blend blend = 4;
-  }
-  google.protobuf.Struct extensions = 5;
-  References conditioning = 6; // Additional recordings with a saved id; capability-gated.
-}
-message References {
-  repeated Reference samples = 1;
 }
 message Reference {
   AudioSource audio = 1;
   optional string transcript = 2;
-}
-message Blend {
-  map<string, double> weights = 1; // Saved voice IDs -> nonnegative relative weights.
 }
 message Context {
   optional string ssml = 1; // Complete conditioning document; never spoken.

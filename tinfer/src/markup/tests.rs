@@ -1,8 +1,8 @@
-use super::{Action, Control, Event, Feature, Input, Resolution, Style, match_language};
+use super::{Action, Control, Event, Feature, Input, Resolution, Source, Style, match_language};
 use crate::{Error, ModelInfo};
 
 fn styled(name: &str) -> Input {
-    Input::Open(Control::Style(Style { name: Some(name.into()), strength: None, prompt: None, preset: None, reference: None }))
+    Input::Open(Control::Style(Style { source: Source::Name(name.into()), strength: None }))
 }
 
 #[test]
@@ -17,7 +17,7 @@ fn a_style_or_an_action_must_be_one_the_model_lists() {
         actions: vec!["laughter".into()],
     };
     let resolution = Resolution::new(&info, &[]);
-    let action = |kind: &str| Input::Event(Event::Action(Action { kind: kind.into(), prompt: None, text: None, phonemes: None }));
+    let action = |name: &str| Input::Event(Event::Action(Action::Name(name.into())));
     assert!(resolution.check(&[styled("whispering"), Input::Close, action("laughter")]).is_ok());
     let refused = |input: Input| matches!(resolution.check(&[input]), Err(Error::Unsupported { message, .. }) if message.contains("renders the"));
     assert!(refused(styled("cheerful")) && refused(action("laugh")));

@@ -8,7 +8,7 @@ use crate::support::{Incremental, OPEN, Server, config, document, source};
 async fn substitutions_turns_and_pause_ranges_render_natively() {
     let mut server = Server::start().await;
     let ssml = document(
-        "<turn speaker=\"quiet\">Hi.</turn><pause min=\"100ms\" max=\"300ms\"/>Pay <sub alias=\"one dollar\">$1</sub> now.",
+        "<turn voice=\"tinfer/quiet\">Hi.</turn><break time=\"100ms-300ms\"/>Pay <sub alias=\"one dollar\">$1</sub> now.",
     );
     let config = pb::Config { annotations: vec!["word".into(), "break".into()], ..config() };
 
@@ -20,13 +20,13 @@ async fn substitutions_turns_and_pause_ranges_render_natively() {
     let substituted = words.iter().filter(|item| source(&ssml, &item.sources[0]) == "$1");
     assert_eq!(substituted.map(|item| item.value.as_str()).collect::<String>(), "onedollar");
     let pause = items.iter().find(|item| item.kind == "break").unwrap();
-    assert_eq!(pause.end_us.unwrap() - pause.start_us.unwrap(), 200_000);
-    assert_eq!(source(&ssml, &pause.sources[0]), "<pause min=\"100ms\" max=\"300ms\"/>");
+    assert!((100_000..=300_000).contains(&(pause.end_us.unwrap() - pause.start_us.unwrap())));
+    assert_eq!(source(&ssml, &pause.sources[0]), "<break time=\"100ms-300ms\"/>");
     server.stop().await;
 }
 
 #[tokio::test]
-async fn a_turn_speaks_with_its_speaker_and_restores_the_voice() {
+async fn a_turn_speaks_with_its_voice_and_restores_the_one_before() {
     let mut server = Server::start().await;
     let config = pb::Config { output: None, ..config() };
     let loudest = async |server: &mut Server, body: &str| {
@@ -37,8 +37,8 @@ async fn a_turn_speaks_with_its_speaker_and_restores_the_voice() {
     };
 
     let plain = loudest(&mut server, "Hello there.").await;
-    let turn = loudest(&mut server, "<turn speaker=\"quiet\">Hello there.</turn>").await;
-    let restored = loudest(&mut server, "<turn speaker=\"quiet\">Hi.</turn>Hello there.").await;
+    let turn = loudest(&mut server, "<turn voice=\"tinfer/quiet\">Hello there.</turn>").await;
+    let restored = loudest(&mut server, "<turn voice=\"tinfer/quiet\">Hi.</turn>Hello there.").await;
     assert!(turn < plain, "{turn} < {plain}");
     assert_eq!(restored, plain);
     server.stop().await;

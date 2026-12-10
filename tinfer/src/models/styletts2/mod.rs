@@ -145,8 +145,7 @@ impl Model for StyleTts2 {
     }
 
     fn tokenize(&self, inputs: &[TokenizeInput]) -> Vec<Result<Vec<Token>>> {
-        let tokenized = self.tokenizer.tokenize(inputs).into_iter().zip(inputs);
-        tokenized.map(|(tokens, input)| tokens.and_then(|tokens| controls::check_duration(&input.scope.controls, tokens.len()).map(|()| tokens))).collect()
+        self.tokenizer.tokenize(inputs)
     }
 
     fn max_tokens(&self) -> usize {

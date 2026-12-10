@@ -12,8 +12,6 @@ export interface AttributeSpec {
   values?: string[];
   /** What a valid value looks like, for the message shown when one is not. */
   expected?: string;
-  /** The request's speaker aliases are values too. */
-  speakers?: boolean;
 }
 
 export interface ElementSpec {

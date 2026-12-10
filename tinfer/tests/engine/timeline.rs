@@ -44,7 +44,7 @@ fn breaks_insert_silence_on_the_utterance_clock() {
     let engine = engine();
     let stream = engine.create_stream("stub", "default", engine.stream_params()).unwrap();
     stream.add_text("ab").unwrap();
-    stream.push(vec![Input::Event(Event::Break { time: Some(Duration::from_millis(250)), strength: None })]).unwrap();
+    stream.push(vec![Input::Event(Event::Break { time: Some(Duration::from_millis(250)) })]).unwrap();
     stream.add_text("cd").unwrap();
     stream.finish().unwrap();
 

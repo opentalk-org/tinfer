@@ -1,6 +1,7 @@
 <speak xml:lang="en-US">
   Pay <sub alias="one US dollar">1 USD</sub> for <phoneme alphabet="ipa" ph="təˈmeɪtoʊ">tomato</phoneme>.
-  <say-as interpret-as="characters">API</say-as>
-  <normalize mode="auto" locale="en-GB" date-order="dmy">01/05/2026</normalize>
+  <spell>API</spell> costs <say-as interpret-as="cardinal">12</say-as>.
+  <emphasis strength="0.8">Now</emphasis> <lookup ref="names">Kowalski</lookup>
+  <normalize mode="auto" xml:lang="en-GB" date-order="dmy">01/05/2026</normalize>
   <prosody rate="80%" pitch="-2st" volume="-6dB">Slow &amp; quiet.</prosody>
 </speak>

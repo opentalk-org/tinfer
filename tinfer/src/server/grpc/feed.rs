@@ -6,14 +6,8 @@ use super::setup::Setup;
 use super::sources::Book;
 use super::ssml::{Code, Item, Scope, SsmlError};
 use super::{ssml_status, status};
-use crate::markup::{Control, Event, Input};
+use crate::markup::{Control, Event, Input, Source};
 use crate::{AsyncStream, Error};
-
-/// What an open SSML scope produced, closed together with it.
-struct Opened {
-    inputs: usize,
-    turn: bool,
-}
 
 /// Translates parsed SSML into engine input. The engine decides what renders; inputs are
 /// checked against its `Resolution` as they arrive so errors name their SSML byte, and in
@@ -22,7 +16,8 @@ pub(super) struct Feeder {
     setup: Arc<Setup>,
     stream: AsyncStream,
     book: Arc<Mutex<Book>>,
-    opened: Vec<Opened>,
+    /// How many inputs each open SSML scope produced; they close together with it.
+    opened: Vec<usize>,
     held: Vec<Input>,
 }
 
@@ -72,12 +67,11 @@ impl Feeder {
                 vec![Input::Text(decoded.text)]
             }
             Item::Open { scope, source } => {
-                let turn = matches!(scope, Scope::Turn { .. });
                 let inputs = self.open(scope, source.start)?;
-                self.opened.push(Opened { inputs: inputs.len(), turn });
+                self.opened.push(inputs.len());
                 inputs
             }
-            Item::Close { .. } => vec![Input::Close; self.opened.pop().expect("the parser closes only open scopes").inputs],
+            Item::Close { .. } => vec![Input::Close; self.opened.pop().expect("the parser closes only open scopes")],
             Item::Event { event: Event::Mark(name), source } => vec![Input::Event(Event::Mark(book.mark(name, source)))],
             Item::Event { event, source } => {
                 if let Event::Break { .. } | Event::Pause { .. } = event {
@@ -93,17 +87,11 @@ impl Feeder {
         let invalid = |message: String| ssml_status(&SsmlError::new(Code::InvalidArgument, offset, message));
         Ok(match scope {
             Scope::Speak { language } => language.into_iter().map(|language| Input::Open(Control::Language(language))).collect(),
-            Scope::Turn { speaker } => {
-                let voice = self.setup.speakers.get(&speaker);
-                let voice = voice.ok_or_else(|| invalid(format!("turn speaker is not a Config.speakers alias: {speaker}")))?;
-                vec![Input::Open(Control::Voice(voice.clone()))]
-            }
-            Scope::Voice { .. } if self.opened.iter().any(|opened| opened.turn) => {
-                let message = "voice switches inside turn are not supported";
-                return Err(ssml_status(&SsmlError::new(Code::Unimplemented, offset, message)));
-            }
-            Scope::Voice { name, stability } => {
-                let voice = self.setup.voice(&name).ok_or_else(|| invalid(format!("unknown voice: {name}")))?;
+            Scope::Turn { voice, stability } => {
+                let voice = match voice {
+                    Source::Name(name) => Source::Name(self.setup.voice(&name).ok_or_else(|| invalid(format!("unknown voice: {name}")))?),
+                    described => described,
+                };
                 let stability = stability.map(|stability| Input::Open(Control::Stability(stability)));
                 [Input::Open(Control::Voice(voice))].into_iter().chain(stability).collect()
             }

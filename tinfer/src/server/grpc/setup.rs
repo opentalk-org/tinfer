@@ -1,11 +1,9 @@
-use std::collections::HashMap;
 
 use prost_types::value::Kind;
 use serde_json::{Map, Value, json};
 use tonic::Status;
 
 use super::pb;
-use super::pb::voice::Source;
 use crate::markup::{Feature, Resolution};
 use crate::audio::{AudioEncoding, AudioFormat};
 use crate::{AlignmentType, AsyncEngine, ModelInfo};
@@ -14,11 +12,10 @@ use crate::{AlignmentType, AsyncEngine, ModelInfo};
 pub(super) const PROVIDER: &str = "tinfer/";
 
 /// Features of the protocol frontend itself; rendering features come from the model's `Resolution`.
-const FRONTEND: [&str; 10] = [
+const FRONTEND: [&str; 9] = [
     "stream.input",
     "stream.flush",
     "ssml.speak",
-    "tts.turn",
     "voice.id",
     "annotation.word",
     "annotation.phoneme",
@@ -45,7 +42,6 @@ pub(super) struct Setup {
     pub info: ModelInfo,
     pub resolution: Resolution,
     pub voices: Vec<String>,
-    pub speakers: HashMap<String, String>,
     pub default_voice: String,
     pub timing: Option<Timing>,
     pub breaks: bool,
@@ -111,24 +107,7 @@ pub(super) async fn resolve(engine: &AsyncEngine, config: pb::Config, unary: boo
             .map(str::to_owned)
             .ok_or_else(|| Status::not_found(format!("{field}: unknown voice {id}")))
     };
-    let mut speakers = HashMap::new();
-    for (alias, voice) in &config.speakers {
-        let field = format!("config.speakers[{alias}]");
-        if !valid_alias(alias) {
-            return Err(Status::invalid_argument(format!("{field}: invalid alias")));
-        }
-        if voice.extensions.is_some() || voice.conditioning.is_some() {
-            return Err(unsupported(format!("{field}: voice extensions and conditioning are not supported")));
-        }
-        let id = match &voice.source {
-            Some(Source::Id(id)) => saved(id, &field)?,
-            Some(_) => return Err(unsupported(format!("{field}: only saved voice ids are supported"))),
-            None => return Err(Status::invalid_argument(format!("{field}: voice source is required"))),
-        };
-        speakers.insert(alias.clone(), id);
-    }
     let default_voice = match config.default_voice.as_deref() {
-        Some(name) if speakers.contains_key(name) => speakers[name].clone(),
         Some(name) => saved(name, "config.default_voice")?,
         None => return Err(Status::invalid_argument("config.default_voice is required: no default voice is advertised")),
     };
@@ -137,9 +116,6 @@ pub(super) async fn resolve(engine: &AsyncEngine, config: pb::Config, unary: boo
     };
     if !unused_context(&config.previous) || !unused_context(&config.next) {
         return Err(unsupported("config.previous/next: conditioning context is not supported"));
-    }
-    if !config.lexicons.is_empty() {
-        return Err(unsupported("config.lexicons are not supported"));
     }
     let settings = settings(&config)?;
     let resolution = Resolution::new(&info, &voices);
@@ -154,7 +130,6 @@ pub(super) async fn resolve(engine: &AsyncEngine, config: pb::Config, unary: boo
         info,
         resolution,
         voices,
-        speakers,
         default_voice,
         timing,
         breaks,
@@ -166,19 +141,10 @@ pub(super) async fn resolve(engine: &AsyncEngine, config: pb::Config, unary: boo
 }
 
 impl Setup {
-    /// A `voice` name is a configured alias or a qualified saved-voice id.
+    /// The model's voice a qualified saved-voice id names.
     pub fn voice(&self, name: &str) -> Option<String> {
-        match self.speakers.get(name) {
-            Some(voice) => Some(voice.clone()),
-            None => name.strip_prefix(PROVIDER).filter(|voice| self.voices.iter().any(|known| known == voice)).map(str::to_owned),
-        }
+        name.strip_prefix(PROVIDER).filter(|voice| self.voices.iter().any(|known| known == voice)).map(str::to_owned)
     }
-}
-
-fn valid_alias(alias: &str) -> bool {
-    let mut characters = alias.chars();
-    characters.next().is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
-        && characters.all(|character| character.is_ascii_alphanumeric() || "_.-".contains(character))
 }
 
 fn annotations(kinds: &[String], allow_approximation: bool) -> Result<(Option<Timing>, bool), Status> {

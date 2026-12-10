@@ -2,7 +2,7 @@
 
 use super::super::{Item, Scope};
 use super::assert_split_invariant;
-use crate::markup::{Control, Event, Language};
+use crate::markup::{Action, Control, Event, Language, Source};
 
 const SIMPLE: &str = include_str!("examples/simple.ssml");
 const ADVANCED: &str = include_str!("examples/advanced.ssml");
@@ -33,17 +33,18 @@ fn examples_yield_their_elements() {
     assert!(
         advanced
             .iter()
-            .any(|item| matches!(item, Item::Event { event: Event::Action(action), .. } if action.text.as_deref() == Some("hmm")))
+            .any(|item| matches!(item, Item::Event { event: Event::Action(Action::Text(text)), .. } if text == "hmm"))
     );
 
     let expressive = assert_split_invariant(EXPRESSIVE);
-    let speakers =
-        scopes(&expressive).into_iter().filter_map(|scope| if let Scope::Turn { speaker } = scope { Some(speaker.as_str()) } else { None });
-    assert_eq!(speakers.collect::<Vec<_>>(), ["alice", "bob"]);
+    let voices = scopes(&expressive).into_iter().filter_map(|scope| if let Scope::Turn { voice, .. } = scope { Some(voice) } else { None });
+    let expected = [Source::Name("provider/alice".into()), Source::Prompt("An older man, calm and slow".into())];
+    assert_eq!(voices.collect::<Vec<_>>(), expected.iter().collect::<Vec<_>>());
     assert!(expressive.iter().any(|item| matches!(item, Item::Event { event: Event::Pause { .. }, .. })));
 
     let pronunciation = assert_split_invariant(PRONUNCIATION);
     assert!(
         scopes(&pronunciation).iter().any(|scope| matches!(scope, Scope::Control(Control::Substitute(alias)) if alias == "one US dollar"))
     );
+    assert!(scopes(&pronunciation).iter().any(|scope| matches!(scope, Scope::Control(Control::Spell))));
 }

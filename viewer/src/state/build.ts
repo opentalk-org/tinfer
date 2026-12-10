@@ -20,9 +20,6 @@ function defined(object: Record<string, unknown>): JsonObject {
 
 export function grpcConfig(model: string, voice: string, grpc: GrpcSettings): GrpcConfig {
   const config: GrpcConfig = { model: PROVIDER + model, defaultVoice: PROVIDER + voice };
-  if (grpc.speakers.length > 0) {
-    config.speakers = Object.fromEntries(grpc.speakers.map((speaker) => [speaker.alias, { id: PROVIDER + speaker.voice }]));
-  }
   if (grpc.annotations.length > 0) config.annotations = grpc.annotations;
   config.output = defined({
     codec: grpc.codec,
@@ -40,7 +37,6 @@ export function grpcConfig(model: string, voice: string, grpc: GrpcSettings): Gr
   if (grpc.requiredFeatures.length > 0) config.requiredFeatures = grpc.requiredFeatures;
   if (grpc.previousSsml.trim()) config.previous = { ssml: grpc.previousSsml };
   if (grpc.nextSsml.trim()) config.next = { ssml: grpc.nextSsml };
-  if (grpc.lexicons.length > 0) config.lexicons = Object.fromEntries(grpc.lexicons.map((lexicon) => [lexicon.key, lexicon.xml]));
   if (grpc.extensions.trim()) {
     try {
       config.extensions = JSON.parse(grpc.extensions) as JsonObject;
@@ -52,7 +48,7 @@ export function grpcConfig(model: string, voice: string, grpc: GrpcSettings): Gr
   return config;
 }
 
-const ATOMIC = new Set(["say-as", "sub", "phoneme", "native"]);
+const ATOMIC = new Set(["say-as", "spell", "sub", "phoneme"]);
 
 /** Positions where a flush is legal: after a sentence, outside tags and outside elements that render whole. */
 function flushPoints(ssml: string): number[] {

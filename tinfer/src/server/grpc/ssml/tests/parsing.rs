@@ -20,8 +20,8 @@ fn text_maps_to_its_original_bytes() {
 #[test]
 fn every_split_point_parses_like_the_whole_document() {
     let source = document(
-        "<!-- note -->\r\nDzień &#x105; dobry. Again <voice name=\"alice\">Hi <lang xml:lang=\"pl\">cześć</lang> \
-         <break time=\"250ms\"/><mark name=\"m1\"/>there <sub alias=\"one dollar\">$1</sub></voice>",
+        "<!-- note -->\r\nDzień &#x105; dobry. Again <style name=\"alice\">Hi <lang xml:lang=\"pl\">cześć</lang> \
+         <break time=\"250ms\"/><mark name=\"m1\"/>there <sub alias=\"one dollar\">$1</sub></style>",
     );
     let whole = assert_split_invariant(&source);
 
@@ -31,7 +31,7 @@ fn every_split_point_parses_like_the_whole_document() {
         let events = events.collect::<Vec<_>>();
         (events[0].clone(), events[1].clone())
     };
-    assert_eq!(break_event.0, &Event::Break { time: Some(Duration::from_millis(250)), strength: None });
+    assert_eq!(break_event.0, &Event::Break { time: Some(Duration::from_millis(250)) });
     assert_eq!(&source[break_event.1.clone()], "<break time=\"250ms\"/>");
     assert_eq!((mark.0, &source[mark.1.clone()]), (&Event::Mark("m1".into()), "<mark name=\"m1\"/>"));
 }
@@ -55,15 +55,15 @@ fn unsafe_flush_points_fail_immediately() {
     assert_eq!(parser.check_flush().unwrap_err().code, Code::FailedPrecondition);
     parser.push(OPEN).unwrap();
     parser.check_flush().unwrap();
-    parser.push("<voice name=\"a\">Hello").unwrap();
+    parser.push("<turn voice=\"a\">Hello").unwrap();
     parser.check_flush().unwrap();
     parser.push(" &am").unwrap();
     assert_eq!(parser.check_flush().unwrap_err().code, Code::FailedPrecondition);
-    parser.push("p; <voice na").unwrap();
+    parser.push("p; <style na").unwrap();
     assert_eq!(parser.check_flush().unwrap_err().code, Code::FailedPrecondition);
     parser.push("me=\"b\"><break time=\"1s\">").unwrap();
     parser.check_flush().unwrap();
-    parser.push("<prosody duration=\"2s\">Timed <emphasis>").unwrap();
+    parser.push("<prosody duration=\"2s\">Timed <emphasis strength=\"0.8\">").unwrap();
     assert_eq!(parser.check_flush().unwrap_err().code, Code::FailedPrecondition);
     parser.push("text</emphasis></prosody>").unwrap();
     parser.check_flush().unwrap();
@@ -77,9 +77,9 @@ fn malformed_documents_are_invalid() {
         document("<mark name=\"a\"/><mark name=\"a\"/>"),
         document("<p>x</p>"),
         document("<s>x</s>"),
-        document("<voice>x</voice>"),
+        document("<turn>x</turn>"),
         document("&nbsp;"),
-        document("x</voice>"),
+        document("x</turn>"),
         format!("{}<speak/>", document("x")),
         format!("{} trailing", document("x")),
         "<speak xmlns=\"http://www.w3.org/2001/10/synthesis\">x</speak>".into(),
@@ -116,12 +116,12 @@ fn limits_fail_as_resource_exhausted() {
 
     let mut parser = Parser::new(Limits { incomplete_markup_bytes: 8, ..LIMITS });
     parser.push(OPEN).unwrap();
-    assert_eq!(parser.push("<voice name=\"long").unwrap_err().code, Code::ResourceExhausted);
+    assert_eq!(parser.push("<style name=\"long").unwrap_err().code, Code::ResourceExhausted);
 }
 
 #[test]
 fn separators_keep_blocks_apart_without_source_bytes() {
-    let items = Parser::new(LIMITS).push(&document("<turn speaker=\"a\">One.</turn><turn speaker=\"b\">Two.</turn>Three.")).unwrap();
+    let items = Parser::new(LIMITS).push(&document("<turn voice=\"a\">One.</turn><turn voice=\"b\">Two.</turn>Three.")).unwrap();
 
     assert_eq!(texts(&items), "One. Two. Three.");
     assert!(items.contains(&Item::Text(Decoded { text: " ".into(), spans: Vec::new() })));

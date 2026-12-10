@@ -65,9 +65,6 @@ pub struct Parser {
     stack: Vec<Frame>,
     ids: HashSet<String>,
     marks: HashSet<String>,
-    lexicons: HashSet<String>,
-    /// Renderable content has started, so lexicon declarations may no longer appear.
-    rendering: bool,
     /// Text was emitted since the last block boundary, so the next boundary needs a separator.
     pending_separator: bool,
     /// Items for the caller, and items inside an atomic region waiting for it to close.
@@ -86,8 +83,6 @@ impl Parser {
             stack: Vec::new(),
             ids: HashSet::new(),
             marks: HashSet::new(),
-            lexicons: HashSet::new(),
-            rendering: false,
             pending_separator: false,
             ready: Vec::new(),
             held: Vec::new(),
@@ -168,7 +163,6 @@ impl Parser {
                 false => Err(SsmlError::new(Code::InvalidArgument, offset, "text outside the root element")),
             };
         }
-        self.rendering |= !whitespace;
         self.pending_separator |= !whitespace;
         self.emit(Item::Text(decoded));
         Ok(())

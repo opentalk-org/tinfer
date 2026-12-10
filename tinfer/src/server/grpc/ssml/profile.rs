@@ -4,7 +4,7 @@
 use std::ops::Range;
 
 use super::lexer::Decoded;
-use crate::markup::{Control, Event, Language};
+use crate::markup::{Control, Event, Language, Source};
 
 /// What the document asks for, in order.
 #[derive(Clone, Debug, PartialEq)]
@@ -31,13 +31,10 @@ pub enum Scope {
     Speak {
         language: Option<Language>,
     },
-    /// A dialogue turn by a `Config.speakers` alias.
+    /// A dialogue turn. A named voice is a qualified voice id, resolved against the request's
+    /// model.
     Turn {
-        speaker: String,
-    },
-    /// `name` is an alias or qualified voice id, resolved against the request's configuration.
-    Voice {
-        name: String,
+        voice: Source,
         stability: Option<f64>,
     },
     Control(Control),

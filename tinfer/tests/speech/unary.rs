@@ -5,7 +5,7 @@ use crate::support::{Server, annotations, config, document, source};
 #[tokio::test]
 async fn unary_returns_audio_and_annotations_mapped_to_the_document() {
     let mut server = Server::start().await;
-    let ssml = document("Hi &amp; <voice name=\"quiet\">yo</voice><mark name=\"end\"/>");
+    let ssml = document("Hi &amp; <turn voice=\"tinfer/quiet\">yo</turn><mark name=\"end\"/>");
     let config = pb::Config { annotations: vec!["word".into()], ..config() };
 
     let result = server.client.synthesize(pb::Request { config: Some(config), ssml: ssml.clone() }).await.unwrap().into_inner();

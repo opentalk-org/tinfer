@@ -23,8 +23,8 @@ pub enum Input {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Control {
-    /// A voice id of the stream's model.
-    Voice(String),
+    /// The voice of a turn.
+    Voice(Source),
     Language(Language),
     /// Speaks the alias in place of the enclosed text.
     Substitute(String),
@@ -33,15 +33,18 @@ pub enum Control {
         format: Option<String>,
         detail: Option<String>,
     },
+    /// Says the enclosed text letter by letter.
+    Spell,
     Phoneme {
         alphabet: String,
         ph: String,
     },
-    /// Applies the declared lexicon with this id.
+    /// Applies the stored lexicon with this id.
     Lookup(String),
     Normalize(Normalize),
     Prosody(Prosody),
-    Emphasis(Level),
+    /// Stress in [0, 1]: one half is the unmarked stress, less takes stress away.
+    Emphasis(f64),
     Style(Style),
     /// Delivery consistency in [0, 1].
     Stability(f64),
@@ -49,16 +52,24 @@ pub enum Control {
         schema: String,
         value: Map<String, Value>,
     },
-    /// Model-native input in the named dialect; the enclosed text is that input.
-    Native(String),
+}
+
+/// What a voice or a style is asked for by: exactly one way.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Source {
+    /// A name the model lists.
+    Name(String),
+    /// A description in words.
+    Prompt(String),
+    /// A reference recording, as an asset URI.
+    Reference(String),
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
-    /// A pause of `time` and/or a prosodic boundary of `strength`; neither asks for a strong boundary.
+    /// A pause of `time`; without one, the pause of a sentence break.
     Break {
         time: Option<Duration>,
-        strength: Option<Strength>,
     },
     /// A pause of one length within the range.
     Pause {
@@ -67,12 +78,6 @@ pub enum Event {
     },
     Mark(String),
     Action(Action),
-    /// An immutable audio asset.
-    Audio(String),
-    Lexicon {
-        id: String,
-        uri: String,
-    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -103,37 +108,14 @@ pub struct Prosody {
     pub rate: Option<Setting>,
     pub pitch: Option<Setting>,
     pub volume: Option<Volume>,
+    /// A soft target for the length of the content.
     pub duration: Option<Duration>,
-    /// Allowed deviation from `duration`; absent makes the duration a soft target.
-    pub tolerance: Option<Duration>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Level {
-    Strong,
-    Moderate,
-    None,
-    Reduced,
-}
-
-/// Prosodic boundary strengths; they are not pause lengths.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Strength {
-    None,
-    ExtraWeak,
-    Weak,
-    Medium,
-    Strong,
-    ExtraStrong,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Style {
-    pub name: Option<String>,
+    pub source: Source,
     pub strength: Option<f64>,
-    pub prompt: Option<String>,
-    pub preset: Option<String>,
-    pub reference: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -159,12 +141,17 @@ pub struct Normalize {
     pub reference_date: Option<String>,
 }
 
+/// A non-speech sound, asked for in exactly one way.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Action {
-    pub kind: String,
-    pub prompt: Option<String>,
-    /// The vocalization's exact transcript.
-    pub text: Option<String>,
-    /// Alphabet and phonemes of the vocalization.
-    pub phonemes: Option<(String, String)>,
+pub enum Action {
+    /// A sound the model lists.
+    Name(String),
+    /// A description in words.
+    Prompt(String),
+    /// The sound written out.
+    Text(String),
+    Phonemes {
+        alphabet: String,
+        ph: String,
+    },
 }

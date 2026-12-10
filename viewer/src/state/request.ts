@@ -5,14 +5,8 @@ import { load, save } from "./persist";
 
 export type Transport = "grpc" | "http" | "ws";
 
-export interface Speaker {
-  alias: string;
-  voice: string;
-}
-
 export interface GrpcSettings {
   method: GrpcMethod;
-  speakers: Speaker[];
   annotations: string[];
   allowApproximation: boolean;
   allowEmulation: boolean;
@@ -31,7 +25,6 @@ export interface GrpcSettings {
   extensions: string;
   /** The model's settings this stream sets over the model's own. */
   modelSettings: JsonObject;
-  lexicons: { key: string; xml: string }[];
   /** How an incremental call feeds the document: characters per input event and the gap between them. */
   chunkChars: number;
   chunkDelayMs: number;
@@ -66,7 +59,6 @@ export interface WebSettings {
 
 const GRPC: GrpcSettings = {
   method: "stream",
-  speakers: [],
   annotations: ["word", "mark", "break"],
   allowApproximation: false,
   allowEmulation: false,
@@ -84,7 +76,6 @@ const GRPC: GrpcSettings = {
   nextSsml: "",
   extensions: "",
   modelSettings: {},
-  lexicons: [],
   chunkChars: 24,
   chunkDelayMs: 60,
   flushAfterSentences: false,

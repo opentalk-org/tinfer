@@ -65,16 +65,14 @@ pub struct Controls {
     pub rate: f64,
     /// Pitch shift in semitones.
     pub pitch: f64,
-    /// The length the unit's audio is fitted to.
+    /// The length the unit's audio is fitted to, as closely as its tokens allow.
     pub duration: Option<Duration>,
-    /// How far the fitted length may miss `duration`; absent makes it a soft target.
-    pub tolerance: Option<Duration>,
     /// Delivery consistency in [0, 1]; absent leaves the model's setting.
     pub stability: Option<f64>,
 }
 
 impl Controls {
-    pub const NEUTRAL: Self = Self { rate: 1.0, pitch: 0.0, duration: None, tolerance: None, stability: None };
+    pub const NEUTRAL: Self = Self { rate: 1.0, pitch: 0.0, duration: None, stability: None };
 }
 
 /// One of a model's own symbols in a unit, as its `tokenize` produced it.

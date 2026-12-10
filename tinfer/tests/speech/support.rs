@@ -42,8 +42,6 @@ impl Server {
 pub fn config() -> pb::Config {
     pb::Config {
         model: "tinfer/stub".into(),
-        speakers: [("quiet".to_owned(), pb::Voice { source: Some(pb::voice::Source::Id("tinfer/quiet".into())), ..Default::default() })]
-            .into(),
         default_voice: Some("tinfer/default".into()),
         ..Default::default()
     }

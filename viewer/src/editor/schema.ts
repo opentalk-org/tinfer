@@ -16,7 +16,7 @@ function marked(feature: string, doc: string, context: LintContext): Partial<Com
 }
 
 function attribute(element: Element, spec: Attribute, context: LintContext) {
-  return { name: spec.name, values: offered(spec, context.speakers), completion: marked(spec.feature ?? element.feature, spec.doc, context) };
+  return { name: spec.name, values: offered(spec), completion: marked(spec.feature ?? element.feature, spec.doc, context) };
 }
 
 /** The XML tooling closes every tag that is typed; a tag that is complete alone stays as typed. */

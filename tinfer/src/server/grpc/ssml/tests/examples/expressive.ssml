@@ -1,12 +1,12 @@
 <speak xml:lang="en-US">
-  <turn speaker="alice" xml:id="question">
-    <style name="curious" strength="0.6" prompt="Warm and interested">Hello!</style>
-    <pause min="300ms" max="500ms"/>
+  <turn voice="provider/alice" stability="0.4" xml:id="question">
+    <style name="curious" strength="0.6">Hello!</style>
+    <break time="300ms-500ms"/>
     <mark name="question"/>
     <lang xml:lang="pl-PL">Jak się masz?</lang>
-    <do kind="laugh"/>
+    <do name="laugh"/>
   </turn>
-  <turn speaker="bob">
-    <prosody duration="2s" tolerance="50ms">I'm doing well.</prosody>
+  <turn prompt="An older man, calm and slow">
+    <prosody duration="2s">I'm doing well.</prosody>
   </turn>
 </speak>

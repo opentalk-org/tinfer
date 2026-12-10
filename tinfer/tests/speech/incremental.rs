@@ -12,12 +12,12 @@ async fn incremental_chunks_split_markup_and_flushes_are_ordered_barriers() {
     assert!(ready.generation_id.starts_with("tinfer-"));
 
     call.chunk(&OPEN[..10]).await;
-    call.chunk(&format!("{}<voice na", &OPEN[10..])).await;
-    call.chunk("me=\"quiet\">Hel").await;
+    call.chunk(&format!("{}<turn vo", &OPEN[10..])).await;
+    call.chunk("ice=\"tinfer/quiet\">Hel").await;
     call.chunk("lo &am").await;
     call.chunk("p; welcome.").await;
     let flush = call.send(Input::Flush(Empty {})).await;
-    call.chunk(" How are you?</voice></speak>").await;
+    call.chunk(" How are you?</turn></speak>").await;
     call.send(Input::Finish(Empty {})).await;
 
     let events = call.events().await.unwrap();

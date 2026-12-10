@@ -129,12 +129,12 @@ export function TargetPanel() {
               <Avatar $hue={hue(candidate)}>{candidate[0]}</Avatar>
               <Truncate>{candidate}</Truncate>
               {markup && (
-                <Tooltip content="Insert <voice>" side="right">
+                <Tooltip content="Insert <turn>" side="right">
                   <button
                     aria-label={`Insert voice ${candidate}`}
                     onClick={(event) => {
                       event.stopPropagation();
-                      editor?.insert(`<voice name="${PROVIDER}${candidate}">$1</voice>`);
+                      editor?.insert(`<turn voice="${PROVIDER}${candidate}">$1</turn>`);
                     }}
                   >
                     <CornerDownLeft size={12} />

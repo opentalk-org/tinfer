@@ -30,13 +30,14 @@ third option that clients must allow; no feature uses it yet.
 
 | Feature | Protocol id | Kind | Engine handling | StyleTTS2 could render |
 | --- | --- | --- | --- | --- |
-| Voice | `ssml.voice` | control | split units at the change | |
+| Voice | `tts.turn` | control | split units at the change; only a saved voice | |
 | Language | `ssml.lang` | control | split units at the change | |
 | Language detection (`und`) | `ssml.lang.und` | control | — | no |
 | Substitution | `ssml.sub` | text | speak the alias in place of the text | |
 | Say-as | `ssml.say-as` | text | — (needs a normalizer) | espeak reads some |
+| Spelling | `tts.spell` | text | — (needs the letter names of each language) | no |
 | Normalization | `tts.normalize` | text | — (needs a normalizer) | espeak normalizes some |
-| Lexicon and lookup | `ssml.lexicon` | text | — | as phonemes |
+| Lexicon lookup | `ssml.lexicon` | text | — (needs stored lexicons) | as phonemes |
 | Phoneme | `ssml.phoneme` | control | — | IPA, bypassing espeak |
 | Rate | `ssml.prosody.rate` | control | — | **renders**: predicted durations divided by the rate; nested rates multiply |
 | Pitch | `ssml.prosody.pitch` | control | — (DSP would be emulated) | **renders**: predicted F0 times 2^(st/12); nested shifts add |
@@ -44,20 +45,16 @@ third option that clients must allow; no feature uses it yet.
 | Duration | `ssml.prosody.duration` | control | — (fitting would be emulated) | **renders**: the span as one unit, durations fitted to whole 25 ms frames |
 | Emphasis | `ssml.emphasis` | control | — | no |
 | Style | `tts.style` | control | no split: hand the model the styles open where a unit starts and each place inside it where one opens or closes; only a name the model lists, with an optional strength | no |
-| Voice stability | `ssml.voice.stability` | control | — | **renders**: as the style interpolation factor, as ElevenLabs `stability` does |
+| Voice stability | `tts.turn.stability` | control | — | **renders**: as the style interpolation factor, as ElevenLabs `stability` does |
 | Provider options | `tts.options` | control | — | no |
-| Native input | `tts.native` | control | — | no |
-| Break | `ssml.break` | event | split units, insert exact silence, at most 30 s | a duration slot |
-| Break strength | `ssml.break.strength` | event | split units, insert x-weak 100, weak 200, medium 400, strong 700, x-strong 1000 ms; `none` adds nothing; a bare break is strong; `time` wins | no |
-| Pause range | `tts.pause` | event | split units, insert the range midpoint; max at most 30 s | a duration slot |
+| Break | `ssml.break` | event | split units, insert silence of the time, of one length picked within a range, or of 700 ms without either; at most 30 s | a duration slot |
 | Mark | `ssml.mark` | event | split units, report the clock | from predicted durations |
-| Action | `tts.do` | event | hand the model the kind at its place inside the text it is tokenized with; only a kind the model lists | no |
-| Inserted audio | `ssml.audio` | event | — | |
+| Action | `tts.do` | event | hand the model the name at its place inside the text it is tokenized with; only a name the model lists | no |
 
 Protocol ids follow speech.v1 where it defines them (`ssml.prosody.duration`, `tts.style`,
-`tts.do`, `tts.pause`, …); the others use its element-based naming and are not yet in the
+`tts.do`, `tts.turn`, …); the others use its element-based naming and are not yet in the
 protocol: `ssml.lang.und`, `ssml.prosody.rate`, `ssml.prosody.pitch`, `ssml.prosody.volume`,
-`ssml.break.strength`, `ssml.voice.stability`.
+`tts.turn.stability`, `tts.spell`.
 
 Engine splitting is exact and needs no model timestamps: an event sits where the audio of the
 text before it ends. Its cost is prosody: the model sees the text before a break or mark as
@@ -73,14 +70,12 @@ every unit carries one value. Volume travels the same way as a gain the engine a
 
 A duration fits a whole span, so the engine holds the span's text until it closes and commits
 it as one chunk; the span fails if it needs more than one unit, and it may hold only text and
-substitutions, since anything else would split it. A tolerance the model cannot meet fails the
-span when it is tokenized.
+substitutions, since anything else would split it.
 
 Events still split units: no model renders a break or mark inline yet, because step outputs do
 not report event positions.
 
 ## Frontend-only rules
 
-Protocol structure stays in its frontend: SSML `speak`, `turn` (a voice change
-with a speaker), voice alias resolution, and the rule that `voice` inside `turn` needs
-explicit support.
+Protocol structure stays in its frontend: SSML `speak`, `turn` (a voice change at a block
+boundary) and the resolution of a turn's voice id.
