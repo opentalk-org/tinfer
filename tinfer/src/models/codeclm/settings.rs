@@ -24,6 +24,12 @@ pub(super) struct Params {
     pub seed: Option<u64>,
     /// Device memory for keys and values, shared by every stream and cached voice.
     pub cache_gb: f32,
+    /// The largest rank an adapter may have, a multiple of 16; zero for a model that takes no
+    /// adapters. Every
+    /// decode step keeps room for it, and a model that takes adapters prepares each step twice.
+    pub adapter_rank: usize,
+    /// Device memory for the adapters loaded at once.
+    pub adapter_gb: f32,
 }
 
 pub(super) fn parse_settings(settings: &Map<String, Value>) -> Result<Params> {
@@ -34,7 +40,10 @@ pub(super) fn parse_settings(settings: &Map<String, Value>) -> Result<Params> {
         && params.top_k >= 1
         && params.tag_guidance.is_finite()
         && params.tag_guidance.abs() <= 10.0
-        && params.cache_gb > 0.0;
+        && params.cache_gb > 0.0
+        && params.adapter_rank <= 1024
+        && params.adapter_rank % 16 == 0
+        && params.adapter_gb >= 0.0;
     if !valid {
         return Err(Error::Validation("codeclm settings out of range".into()));
     }

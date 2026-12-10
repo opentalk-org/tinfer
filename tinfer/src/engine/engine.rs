@@ -7,7 +7,7 @@ use crossbeam_channel::{Receiver, Sender, bounded};
 use super::caller::{Call, Tokenized};
 use crate::markup::Input;
 use crate::models::Model;
-use crate::{AudioChunk, Config, Error, ModelConfig, ModelInfo, Recording, Result, StreamParams};
+use crate::{AudioChunk, Config, Error, ModelConfig, ModelInfo, Result, StreamParams};
 
 pub(crate) enum Delivery {
     Chunk(AudioChunk),
@@ -157,13 +157,10 @@ impl Engine {
         request(&self.tx, |reply| Message::Voices(model.into(), reply))
     }
 
-    /// Makes a voice from a recording on every serving instance of the model.
-    pub fn add_voice(&self, model: &str, voice: &str, recording: &Recording) -> Result<()> {
-        request(&self.tx, |reply| Message::Serving(model.into(), reply))?.iter().try_for_each(|instance| instance.add_voice(voice, recording))
-    }
-
-    pub fn remove_voice(&self, model: &str, voice: &str) -> Result<()> {
-        request(&self.tx, |reply| Message::Serving(model.into(), reply))?.iter().try_for_each(|instance| instance.remove_voice(voice))
+    /// The serving instances of a model, for work on their voices and adapters, which is
+    /// done on the caller's thread so that it holds up no stream.
+    pub(super) fn serving(&self, model: &str) -> Result<Vec<Arc<dyn Model>>> {
+        request(&self.tx, |reply| Message::Serving(model.into(), reply))
     }
 
     /// The configured defaults, with a trace of the stream's own.

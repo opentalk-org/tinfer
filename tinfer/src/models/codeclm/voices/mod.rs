@@ -3,8 +3,15 @@
 
 use std::path::Path;
 
-use super::native::{CODEBOOKS, Network, PAGE, Pool, RowInput, forward};
-use super::voice::Voice;
+mod catalog;
+mod find;
+mod voice;
+
+pub(super) use catalog::preloads;
+pub(super) use find::Found;
+
+use super::native::{Adapters, CODEBOOKS, Network, PAGE, Pool, RowInput, forward};
+use voice::Voice;
 use crate::Result;
 use crate::gpu::Gpu;
 
@@ -67,9 +74,10 @@ impl Voices {
         true
     }
 
-    /// The cached voice `name`, running its prefix first when it is not cached and leaving
-    /// `spare` pages free; none when the pool has no room for it until takes finish.
-    pub fn get(&mut self, gpu: &mut Gpu, network: &Network, pool: &mut Pool, name: &str, path: &Path, spare: usize) -> Result<Option<usize>> {
+    /// The cached voice `name`, running its prefix first when it is not cached, with the
+    /// adapter it belongs to, and leaving `spare` pages free; none when the pool has no room
+    /// for it until takes finish.
+    pub fn get(&mut self, gpu: &mut Gpu, network: &Network, pool: &mut Pool, adapter: Option<(&Adapters, usize)>, name: &str, path: &Path, spare: usize) -> Result<Option<usize>> {
         self.clock += 1;
         if let Some(index) = self.cached.iter().position(|voice| voice.as_ref().is_some_and(|voice| voice.name == name)) {
             self.cached[index].as_mut().expect("found above").used = self.clock;
@@ -94,7 +102,8 @@ impl Voices {
             .map(|(position, (token, codes))| RowInput { token, codes, prefix_table: trash, prefix_length: 0, own_table: table, position: position as i32 })
             .collect::<Vec<_>>();
         for rows in rows.chunks(VOICE_ROWS) {
-            forward(gpu, network, pool, rows, 0, false)?;
+            let adapters = adapter.map(|(adapters, adapter)| (adapters, vec![adapter as i32; rows.len()]));
+            forward(gpu, network, pool, rows, 0, false, adapters.as_ref().map(|(adapters, of_rows)| (*adapters, of_rows.as_slice())))?;
         }
         self.cached[index] = Some(Cached { name: name.to_owned(), pages, length: voice.length(), users: 0, used: self.clock });
         Ok(Some(index))

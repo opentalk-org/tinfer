@@ -64,6 +64,11 @@ impl Weights {
         Ok(Self { _buffer: buffer, tensors })
     }
 
+    /// Device memory the weights take.
+    pub fn bytes(&self) -> usize {
+        self._buffer.bytes
+    }
+
     fn entry(&self, name: &str, dtype: DType, dimensions: usize) -> Result<&(Tensor, Vec<usize>)> {
         let entry = self.tensors.get(name).ok_or_else(|| invalid(format!("{name} is missing")))?;
         if entry.0.dtype != dtype || entry.1.len() != dimensions {

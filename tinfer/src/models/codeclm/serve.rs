@@ -11,7 +11,7 @@ use std::time::Instant;
 use super::admit::FILL_ROWS;
 use super::carry::Carry;
 use super::lanes::{FIRST, Item, LATER, Lane};
-use super::native::{Network, POINTER, PointerHead, Pool, ROW_STEP, RowInput, Slot, State, Steps, forward};
+use super::native::{Adapters, FillRow, Network, POINTER, PointerHead, Pool, ROW_STEP, RowInput, Slot, State, Steps, forward, positions};
 use super::shared::{Chunk, Request, Shared, Stage};
 use super::take::{MAX_ROWS, Take};
 use super::tokens::Frame;
@@ -47,11 +47,12 @@ pub(super) struct Serve {
     pub(super) state: State,
     pub(super) steps: Steps,
     pub(super) voices: Voices,
+    pub(super) adapters: Adapters,
     pub(super) waiting: VecDeque<Request>,
     /// Longer texts for takes that rest, waiting for pages.
     pub(super) extensions: VecDeque<Request>,
-    /// Voices to run into the cache before the next requests.
-    pub(super) preloads: VecDeque<(String, PathBuf)>,
+    /// Voices to run into the cache before the next requests, each with its adapter.
+    pub(super) preloads: VecDeque<(String, PathBuf, Option<(String, PathBuf)>)>,
     pub(super) takes: Vec<Take>,
     pub(super) free_slots: BTreeSet<usize>,
     /// The last unit each stream finished, for its next one to continue.
@@ -76,27 +77,32 @@ pub(super) struct Serve {
 }
 
 impl Serve {
-    /// A loop for `slots` slots on `context`, its arenas sized for the largest pass.
-    pub fn new(context: Context, network: Network, head: Option<PointerHead>, frame: Frame, slots: usize, cache_bytes: usize, shared: Arc<Shared>) -> Result<Self> {
+    /// A loop for `slots` slots on `context`, its arenas sized for the largest pass, with
+    /// adapters of at most `adapter_rank` in `adapter_bytes` of device memory.
+    pub fn new(context: Context, network: Network, head: Option<PointerHead>, frame: Frame, slots: usize, cache_bytes: usize, (adapter_rank, adapter_bytes): (usize, usize), shared: Arc<Shared>) -> Result<Self> {
         let slots = slots.next_multiple_of(ROW_STEP);
         let pool = Pool::new(context, Pool::pages_in(cache_bytes), slots + VOICE_TABLES + 1)?;
         let state = State::new(context, slots, MAX_ROWS, FILL_ROWS)?;
         let mut lm = Gpu::urgent(context)?;
         let trash = pool.trash() as i32;
         let voice = RowInput { token: 0, codes: [0; 8], prefix_table: trash, prefix_length: 0, own_table: trash, position: 0 };
+        let adapters = Adapters::new(context, adapter_rank, adapter_bytes)?;
         lm.reserve_for(|gpu| {
-            state.pass(gpu, &network, head.as_ref(), &pool, slots, FILL_ROWS)?;
-            forward(gpu, &network, &pool, &[voice; VOICE_ROWS], 0, false).map(drop)
+            // The most positions a step lists is the most memory it takes.
+            let widest = adapters.enabled().then(|| (adapters.adapting(0, 0), positions(slots + FILL_ROWS)));
+            state.pass(gpu, &network, head.as_ref(), &pool, slots, FILL_ROWS, widest)?;
+            forward(gpu, &network, &pool, &[voice; VOICE_ROWS], 0, false, adapters.enabled().then_some((&adapters, [0; VOICE_ROWS].as_slice()))).map(drop)
         })?;
         pool.clear(&mut lm)?;
         state.clear(&mut lm)?;
         lm.synchronize()?;
-        let steps = Steps::capture(&mut lm, &state, &network, head.as_ref(), &pool, slots)?;
+        let steps = Steps::capture(&mut lm, &state, &network, head.as_ref(), &pool, &adapters, slots)?;
         Ok(Self {
             first: Lane::new(context, &network, &state, true, FIRST)?,
             later: Lane::new(context, &network, &state, false, LATER)?,
             snapshots: [Pinned::new(context, slots)?, Pinned::new(context, slots)?],
             voices: Voices::new(slots),
+            adapters,
             free_slots: (0..slots).collect(),
             carried: HashMap::new(),
             frame,
@@ -144,6 +150,20 @@ impl Serve {
         }
     }
 
+    /// The adapter of each row of a step, negative for none: the slots' rows, then the text
+    /// rows, each of which fills in a slot's prompt.
+    fn row_adapters(&self, slots: usize, fill: &[FillRow]) -> Vec<i32> {
+        let mut of_slot = vec![-1; self.state.capacity];
+        for take in &self.takes {
+            for track in &take.tracks {
+                of_slot[track.slot] = take.adapter.map_or(-1, |adapter| adapter as i32);
+            }
+        }
+        // A row that pads the step fills in the trash table, which is no slot's.
+        let of_row = |row: &FillRow| if (row.own_table as usize) < of_slot.len() { of_slot[row.own_table as usize] } else { -1 };
+        of_slot[..slots].iter().copied().chain(fill.iter().map(of_row)).collect()
+    }
+
     /// One turn; false when it found nothing to do.
     fn turn(&mut self) -> Result<bool> {
         let started = Instant::now();
@@ -152,6 +172,7 @@ impl Serve {
         let last_slot = self.takes.iter().flat_map(|take| &take.tracks).map(|track| track.slot + 1).max();
         let slots = last_slot.map_or(0, |last| last.next_multiple_of(ROW_STEP));
         let (rows, keys, going_live) = self.fill(slots);
+        let adapters = self.row_adapters(slots, &rows);
         self.grow()?;
         let generating = self.takes.iter().any(|take| take.ready.is_some() && !take.sealed && !take.cancelled && !take.resting);
         let mut queued = None;
@@ -170,7 +191,7 @@ impl Serve {
                     };
                     pointed.push(spare);
                 }
-                self.steps.run(&mut self.lm, &self.state, slots, fill, pointed.last_mut())?;
+                self.steps.run(&mut self.lm, &self.state, slots, fill, &adapters[..slots + fill.len()], pointed.last_mut())?;
             }
             for index in going_live {
                 let take = &mut self.takes[index];

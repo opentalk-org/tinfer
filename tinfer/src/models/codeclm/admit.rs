@@ -5,8 +5,9 @@ use super::align::Pointer;
 use super::carry::Carry;
 use super::native::{CODEBOOKS, FILL_BUCKETS, FillRow, PAGE, Slot, W8_TILE};
 use super::serve::{CHECK, Serve};
-use super::shared::{Command, Request};
+use super::shared::{Chunk, Command, Request, Stage};
 use super::take::{Heard, Take, Track, row_limit};
+use super::voices::Found;
 use crate::Result;
 
 /// Text rows one step takes along at most.
@@ -32,8 +33,9 @@ impl Serve {
                     self.extensions.retain(|request| request.stream != stream);
                     self.takes.iter_mut().filter(|take| take.stream == stream).for_each(|take| take.cancelled = true);
                 }
-                Command::Voice(name, path) => self.preloads.push_back((name, path)),
+                Command::Voice(name, path, adapter) => self.preloads.push_back((name, path, adapter)),
                 Command::Forget(name) => self.voices.forget(&name),
+                Command::ForgetAdapter(name) => self.adapters.forget(&name),
             }
         }
     }
@@ -42,10 +44,7 @@ impl Serve {
     /// and one to spare for every track running. A request that continues its stream's unit
     /// before it waits for that one's audio and lets others pass.
     pub(super) fn admit(&mut self) -> Result<()> {
-        // A voice the pool has no room for now is run when a stream first asks for it.
-        while let Some((name, path)) = self.preloads.pop_front() {
-            self.voices.get(&mut self.lm, &self.network, &mut self.pool, &name, &path, 0)?;
-        }
+        self.preload()?;
         while let Some(request) = self.extensions.pop_front() {
             if !self.extend(&request)? {
                 self.extensions.push_front(request);
@@ -62,7 +61,15 @@ impl Serve {
                 break;
             }
             let room = needed + running;
-            let Some(voice) = self.voices.get(&mut self.lm, &self.network, &mut self.pool, &request.voice, &request.voice_path, room)? else { break };
+            let (voice, adapter) = match self.find(position, room)? {
+                Found::Ready(voice, adapter) => (voice, adapter),
+                Found::Full => break,
+                Found::Gone => {
+                    let request = self.waiting.remove(position).expect("found above");
+                    self.shared.deliver(request.stream, Chunk { unit: request.unit, audio: Vec::new(), alignment: None, stage: Stage::Ended });
+                    continue;
+                }
+            };
             // Held from here, so making room cannot evict it.
             self.voices.hold(voice);
             while self.pool.free_pages() < room && self.voices.evict(&mut self.pool) {}
@@ -70,13 +77,16 @@ impl Serve {
                 self.voices.release(voice);
                 break;
             }
+            if let Some(adapter) = adapter {
+                self.adapters.hold(adapter);
+            }
             let request = self.waiting.remove(position).expect("found above");
-            self.start(request, voice)?;
+            self.start(request, voice, adapter)?;
         }
         Ok(())
     }
 
-    fn start(&mut self, request: Request, voice: usize) -> Result<()> {
+    fn start(&mut self, request: Request, voice: usize, adapter: Option<usize>) -> Result<()> {
         let carry = self.carried.remove(&request.stream).filter(|carry| carry.continued_by(&request));
         let codes = carry.as_ref().map(Carry::codes).transpose()?.unwrap_or_default();
         let carried = carry.as_ref().map(|carry| carry.ids.as_slice());
@@ -120,6 +130,7 @@ impl Serve {
             carry: request.params.carry,
             delivery: (request.voice, request.closes),
             alignment: request.alignment,
+            adapter,
             words: request.words.iter().map(|(_, last)| *last).collect(),
             pointer: request.timed.then(|| Pointer::new(carry.as_ref().map_or(&[], |carry| &carry.words), carry.as_ref().map_or(0, |carry| carry.said), request.words, shift)),
             schedule: request.schedule.into(),
@@ -244,6 +255,9 @@ impl Serve {
             previous.keys.iter_mut().filter(|(index, _, _)| *index > position).for_each(|(index, _, _)| *index -= 1);
         }
         self.voices.release(take.voice);
+        if let Some(adapter) = take.adapter {
+            self.adapters.release(adapter);
+        }
         for track in take.tracks {
             self.pool.list(&mut self.lm, track.slot, &[])?;
             self.state.write(&mut self.lm, track.slot, Slot::default())?;

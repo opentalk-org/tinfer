@@ -54,14 +54,40 @@ impl AsyncEngine {
         self.call(move |engine| engine.get_voice_ids(&model)).await
     }
 
+    /// Makes a voice from a recording on every serving instance of the model.
     pub async fn add_voice(&self, model: &str, voice: &str, recording: Recording) -> Result<()> {
         let (model, voice) = (model.to_owned(), voice.to_owned());
-        self.call(move |engine| engine.add_voice(&model, &voice, &recording)).await
+        self.call(move |engine| engine.serving(&model)?.iter().try_for_each(|instance| instance.add_voice(&voice, &recording))).await
     }
 
     pub async fn remove_voice(&self, model: &str, voice: &str) -> Result<()> {
         let (model, voice) = (model.to_owned(), voice.to_owned());
-        self.call(move |engine| engine.remove_voice(&model, &voice)).await
+        self.call(move |engine| engine.serving(&model)?.iter().try_for_each(|instance| instance.remove_voice(&voice))).await
+    }
+
+    /// The model's adapters, each with its voices.
+    pub async fn adapters(&self, model: &str) -> Result<Vec<(String, Vec<String>)>> {
+        let model = model.to_owned();
+        // Every serving instance reads the one folder, and a model that is found has one.
+        self.call(move |engine| Ok(engine.serving(&model)?[0].adapters())).await
+    }
+
+    /// Takes an adapter from its file as it was uploaded.
+    pub async fn add_adapter(&self, model: &str, adapter: &str, weights: Vec<u8>) -> Result<()> {
+        let (model, adapter) = (model.to_owned(), adapter.to_owned());
+        self.call(move |engine| engine.serving(&model)?.iter().try_for_each(|instance| instance.add_adapter(&adapter, &weights))).await
+    }
+
+    /// Removes an adapter with its voices.
+    pub async fn remove_adapter(&self, model: &str, adapter: &str) -> Result<()> {
+        let (model, adapter) = (model.to_owned(), adapter.to_owned());
+        self.call(move |engine| engine.serving(&model)?.iter().try_for_each(|instance| instance.remove_adapter(&adapter))).await
+    }
+
+    /// Makes a voice that speaks with an adapter from a recording.
+    pub async fn add_adapter_voice(&self, model: &str, adapter: &str, voice: &str, recording: Recording) -> Result<()> {
+        let (model, adapter, voice) = (model.to_owned(), adapter.to_owned(), voice.to_owned());
+        self.call(move |engine| engine.serving(&model)?.iter().try_for_each(|instance| instance.add_adapter_voice(&adapter, &voice, &recording))).await
     }
 
     pub fn stream_params(&self) -> StreamParams {

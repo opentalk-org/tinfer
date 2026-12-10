@@ -20,6 +20,8 @@ through `StreamParams.model`. Missing and unknown fields are rejected.
 | `carry` | Whether a sentence continues from the text and audio of the sentence before it in its stream |
 | `seed` | Fixed seed or null for a new one per stream. A seed fixes the codes; where chunks meet, samples can differ slightly between runs |
 | `cache_gb` | Device memory for attention keys and values, shared by all streams and cached voices |
+| `adapter_rank` | The largest rank an adapter may have, a multiple of 16; 0 for a model that takes no adapters |
+| `adapter_gb` | Device memory for the adapters loaded at once |
 
 ```yaml
 models:
@@ -29,7 +31,7 @@ models:
     device: cuda:0
     max_batch: 32
     max_streams: 256
-    settings: {temperature: 0.8, top_k: 50, tag_guidance: 1.0, carry: true, seed: null, cache_gb: 6.0}
+    settings: {temperature: 0.8, top_k: 50, tag_guidance: 1.0, carry: true, seed: null, cache_gb: 6.0, adapter_rank: 0, adapter_gb: 0.0}
 ```
 
 `max_batch` is how many sentences generate at once; further ones wait their turn. A
@@ -108,6 +110,22 @@ device, so requests with the voice start from the end of the reference. The 16 m
 recently used voices stay cached; one that lost its place is computed again on its next
 request.
 
+## Adapters
+
+An adapter adds a low-rank product to each of the four matrices of every layer, for the
+streams whose voice belongs to it. It is stored like the weights themselves, as 8-bit
+integers with a scale per output, and takes about 1.8 MB of device memory for each unit of
+rank. Streams of one adapter read one copy of it, so what an adapter costs a step depends on
+how many different adapters the step's streams have, not on how many streams there are.
+
+With `adapter_rank` above 0 the model keeps room for adapters of up to that rank in every
+step and prepares each step twice, with and without adapters, which doubles the time it
+takes to load. A step none of whose streams has an adapter runs as it does without them.
+Adapters are loaded when a voice of theirs is first cached, up to `adapter_gb`; the one
+unused longest makes room for the next.
+
+A voice of an adapter is cached with the adapter applied, like any voice.
+
 ## Export
 
 ```bash
@@ -121,3 +139,11 @@ tinfer-codeclm-import-voice reference_codes.npy --text "What the reference says.
 
 `reference_codes.npy` holds the reference's codes under the delay pattern, `[rows, 8]`.
 Without `--alignment-head` the model reports no word timings.
+
+```bash
+tinfer-codeclm-adapter adapter.pt -o artifacts/models/narrator/adapters/warm/adapter.safetensors
+```
+
+`adapter.pt` maps `"{layer}.{matrix}"` to a pair `(A, B)` for each layer and each of `qkv`,
+`o`, `gu` and `down`, the matrices as the export stacks them, with `A` `[rank, in]` and `B`
+`[out, rank]`, and `"scale"` to the factor of `B @ A` the adapter adds.

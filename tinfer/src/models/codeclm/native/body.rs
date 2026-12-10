@@ -7,6 +7,8 @@ use crate::Result;
 use crate::gpu::ops::axpby;
 use crate::gpu::{DType, Gpu, Tensor};
 
+use super::adapt::{Adapted, Adapting, MATRICES, adapt, group, listed};
+use super::adapters::Adapters;
 use super::ops::{Rotation, RowIndex, Text, W8_SHARES, attend, embed, fold, gate, linear, norm, project, quantized, quantized_parts};
 use super::{CODEBOOK_SIZE, CODEBOOKS, HEAD_DIM, HIDDEN, Network, Pool, QUERY_HEADS};
 
@@ -50,8 +52,9 @@ pub struct Rows<'a> {
 }
 
 /// Embeds the rows and runs them through every layer: the fp32 hidden state before the final
-/// norm, and the one after the middle layer.
-pub fn layers(gpu: &mut Gpu, network: &Network, pool: &Pool, rows: &Rows) -> Result<(Tensor, Tensor)> {
+/// norm, and the one after the middle layer. With `adapting`, the rows it lists get what
+/// their adapters add to each matrix.
+pub fn layers(gpu: &mut Gpu, network: &Network, pool: &Pool, rows: &Rows, adapting: Option<(Adapting, usize)>) -> Result<(Tensor, Tensor)> {
     let (index, count) = (rows.index, rows.index.rows as usize);
     assert_eq!(count % ROW_STEP, 0, "rows of a pass come in steps of {ROW_STEP}");
     let hidden = gpu.alloc(DType::F32, 1, count, HIDDEN, 0);
@@ -65,19 +68,27 @@ pub fn layers(gpu: &mut Gpu, network: &Network, pool: &Pool, rows: &Rows) -> Res
     let kept = gpu.alloc(DType::F32, 1, count, HIDDEN, 0);
     // What a product adds to the hidden state arrives as parts, which the next norm adds.
     let parts = gpu.alloc(DType::F32, 1, W8_SHARES * count, HIDDEN, 0);
+    // An adapter adds to the first part, after the matrix wrote it.
+    let first = Tensor { rows: count, ..parts };
+    let adapted = adapting.map(|(adapting, positions)| Adapted::new(gpu, adapting, positions, HIDDEN.max(attended.cols).max(gated.cols)));
+    let adapted = adapted.as_ref();
     let mut owed = false;
     for (number, layer) in network.layers.iter().enumerate() {
         let cache = pool.layer(number);
         norm(gpu, &hidden, &layer.input_scale, &normed, owed.then_some(&parts))?;
         quantized(gpu, &layer.projection, &normed, &projection)?;
+        adapt(gpu, adapted, number * MATRICES, &normed, &projection)?;
         let rotation = Rotation { query_scale: &layer.query_scale, key_scale: &layer.key_scale, frequencies: network.frequencies.ptr };
         project(gpu, &projection, &queries, index, cache, rotation)?;
         attend(gpu, &queries, index, cache, &attended)?;
         quantized_parts(gpu, &layer.output, &attended, &parts)?;
+        adapt(gpu, adapted, number * MATRICES + 1, &attended, &first)?;
         norm(gpu, &hidden, &layer.mlp_scale, &normed, Some(&parts))?;
         quantized(gpu, &layer.wide, &normed, &wide)?;
+        adapt(gpu, adapted, number * MATRICES + 2, &normed, &wide)?;
         gate(gpu, &wide, &gated)?;
         quantized_parts(gpu, &layer.down, &gated, &parts)?;
+        adapt(gpu, adapted, number * MATRICES + 3, &gated, &first)?;
         owed = number + 1 != MIDDLE;
         if number + 1 == MIDDLE {
             fold(gpu, &hidden, &parts)?;
@@ -99,8 +110,9 @@ pub fn logits(gpu: &mut Gpu, network: &Network, hidden: &Tensor) -> Result<Tenso
 
 /// Runs `rows`, given by the host, through every layer and reads back the first `read` rows'
 /// logits, and every row's middle hidden state when `middle`. Rows are independent of their
-/// order, so the rows to read go first.
-pub fn forward(gpu: &mut Gpu, network: &Network, pool: &Pool, rows: &[RowInput], read: usize, middle: bool) -> Result<Outputs> {
+/// order, so the rows to read go first. With `adapters`, each row runs with the adapter
+/// named for it, negative for none.
+pub fn forward(gpu: &mut Gpu, network: &Network, pool: &Pool, rows: &[RowInput], read: usize, middle: bool, adapters: Option<(&Adapters, &[i32])>) -> Result<Outputs> {
     let mark = gpu.mark();
     let count = rows.len().next_multiple_of(ROW_STEP);
     let trash = pool.trash() as i32;
@@ -117,7 +129,16 @@ pub fn forward(gpu: &mut Gpu, network: &Network, pool: &Pool, rows: &[RowInput],
         rotary: index_tensor(gpu, column(|row| row.prefix_length + row.position), 1)?.ptr,
         rows: count as i32,
     };
-    let (hidden, kept) = layers(gpu, network, pool, &Rows { tokens: &tokens, codes: &codes, index })?;
+    let adapting = match adapters {
+        Some((adapters, of_rows)) => {
+            assert_eq!(of_rows.len(), rows.len(), "an adapter or none for every row");
+            let (order, slots) = group(&of_rows.iter().copied().chain(std::iter::repeat_n(-1, count - rows.len())).collect::<Vec<_>>());
+            let positions = listed(&order, count);
+            Some((adapters.adapting(index_tensor(gpu, order, 1)?.ptr, index_tensor(gpu, slots, 1)?.ptr), positions))
+        }
+        None => None,
+    };
+    let (hidden, kept) = layers(gpu, network, pool, &Rows { tokens: &tokens, codes: &codes, index }, adapting)?;
     let logits = logits(gpu, network, &hidden)?;
     // A planning pass only measures the arena; there is nothing to read back.
     let mut outputs = Outputs { logits: Vec::new(), middle: Vec::new() };

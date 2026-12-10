@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use super::voices::Recording;
 use crate::text::Boundary;
-use crate::{Alignment, AlignmentType, ModelInfo, Result};
+use crate::{Alignment, AlignmentType, Error, ModelInfo, Result};
 
 /// How the engine hands committed text to a model.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -153,6 +153,25 @@ pub trait Model: Send + Sync {
     fn add_voice(&self, name: &str, recording: &Recording) -> Result<()>;
     /// Stops serving a voice and deletes it; streams that already use it finish with it.
     fn remove_voice(&self, name: &str) -> Result<()>;
+    /// The model's adapters, each with its voices. An adapter is weights of the model's own
+    /// kind that change how it speaks; a stream gets one by naming one of its voices, which
+    /// `voices` lists with the others. Few models take adapters, so one that takes none says
+    /// nothing here.
+    fn adapters(&self) -> Vec<(String, Vec<String>)> {
+        Vec::new()
+    }
+    /// Takes an adapter from its file as it was uploaded; it has no voices yet.
+    fn add_adapter(&self, _name: &str, _weights: &[u8]) -> Result<()> {
+        Err(Error::Validation("the model takes no adapters".into()))
+    }
+    /// Stops serving an adapter and deletes it with its voices.
+    fn remove_adapter(&self, _name: &str) -> Result<()> {
+        Err(Error::Validation("the model takes no adapters".into()))
+    }
+    /// `add_voice` for a voice that speaks with the adapter `adapter`.
+    fn add_adapter_voice(&self, _adapter: &str, _name: &str, _recording: &Recording) -> Result<()> {
+        Err(Error::Validation("the model takes no adapters".into()))
+    }
     fn sample_rate(&self) -> u32;
     fn text_input(&self) -> TextInput;
     /// The settings that hold for the whole model, as the memory it reserves when it loads:

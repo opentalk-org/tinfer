@@ -55,6 +55,19 @@ class Body:
                          kn=attention + "k_norm.weight", gate=prefix + "mlp.gate_proj.weight", up=prefix + "mlp.up_proj.weight", down=prefix + "mlp.down_proj.weight")
             self.layers.append({key: get(name) for key, name in names.items()})
 
+    def adapt(self, state: dict) -> None:
+        """Adds a low-rank adapter, as `tinfer-codeclm-adapter` takes it, to the matrices: its
+        `qkv` and `gu` are those of the export, the layer's projections stacked."""
+        for index, layer in enumerate(self.layers):
+            added = {}
+            for matrix in ("qkv", "o", "gu", "down"):
+                down, up = state[f"{index}.{matrix}"]
+                added[matrix] = (up.to(DEVICE).float() @ down.to(DEVICE).float()) * float(state["scale"])
+            parts = dict(zip("qkv", added["qkv"].split([layer["q"].shape[0], layer["k"].shape[0], layer["v"].shape[0]])))
+            parts.update(o=added["o"], down=added["down"], **dict(zip(("gate", "up"), added["gu"].chunk(2))))
+            for name, part in parts.items():
+                layer[name] = layer[name] + part
+
     def embed_text(self, tokens: list[int]) -> torch.Tensor:
         return self.text[torch.tensor(tokens)].to(DEVICE).float()
 
@@ -138,6 +151,7 @@ def main() -> None:
     parser.add_argument("--voice-text", required=True, help="what the voice's reference audio says")
     parser.add_argument("--text", required=True)
     parser.add_argument("--steps", type=int, default=40)
+    parser.add_argument("--adapter", type=Path, help="a trained adapter (.pt) the reference runs with")
     parser.add_argument("-o", "--output", type=Path, required=True)
     arguments = parser.parse_args()
     tokenizer = Tokenizer.from_file(str(arguments.checkpoint / "tokenizer.json"))
@@ -147,6 +161,8 @@ def main() -> None:
     voice = torch.from_numpy(np.load(arguments.voice_codes).astype(np.int64))
     with safe_open(str(arguments.checkpoint / "model.safetensors"), framework="pt") as source:
         body = Body(source)
+        if arguments.adapter:
+            body.adapt(torch.load(str(arguments.adapter), map_location="cpu"))
         codec = {name.removeprefix(CODEC): source.get_tensor(name) for name in source.keys() if name.startswith(CODEC) and name.removeprefix(CODEC).startswith(CODEC_PARTS)}
     prompt = torch.cat([body.embed_text(prefix), body.embed_codes(voice), body.embed_text(request)])
     dump = greedy_rows(body, prompt, arguments.steps)

@@ -102,6 +102,8 @@ pub(super) struct Take {
     /// with to continue from this one.
     pub delivery: (String, Vec<String>),
     pub alignment: AlignmentType,
+    /// The adapter its rows run with, held while it runs.
+    pub adapter: Option<usize>,
     /// The last token of each of the text's words, for the word pointer of the unit that
     /// continues from this one.
     pub words: Vec<usize>,
@@ -216,6 +218,7 @@ mod tests {
             carry: false,
             delivery: (String::new(), Vec::new()),
             alignment: AlignmentType::None,
+            adapter: None,
             words: Vec::new(),
             pointer: None,
             schedule: VecDeque::new(),

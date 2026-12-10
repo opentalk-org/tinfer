@@ -1,6 +1,8 @@
 //! The codec language model on the native CUDA runtime: a transformer over rows of delayed
 //! codec codes, with its keys and values in a paged pool, and the codec's decoder.
 
+mod adapt;
+mod adapters;
 mod body;
 mod cache;
 mod codec;
@@ -9,6 +11,8 @@ mod pointer;
 mod state;
 mod steps;
 
+#[cfg(test)]
+mod adapt_tests;
 #[cfg(test)]
 mod state_tests;
 #[cfg(test)]
@@ -19,6 +23,8 @@ use std::path::Path;
 use crate::Result;
 use crate::gpu::{Context, Tensor, Weights};
 
+pub use adapt::{MATRICES, positions};
+pub use adapters::{Adapters, check};
 pub use body::{ROW_STEP, RowInput, forward};
 pub use cache::{PAGE, Pool, TABLE_PAGES};
 pub use codec::{Codec, HOP};
@@ -80,6 +86,12 @@ pub struct Network {
 }
 
 impl Network {
+    /// The inputs and outputs of a layer's four matrices, in the order an adapter adds to them.
+    pub fn shapes(&self) -> [(usize, usize); MATRICES] {
+        let layer = &self.layers[0];
+        [&layer.projection, &layer.output, &layer.wide, &layer.down].map(|matrix| (matrix.weight.rows, matrix.weight.cols))
+    }
+
     pub fn load(context: Context, path: &Path) -> Result<Self> {
         let weights = Weights::load(context, path)?;
         let layers = (0..LAYERS)

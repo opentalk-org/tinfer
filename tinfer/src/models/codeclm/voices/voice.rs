@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::Path;
 
-use super::native::{CODEBOOK_SIZE, CODEBOOKS};
+use crate::models::codeclm::native::{CODEBOOK_SIZE, CODEBOOKS};
 use crate::models::tinf::{integers, tensors};
 use crate::{Error, Result};
 

@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use super::base::{Model, Progress, Recording, SessionSpec, StepInput, StepOutput, TextInput, Token, TokenizeInput, VoiceFiles};
+use super::base::{AdapterFiles, Model, Progress, Recording, SessionSpec, StepInput, StepOutput, TextInput, Token, TokenizeInput, VoiceFiles};
 use crate::gpu::Context;
 use crate::markup::Feature;
 use crate::{AlignmentType, Device, Error, ModelConfig, ModelInfo, Result};
@@ -33,17 +33,15 @@ mod shared;
 mod tags;
 mod take;
 mod tokens;
-mod voice;
 mod voices;
 
 use flow::{Flow, Next};
 use manifest::Manifest;
-use native::{Network, PointerHead};
+use native::{MATRICES, Network, PointerHead};
 use serve::Serve;
 use settings::{Params, parse_settings};
 use shared::{Command, Shared};
 use tokens::Vocabulary;
-use voice::Voice;
 
 /// Text tokens one unit holds, beside the two that frame it.
 const MAX_UNIT_TOKENS: usize = 598;
@@ -63,6 +61,11 @@ struct Session {
 struct CodecLm {
     info: ModelInfo,
     voices: VoiceFiles,
+    adapters: AdapterFiles,
+    /// The inputs and outputs of the matrices an adapter adds to, and the largest rank one
+    /// may have: what an uploaded adapter is checked against.
+    shapes: [(usize, usize); MATRICES],
+    adapter_rank: usize,
     voice_tool: Vec<String>,
     manifest: Manifest,
     vocabulary: Vocabulary,
@@ -90,14 +93,17 @@ pub fn load(config: &ModelConfig) -> Result<Arc<dyn Model>> {
     let vocabulary = Vocabulary::load(&config.path.join("tokenizer.json"))?;
     let context = Context::primary(device)?;
     let network = Network::load(context, &config.path.join("native/weights.safetensors"))?;
+    let shapes = network.shapes();
     let head = PointerHead::load(context, &config.path.join("native/alignment.safetensors"))?;
     let timed = head.is_some();
     let shared = Arc::new(Shared::default());
     // A unit holds two slots when its tags are guided.
-    let serve = Serve::new(context, network, head, vocabulary.frame()?, 2 * config.max_batch, (f64::from(params.cache_gb) * 1e9) as usize, shared.clone())?;
+    let adapters = (params.adapter_rank, (f64::from(params.adapter_gb) * 1e9) as usize);
+    let serve = Serve::new(context, network, head, vocabulary.frame()?, 2 * config.max_batch, (f64::from(params.cache_gb) * 1e9) as usize, adapters, shared.clone())?;
     let serve = std::thread::Builder::new().name("codeclm-serve".into()).spawn(move || serve.run()).map_err(|error| Error::Inference(error.to_string()))?;
     let voices = VoiceFiles::scan(&config.path.join("voices"))?;
-    shared.send(voices.all().into_iter().map(|(name, path)| Command::Voice(name, path)).collect());
+    let adapters = AdapterFiles::scan(&config.path.join("adapters"))?;
+    shared.send(voices::preloads(&voices, &adapters, &shapes, params.adapter_rank)?);
     Ok(Arc::new(CodecLm {
         info: ModelInfo {
             model_id: config.id.clone(),
@@ -109,6 +115,9 @@ pub fn load(config: &ModelConfig) -> Result<Arc<dyn Model>> {
             actions: vocabulary.actions.keys().cloned().collect(),
         },
         voices,
+        adapters,
+        shapes,
+        adapter_rank: params.adapter_rank,
         voice_tool: config.voice_tool.clone(),
         manifest,
         vocabulary,
@@ -150,7 +159,7 @@ impl Model for CodecLm {
     }
 
     fn voices(&self) -> Vec<String> {
-        self.voices.names()
+        self.voice_names()
     }
 
     fn health(&self) -> Result<()> {
@@ -158,20 +167,27 @@ impl Model for CodecLm {
     }
 
     fn add_voice(&self, name: &str, recording: &Recording) -> Result<()> {
-        let path = self.voices.make(name, &self.voice_tool, recording)?;
-        if let Err(error) = Voice::read(&path) {
-            std::fs::remove_file(&path).map_err(|error| Error::Inference(error.to_string()))?;
-            return Err(error);
-        }
-        self.shared.send(vec![Command::Voice(name.to_owned(), path.clone())]);
-        self.voices.list(name, path);
-        Ok(())
+        self.put_voice(None, name, recording)
     }
 
     fn remove_voice(&self, name: &str) -> Result<()> {
-        self.voices.remove(name)?;
-        self.shared.send(vec![Command::Forget(name.to_owned())]);
-        Ok(())
+        self.drop_voice(name)
+    }
+
+    fn adapters(&self) -> Vec<(String, Vec<String>)> {
+        self.adapters.all()
+    }
+
+    fn add_adapter(&self, name: &str, weights: &[u8]) -> Result<()> {
+        self.put_adapter(name, weights)
+    }
+
+    fn remove_adapter(&self, name: &str) -> Result<()> {
+        self.drop_adapter(name)
+    }
+
+    fn add_adapter_voice(&self, adapter: &str, name: &str, recording: &Recording) -> Result<()> {
+        self.put_voice(Some(adapter), name, recording)
     }
 
     fn sample_rate(&self) -> u32 {
@@ -183,7 +199,7 @@ impl Model for CodecLm {
     }
 
     fn fixed_settings(&self) -> &'static [&'static str] {
-        &["cache_gb"]
+        &["cache_gb", "adapter_rank", "adapter_gb"]
     }
 
     fn open(&self, stream: u64, spec: &SessionSpec) -> Result<()> {

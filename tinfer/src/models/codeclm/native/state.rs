@@ -7,6 +7,7 @@ use crate::Result;
 use crate::gpu::ops::blocks;
 use crate::gpu::{Buffer, Context, DType, Gpu, Pinned, Tensor};
 
+use super::adapt::Adapting;
 use super::body::{ROW_STEP, Rows, layers, logits};
 use super::ops::RowIndex;
 use super::{CODEBOOKS, HIDDEN, Network, PAGE, PointerHead, Pool, TABLE_PAGES};
@@ -205,9 +206,10 @@ impl State {
 
     /// One decode step over the first `slots` slots with the `fill` text rows `fill` wrote
     /// after them: launches only, at addresses that depend on nothing but the two counts, so
-    /// it can be captured once and replayed. With `head`, returns what the word pointer reads:
+    /// it can be captured once and replayed. With `adapting`, the rows it lists run with their
+    /// adapters. With `head`, returns what the word pointer reads:
     /// each slot's query and each text row's key, which stay until the next pass on this device.
-    pub fn pass(&self, gpu: &mut Gpu, network: &Network, head: Option<&PointerHead>, pool: &Pool, slots: usize, fill: usize) -> Result<Option<Tensor>> {
+    pub fn pass(&self, gpu: &mut Gpu, network: &Network, head: Option<&PointerHead>, pool: &Pool, slots: usize, fill: usize, adapting: Option<(Adapting, usize)>) -> Result<Option<Tensor>> {
         let rows = slots + fill;
         assert!(slots <= self.capacity && slots % ROW_STEP == 0 && fill % ROW_STEP == 0, "a step of {slots} slots and {fill} text rows");
         let mark = gpu.mark();
@@ -223,7 +225,7 @@ impl State {
         };
         let tokens = Self::ints(&self.columns[TOKENS], 0, rows, 1);
         let codes = Self::ints(&self.columns[CODES], 0, rows, CODEBOOKS);
-        let (hidden, kept) = layers(gpu, network, pool, &Rows { tokens: &tokens, codes: &codes, index })?;
+        let (hidden, kept) = layers(gpu, network, pool, &Rows { tokens: &tokens, codes: &codes, index }, adapting)?;
         let keep = KeepParams { input: hidden.ptr, output: self.hidden.ptr, target: 0, rows: slots as i32, width: HIDDEN as i32 };
         gpu.launch("codeclm_keep", blocks(slots * HIDDEN), 256, keep)?;
         // After the slots' own rows, so a text's last token wins over the row its slot fed.

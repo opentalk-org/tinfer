@@ -22,11 +22,27 @@ pub struct Recording {
 pub struct VoiceFiles {
     folder: PathBuf,
     files: RwLock<BTreeMap<String, PathBuf>>,
+    /// The fewest voices it keeps: a model's own are never all removed.
+    least: usize,
 }
 
 impl VoiceFiles {
     /// The voices in `folder`; a model without any cannot serve.
     pub fn scan(folder: &Path) -> Result<Self> {
+        let files = Self::read(folder)?;
+        if files.is_empty() {
+            return Err(Error::Validation(format!("{} contains no voices", folder.display())));
+        }
+        Ok(Self { folder: folder.to_owned(), files: RwLock::new(files), least: 1 })
+    }
+
+    /// The voices of an adapter in `folder`, which may have none yet.
+    pub fn of_adapter(folder: &Path) -> Result<Self> {
+        fs::create_dir_all(folder).map_err(|error| Error::Validation(format!("{}: {error}", folder.display())))?;
+        Ok(Self { folder: folder.to_owned(), files: RwLock::new(Self::read(folder)?), least: 0 })
+    }
+
+    fn read(folder: &Path) -> Result<BTreeMap<String, PathBuf>> {
         let mut files = BTreeMap::new();
         for entry in fs::read_dir(folder).map_err(|error| Error::Validation(format!("{}: {error}", folder.display())))? {
             let path = entry.map_err(|error| Error::Validation(error.to_string()))?.path();
@@ -34,10 +50,7 @@ impl VoiceFiles {
                 files.insert(path.file_stem().expect("a voice path has a stem").to_string_lossy().into_owned(), path);
             }
         }
-        if files.is_empty() {
-            return Err(Error::Validation(format!("{} contains no voices", folder.display())));
-        }
-        Ok(Self { folder: folder.to_owned(), files: RwLock::new(files) })
+        Ok(files)
     }
 
     pub fn names(&self) -> Vec<String> {
@@ -87,13 +100,14 @@ impl VoiceFiles {
         self.files.write().expect("voice list lock poisoned").insert(name.to_owned(), path);
     }
 
-    /// Unlists a voice and deletes its file. The last voice stays: a model serves at least one.
+    /// Unlists a voice and deletes its file. The last voice of a model's own stays: a model
+    /// serves at least one.
     pub fn remove(&self, name: &str) -> Result<()> {
         let mut files = self.files.write().expect("voice list lock poisoned");
         if !files.contains_key(name) {
             return Err(Error::Catalog(format!("voice not found: {name}")));
         }
-        if files.len() == 1 {
+        if files.len() == self.least {
             return Err(Error::Validation("a model keeps at least one voice".into()));
         }
         let path = files.remove(name).expect("checked above");
