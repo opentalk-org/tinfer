@@ -44,7 +44,6 @@ impl GrpcServer {
         let (shutdown, mut stop) = watch::channel(false);
         let (finished, done) = watch::channel(false);
         let (reporter, health_service) = tonic_health::server::health_reporter();
-        let age = Duration::from_millis(self.settings.max_connection_age_ms);
         let service = Speech {
             engine: self.engine.clone(),
             health: self.health.clone(),
@@ -55,7 +54,6 @@ impl GrpcServer {
             pb::speech_service_server::SpeechServiceServer::new(service).max_decoding_message_size(self.settings.max_message_bytes);
         let task = tokio::spawn(async move {
             let result = tonic::transport::Server::builder()
-                .max_connection_age(age)
                 .add_service(health_service)
                 .add_service(service)
                 .serve_with_incoming_shutdown(TcpListenerStream::new(listener).map(nodelay), async move {
@@ -78,11 +76,9 @@ impl GrpcServer {
         };
         running.reporter.set_service_status("", ServingStatus::NotServing).await;
         self.health.set(ServingState::Draining);
-        // The transport stops taking connections and tells each client to open its next stream
-        // elsewhere, while the streams that are open run on to their end.
-        let _ = running.shutdown.send(true);
         let deadline = tokio::time::Instant::now() + self.shutdown_grace;
         let drained = tokio::time::timeout_at(deadline, self.health.drained()).await.is_ok();
+        let _ = running.shutdown.send(true);
         let mut done = running.done;
         let completed = drained && tokio::time::timeout_at(deadline, done.wait_for(|done| *done)).await.is_ok();
         if !completed {
