@@ -55,6 +55,8 @@ pub(crate) enum Message {
     Wake(u64, Sender<Result<()>>),
     Force(u64, Sender<Result<()>>),
     Finish(u64, Sender<Result<()>>),
+    /// The last inputs of a stream and the end of its input, as one step.
+    Last(u64, Vec<Input>, Sender<Result<()>>),
     Cancel(u64, Sender<Result<()>>),
     Close(u64, Sender<Result<()>>),
     Complete(Call, Result<Vec<crate::models::StepOutput>>),
@@ -222,6 +224,13 @@ impl Stream {
 
     pub fn finish(&self) -> Result<()> {
         request(&self.tx, |reply| Message::Finish(self.id, reply))
+    }
+
+    /// Appends the stream's last inputs and ends its input in one step. A push followed by a
+    /// finish lets a model start in between on a text it must take as one that may still
+    /// grow, and such a start holds back the text's last words until the finish arrives.
+    pub fn complete(&self, inputs: Vec<Input>) -> Result<()> {
+        request(&self.tx, |reply| Message::Last(self.id, inputs, reply))
     }
 
     pub fn cancel(&self) -> Result<()> {

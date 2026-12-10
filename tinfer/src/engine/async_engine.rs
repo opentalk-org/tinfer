@@ -143,6 +143,10 @@ impl AsyncStream {
         self.call(|stream| stream.finish()).await
     }
 
+    pub async fn complete(&self, inputs: Vec<Input>) -> Result<()> {
+        self.call(move |stream| stream.complete(inputs)).await
+    }
+
     pub async fn cancel(&self) -> Result<()> {
         self.call(|stream| stream.cancel()).await
     }

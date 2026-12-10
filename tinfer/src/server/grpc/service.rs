@@ -70,11 +70,7 @@ impl pb::speech_service_server::SpeechService for Speech {
     async fn synthesize_stream(&self, request: Request<pb::Request>) -> Result<Response<Events>, Status> {
         let (config, items) = self.complete(request.into_inner())?;
         let Utterance { stream, mut feeder, writer, ready, admission } = self.open(config, false).await?;
-        let started = async {
-            feeder.items(items).await?;
-            feeder.finish().await
-        };
-        if let Err(error) = started.await {
+        if let Err(error) = feeder.document(items).await {
             let _ = stream.cancel().await;
             let _ = stream.close().await;
             return Err(error);
@@ -154,8 +150,7 @@ impl Speech {
 }
 
 async fn collect(utterance: &mut Utterance, items: Vec<Item>) -> Result<Vec<Event>, Status> {
-    utterance.feeder.items(items).await?;
-    utterance.feeder.finish().await?;
+    utterance.feeder.document(items).await?;
     let mut events = Vec::new();
     while !utterance.writer.event(utterance.stream.recv_event().await.map_err(status)?, &mut events)? {}
     Ok(events)

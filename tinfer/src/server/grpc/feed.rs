@@ -27,6 +27,21 @@ impl Feeder {
     }
 
     pub async fn items(&mut self, items: Vec<Item>) -> Result<(), Status> {
+        let inputs = self.inputs(items)?;
+        match self.setup.manual_flush {
+            true => self.held.extend(inputs),
+            false => self.stream.push(inputs).await.map_err(status)?,
+        }
+        Ok(())
+    }
+
+    /// Feeds a whole document: its inputs and the end of the input reach the engine together.
+    pub async fn document(&mut self, items: Vec<Item>) -> Result<(), Status> {
+        let inputs = self.inputs(items)?;
+        self.stream.complete(inputs).await.map_err(status)
+    }
+
+    fn inputs(&mut self, items: Vec<Item>) -> Result<Vec<Input>, Status> {
         let (mut inputs, mut offsets) = (Vec::new(), Vec::new());
         for item in items {
             let offset = offset(&item);
@@ -36,11 +51,7 @@ impl Feeder {
             }
         }
         self.setup.resolution.check(&inputs).map_err(|error| located(error, &offsets))?;
-        match self.setup.manual_flush {
-            true => self.held.extend(inputs),
-            false => self.stream.push(inputs).await.map_err(status)?,
-        }
-        Ok(())
+        Ok(inputs)
     }
 
     pub async fn flush(&mut self, sequence: u64) -> Result<(), Status> {

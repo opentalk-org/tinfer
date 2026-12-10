@@ -137,6 +137,10 @@ fn process(message: Message, state: &mut State) -> bool {
             let result = find_request(requests, id).map(Request::finish);
             let _ = reply.send(result);
         }
+        Message::Last(id, inputs, reply) => {
+            let result = find_request(requests, id).and_then(|request| request.push(inputs).map(|()| request.finish()));
+            let _ = reply.send(result);
+        }
         Message::Cancel(id, reply) => {
             let result = find_request(requests, id).map(|request| {
                 request.cancelled = true;
