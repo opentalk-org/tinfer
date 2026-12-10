@@ -35,6 +35,10 @@ admin:
   address: 127.0.0.1:8001
   drain_timeout_ms: 30000
 
+metrics:
+  enabled: true
+  address: 0.0.0.0:9184
+
 models:
   - id: codeclm
     model: codeclm

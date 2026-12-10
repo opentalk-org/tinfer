@@ -145,6 +145,14 @@ pub struct WebSettings {
     pub auto_mode: bool,
 }
 
+/// Where a Prometheus scraper reads the server's metrics.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MetricsSettings {
+    pub enabled: bool,
+    pub address: SocketAddr,
+}
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
@@ -153,6 +161,7 @@ pub struct Config {
     pub grpc: GrpcSettings,
     pub web: WebSettings,
     pub admin: AdminSettings,
+    pub metrics: MetricsSettings,
     pub models: Vec<ModelConfig>,
 }
 

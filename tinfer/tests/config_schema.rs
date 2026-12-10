@@ -30,6 +30,9 @@ admin:
   enabled: true
   address: 127.0.0.1:8001
   drain_timeout_ms: 1000
+metrics:
+  enabled: true
+  address: 0.0.0.0:9184
 models:
   - id: stub
     model: stub
@@ -56,7 +59,7 @@ fn required_settings_deserialize_from_one_schema() {
 
 #[test]
 fn every_settings_group_is_required() {
-    for group in ["engine", "defaults", "grpc", "web", "admin", "models"] {
+    for group in ["engine", "defaults", "grpc", "web", "admin", "metrics", "models"] {
         let yaml = CONFIG.lines().skip_while(|line| !line.starts_with(&format!("{group}:"))).next().expect("group exists");
         let source = CONFIG.replacen(&format!("{yaml}\n"), "", 1);
         assert!(serde_yaml::from_str::<Config>(&source).is_err(), "{group} must be required");

@@ -130,7 +130,9 @@ impl Serve {
                 self.receive(commands);
                 let started = Instant::now();
                 idle = !self.turn()?;
-                if !idle {
+                if idle {
+                    self.pulse.rest();
+                } else {
                     self.pulse.turn(started.elapsed(), self.takes.len(), self.waiting.len(), std::mem::take(&mut self.spent));
                 }
             }

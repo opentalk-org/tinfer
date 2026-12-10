@@ -18,6 +18,7 @@ use super::pump::{Control, output, pump};
 use super::setup::{self, Setup};
 use super::ssml::{Item, Limits, Parser};
 use super::{capabilities, ssml_status, status};
+use crate::metrics::METRICS;
 use crate::server::health::{Admission, HealthState};
 use crate::{AlignmentType, AsyncEngine, AsyncStream, GrpcSettings, StreamParams, Trace};
 
@@ -46,6 +47,7 @@ fn caller(metadata: &MetadataMap) -> Trace {
 fn refused(method: &'static str, trace: &Trace) -> impl Fn(Status) -> Status + use<> {
     let (trace_id, call_id) = (trace.trace_id.clone(), trace.call_id.clone());
     move |status| {
+        METRICS.refused.with_label_values(&[&format!("{:?}", status.code())]).inc();
         tracing::warn!(trace_id, call_id, rpc.system = "grpc", rpc.method = method, rpc.grpc.status_code = status.code() as i32, error.message = status.message(), "Request refused");
         status
     }

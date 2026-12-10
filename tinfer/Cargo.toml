@@ -14,6 +14,7 @@ cuda = ["dep:cudarc", "dep:memmap2", "dep:safetensors", "dep:tokenizers"]
 
 [dependencies]
 axum = { version = "0.8.9", features = ["ws"] }
+prometheus = { version = "0.13", features = ["process"] }
 base64 = "0.22"
 bytes = "1.10"
 crossbeam-channel = "0.5"

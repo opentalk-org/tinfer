@@ -8,6 +8,7 @@ use tracing::Span;
 
 use crate::engine::Delivery;
 use crate::log::leave;
+use crate::metrics::METRICS;
 
 fn millis(from: Instant, to: Option<Instant>) -> Option<u64> {
     to.map(|to| to.duration_since(from).as_millis() as u64)
@@ -44,6 +45,7 @@ pub(crate) struct Outlet {
 
 impl Outlet {
     pub fn new(tx: Sender<Delivery>, id: u64, span: Span, sample_rate: u32, streams: usize) -> Self {
+        METRICS.open_streams.inc();
         Self {
             tx,
             id,
@@ -97,7 +99,16 @@ impl Drop for Outlet {
         let took = ended.map_or(Duration::ZERO, |at| at.duration_since(heard));
         let speed = if took.is_zero() { 0.0 } else { self.audio.as_secs_f64() / took.as_secs_f64() };
         let _entered = self.span.enter();
-        if !matches!(outcome.as_str(), "done" | "flushed" | "closed") {
+        METRICS.open_streams.dec();
+        // An error's text would make a series of its own for every message.
+        let failed = !matches!(outcome.as_str(), "done" | "flushed" | "closed");
+        METRICS.streams.with_label_values(&[if failed { "error" } else { outcome.as_str() }]).inc();
+        METRICS.audio_ms.inc_by(self.audio.as_millis() as u64);
+        METRICS.stalled.observe(self.stalled.as_secs_f64());
+        if let Some(first) = self.first_audio {
+            METRICS.first_audio.observe(first.duration_since(heard).as_secs_f64());
+        }
+        if failed {
             tracing::error!(error.message = outcome, tts.audio_s = rounded(self.audio.as_secs_f64(), 2), "Stream failed");
         }
         tracing::info!(
@@ -147,6 +158,12 @@ impl Pulse {
         Self { name, since: Instant::now(), turns: 0, slowest: Duration::ZERO, active: 0, waiting: 0, spent: Spent::default() }
     }
 
+    /// Notes that the loop has nothing to do, so its gauges do not keep its last turn's load.
+    pub fn rest(&self) {
+        METRICS.generating.set(0);
+        METRICS.waiting.set(0);
+    }
+
     /// Notes a turn that took `took` with `active` streams generating and `waiting` queued.
     pub fn turn(&mut self, took: Duration, active: usize, waiting: usize, spent: Spent) {
         // A loop that rested starts a fresh period, so the rest is not counted as load.
@@ -154,6 +171,9 @@ impl Pulse {
             self.since = Instant::now() - took;
         }
         self.turns += 1;
+        METRICS.turn.observe(took.as_secs_f64());
+        METRICS.generating.set(active as i64);
+        METRICS.waiting.set(waiting as i64);
         self.slowest = self.slowest.max(took);
         self.active = self.active.max(active);
         self.waiting = self.waiting.max(waiting);

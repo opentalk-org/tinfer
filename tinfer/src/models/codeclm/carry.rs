@@ -17,6 +17,7 @@ use super::take::{MAX_ROWS, row_limit};
 use crate::Result;
 use crate::gpu::{Event, Pinned};
 use crate::log::of;
+use crate::metrics::METRICS;
 use crate::trace::rounded;
 
 /// The most rows of audio a unit carries, thirty seconds: about what the longest sentence the
@@ -88,6 +89,10 @@ impl Serve {
     pub(super) fn keep(&mut self, position: usize) -> Result<()> {
         let take = &self.takes[position];
         let suspects = take.suspects();
+        METRICS.takes.inc();
+        for flag in &suspects {
+            METRICS.suspect_takes.with_label_values(&[flag]).inc();
+        }
         of(take.stream).in_scope(|| {
             tracing::info!(
                 tts.take.unit = take.unit,
