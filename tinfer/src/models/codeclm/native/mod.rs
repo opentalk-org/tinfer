@@ -10,6 +10,7 @@ mod ops;
 mod pointer;
 mod state;
 mod steps;
+mod w8;
 
 #[cfg(test)]
 mod adapt_tests;
@@ -28,7 +29,7 @@ pub use adapters::{Adapters, check};
 pub use body::{ROW_STEP, RowInput, forward};
 pub use cache::{PAGE, Pool, TABLE_PAGES};
 pub use codec::{Codec, HOP};
-pub use ops::W8_TILE;
+pub use w8::W8_TILE;
 pub use pointer::{POINTER, PointerHead};
 pub use state::{FillRow, Slot, State};
 pub use steps::{FILL_BUCKETS, Steps};

@@ -9,7 +9,8 @@ use crate::gpu::{DType, Gpu, Tensor};
 
 use super::adapt::{Adapted, Adapting, MATRICES, adapt, group, listed};
 use super::adapters::Adapters;
-use super::ops::{Rotation, RowIndex, Text, W8_SHARES, attend, embed, fold, gate, linear, norm, project, quantized, quantized_parts};
+use super::ops::{Rotation, RowIndex, Text, attend, embed, fold, gate, linear, norm, project};
+use super::w8::{W8_SHARES, quantized, quantized_parts};
 use super::{CODEBOOK_SIZE, CODEBOOKS, HEAD_DIM, HIDDEN, Network, Pool, QUERY_HEADS};
 
 /// Rows of a pass are padded to a multiple of this, so few distinct products are planned.

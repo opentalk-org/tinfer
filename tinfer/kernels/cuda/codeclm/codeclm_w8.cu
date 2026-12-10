@@ -112,7 +112,7 @@ __device__ __forceinline__ void product(const W8Params& p) {
   // Chunks are read this many ahead of the one being multiplied: a step of a few rows spends
   // its time waiting for weights, and one chunk in flight leaves the memory mostly idle. More
   // rows carry more per chunk, so fewer are held.
-  constexpr int kAhead = kRows == 16 ? 4 : kRows == 32 ? 3 : 2;
+  constexpr int kAhead = kRows == 16 ? (kOutputs == 64 ? 6 : 4) : kRows == 32 ? 3 : 2;
   const int end = first + share;
   Raw<kRows, kOutputs> raw[kAhead];
 #pragma unroll

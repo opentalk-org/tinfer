@@ -40,14 +40,21 @@ extern "C" __global__ void codeclm_embed(EmbedParams p) {
 }
 
 // RMS norm of fp32 rows with a scale per column; one block per row. With `parts`, the
-// `shares` parts of a product that the rows are owed are added to them first, in order, and
-// the rows are written back; without `output`, that is all.
+// parts of a product that the rows are owed are added to them first, in order, and the rows
+// are written back; without `output`, that is all.
+//
+// A thread reads everything it adds before it stores anything: a step of a few rows runs
+// this 75 times, and with a load waiting for the store before it, each took as long as a
+// small product.
+constexpr int kNormShares = 8;
+// Columns a thread takes at most: rows of up to 4096 values.
+constexpr int kNormColumns = 16;
+
 struct NormParams {
   unsigned long long input;
   unsigned long long scale;
   unsigned long long output;
-  unsigned long long parts;  // f32 [shares, rows, width] or 0
-  int shares;
+  unsigned long long parts;  // f32 [kNormShares, rows, width] or 0
   int rows;
   int width;
   int output_bf16;
@@ -56,20 +63,40 @@ struct NormParams {
 extern "C" __global__ void codeclm_norm(NormParams p) {
   float* input = reinterpret_cast<float*>(p.input) + (long long)blockIdx.x * p.width;
   const float* parts = reinterpret_cast<const float*>(p.parts);
-  float squares = 0.0f;
-  for (int col = threadIdx.x; col < p.width; col += blockDim.x) {
-    if (parts != nullptr) {
-      float value = input[col];
-      for (int share = 0; share < p.shares; ++share) value += parts[((long long)share * p.rows + blockIdx.x) * p.width + col];
-      input[col] = value;
+  float values[kNormColumns];
+#pragma unroll
+  for (int index = 0; index < kNormColumns; ++index) {
+    const int col = threadIdx.x + index * blockDim.x;
+    values[index] = col < p.width ? input[col] : 0.0f;
+  }
+  if (parts != nullptr) {
+#pragma unroll
+    for (int index = 0; index < kNormColumns; ++index) {
+      const int col = threadIdx.x + index * blockDim.x;
+      if (col >= p.width) continue;
+      float owed[kNormShares];
+#pragma unroll
+      for (int share = 0; share < kNormShares; ++share) owed[share] = parts[((long long)share * p.rows + blockIdx.x) * p.width + col];
+#pragma unroll
+      for (int share = 0; share < kNormShares; ++share) values[index] += owed[share];
     }
-    squares += input[col] * input[col];
+#pragma unroll
+    for (int index = 0; index < kNormColumns; ++index) {
+      const int col = threadIdx.x + index * blockDim.x;
+      if (col < p.width) input[col] = values[index];
+    }
   }
   if (p.output == 0) return;
+  float squares = 0.0f;
+#pragma unroll
+  for (int index = 0; index < kNormColumns; ++index) squares += values[index] * values[index];
   const float factor = rsqrtf(block_sum(squares) / p.width + 1e-6f);
   const float* scale = reinterpret_cast<const float*>(p.scale);
-  for (int col = threadIdx.x; col < p.width; col += blockDim.x) {
-    const float value = input[col] * factor * scale[col];
+#pragma unroll
+  for (int index = 0; index < kNormColumns; ++index) {
+    const int col = threadIdx.x + index * blockDim.x;
+    if (col >= p.width) continue;
+    const float value = values[index] * factor * scale[col];
     const long long at = (long long)blockIdx.x * p.width + col;
     if (p.output_bf16) reinterpret_cast<__nv_bfloat16*>(p.output)[at] = __float2bfloat16(value);
     else reinterpret_cast<float*>(p.output)[at] = value;
