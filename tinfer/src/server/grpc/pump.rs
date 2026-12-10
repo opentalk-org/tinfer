@@ -81,6 +81,7 @@ impl Output {
         let event = pb::OutputEvent { event: Some(event) };
         let size = u32::try_from(event.encoded_len()).map_err(|_| ())?;
         let Ok(permit) = self.budget.clone().try_acquire_many_owned(size) else {
+            tracing::warn!(tts.waiting_bytes = size, "Client stopped reading");
             self.fail(Status::resource_exhausted("output queue exceeds its byte limit; the client is not reading"));
             return Err(());
         };

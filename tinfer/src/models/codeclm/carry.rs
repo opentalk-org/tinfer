@@ -17,6 +17,7 @@ use super::take::{MAX_ROWS, row_limit};
 use crate::Result;
 use crate::gpu::{Event, Pinned};
 use crate::log::of;
+use crate::trace::rounded;
 
 /// The most rows of audio a unit carries, thirty seconds: about what the longest sentence the
 /// engine sends makes. After a longer unit the next starts from the reference, so its prompt
@@ -92,9 +93,9 @@ impl Serve {
                 tts.take.unit = take.unit,
                 tts.take.text = take.text,
                 tts.take.seed = take.sampling.seed,
-                tts.take.temperature = take.sampling.temperature,
+                tts.take.temperature = rounded(f64::from(take.sampling.temperature), 3),
                 tts.take.top_k = take.sampling.top_k,
-                tts.take.tag_guidance = take.sampling.guidance,
+                tts.take.tag_guidance = rounded(f64::from(take.sampling.guidance), 3),
                 tts.take.guided = take.tracks.len() > 1,
                 tts.take.carried = take.carried.is_some(),
                 tts.take.prompts = take.prompts,

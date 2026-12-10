@@ -137,6 +137,7 @@ impl Serve {
             Ok(())
         });
         if let Err(error) = served {
+            tracing::error!(tts.model = "codeclm", error.message = %error, "Model stopped");
             self.shared.fail(&error);
         }
     }

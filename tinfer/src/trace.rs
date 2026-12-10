@@ -14,7 +14,7 @@ fn millis(from: Instant, to: Option<Instant>) -> Option<u64> {
 }
 
 /// A number with `digits` after its point, as a log line holds it.
-fn rounded(number: f64, digits: i32) -> f64 {
+pub(crate) fn rounded(number: f64, digits: i32) -> f64 {
     (number * 10f64.powi(digits)).round() / 10f64.powi(digits)
 }
 

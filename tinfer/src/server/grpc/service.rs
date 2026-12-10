@@ -41,6 +41,16 @@ fn caller(metadata: &MetadataMap) -> Trace {
     Trace { call_id: header("x-call-id").map(str::to_owned), ..trace }
 }
 
+/// Logs a request that was refused before its stream opened, with the trace its lines would
+/// have had: the server is busy or draining, or the request names what it does not have.
+fn refused(method: &'static str, trace: &Trace) -> impl Fn(Status) -> Status + use<> {
+    let (trace_id, call_id) = (trace.trace_id.clone(), trace.call_id.clone());
+    move |status| {
+        tracing::warn!(trace_id, call_id, rpc.system = "grpc", rpc.method = method, rpc.grpc.status_code = status.code() as i32, error.message = status.message(), "Request refused");
+        status
+    }
+}
+
 /// One utterance's engine stream and the halves that feed and read it.
 struct Utterance {
     stream: AsyncStream,
@@ -57,8 +67,9 @@ impl pb::speech_service_server::SpeechService for Speech {
         let trace = caller(request.metadata());
         let request = request.into_inner();
         let text = request.ssml.clone();
-        let (config, items) = self.complete(request)?;
-        let mut utterance = self.open(config, "Synthesize", trace, Some(&text)).await?;
+        let refuse = refused("Synthesize", &trace);
+        let (config, items) = self.complete(request).map_err(&refuse)?;
+        let mut utterance = self.open(config, "Synthesize", trace, Some(&text)).await.map_err(&refuse)?;
         let result = collect(&mut utterance, items).await;
         let _ = utterance.stream.cancel().await;
         let _ = utterance.stream.close().await;
@@ -88,8 +99,9 @@ impl pb::speech_service_server::SpeechService for Speech {
         let trace = caller(request.metadata());
         let request = request.into_inner();
         let text = request.ssml.clone();
-        let (config, items) = self.complete(request)?;
-        let Utterance { stream, mut feeder, writer, ready, admission, span } = self.open(config, "SynthesizeStream", trace, Some(&text)).await?;
+        let refuse = refused("SynthesizeStream", &trace);
+        let (config, items) = self.complete(request).map_err(&refuse)?;
+        let Utterance { stream, mut feeder, writer, ready, admission, span } = self.open(config, "SynthesizeStream", trace, Some(&text)).await.map_err(&refuse)?;
         if let Err(error) = feeder.document(items).await {
             let _ = stream.cancel().await;
             let _ = stream.close().await;
@@ -115,7 +127,8 @@ impl pb::speech_service_server::SpeechService for Speech {
             Some(pb::InputEvent { sequence: 1, event: Some(Input::Config(config)) }) => config,
             _ => return Err(Status::invalid_argument("the first input event must be config with sequence 1")),
         };
-        let Utterance { stream, feeder, writer, ready, admission, span } = self.open(config, "SynthesizeIncremental", trace, None).await?;
+        let refuse = refused("SynthesizeIncremental", &trace);
+        let Utterance { stream, feeder, writer, ready, admission, span } = self.open(config, "SynthesizeIncremental", trace, None).await.map_err(&refuse)?;
         let (output, events) = output(self.settings.max_output_bytes, span.clone());
         let _ = output.send(Event::Ready(ready));
         let (control_tx, control_rx) = mpsc::unbounded_channel();
@@ -171,7 +184,7 @@ impl Speech {
                 rpc.service = "speech.v1.SpeechService",
                 rpc.method = method,
                 tts.language = setup.info.default_language,
-                tts.settings = %serde_json::Value::Object(setup.settings.clone()),
+                tts.overrides = %serde_json::Value::Object(setup.settings.clone()),
                 tts.output_codec = output.codec,
                 tts.output_container = output.container,
                 tts.output_sample_rate_hz = output.sample_rate_hz,

@@ -219,6 +219,9 @@ fn create(
     let (tx, rx) = unbounded();
     let trace = &params.trace;
     let span = tracing::info_span!(parent: None, "stream", trace_id = %trace.trace_id, span_id = %trace.span_id, call_id = trace.call_id.as_deref(), tts.stream = id, tts.model = model, tts.voice = voice);
+    // The settings the stream runs with, the model's configured ones under the request's:
+    // what a repeat of the request needs beside its text.
+    span.in_scope(|| tracing::info!(tts.language = scope.language, tts.settings = %serde_json::Value::Object(settings), "Stream opened"));
     crate::log::enter(id, span.clone());
     let outlet = Outlet::new(tx, id, span, entry.model.sample_rate(), streams(entry.id) + 1);
     match Request::new(id, entry.id, entry.model.text_input(), resolution, scope, entry.model.sample_rate(), params, outlet) {

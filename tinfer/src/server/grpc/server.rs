@@ -65,6 +65,7 @@ impl GrpcServer {
             let _ = finished.send(true);
             result
         });
+        tokio::spawn(watch_models(self.engine.clone(), reporter.clone(), shutdown.subscribe()));
         *running = Some(Running { shutdown, done, abort: task.abort_handle(), reporter });
         self.health.set(ServingState::Ready);
         Ok(address)
@@ -90,6 +91,30 @@ impl GrpcServer {
         }
         self.health.set(ServingState::Stopped);
         Ok(())
+    }
+}
+
+/// How often the health service asks the models whether they can render.
+const HEALTH_EVERY: Duration = Duration::from_secs(2);
+
+/// Reports the service as not serving while a model cannot render, so that a probe of the
+/// gRPC health service takes the server out of service, and logs each change once.
+async fn watch_models(engine: AsyncEngine, mut reporter: HealthReporter, mut stop: watch::Receiver<bool>) {
+    let mut healthy = true;
+    while tokio::time::timeout(HEALTH_EVERY, stop.wait_for(|stop| *stop)).await.is_err() {
+        let health = engine.health().await;
+        match (&health, healthy) {
+            (Err(error), true) => {
+                tracing::error!(error.message = %error, "Model unhealthy");
+                reporter.set_service_status("", ServingStatus::NotServing).await;
+            }
+            (Ok(()), false) => {
+                tracing::info!("Model healthy");
+                reporter.set_service_status("", ServingStatus::Serving).await;
+            }
+            _ => {}
+        }
+        healthy = health.is_ok();
     }
 }
 
