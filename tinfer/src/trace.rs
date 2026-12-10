@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use crossbeam_channel::{SendError, Sender};
 use tracing::Span;
 
+use crate::Error;
 use crate::engine::Delivery;
 use crate::log::leave;
 use crate::metrics::METRICS;
@@ -85,6 +86,8 @@ impl Outlet {
             Delivery::End(finished) => self.ended = Some((now, if *finished { "done" } else { "flushed" }.to_owned())),
             // A client that leaves once it has the end cancels a stream that is already done.
             Delivery::Error(_) if self.ended.as_ref().is_some_and(|(_, outcome)| outcome == "done") => {}
+            // A caller that stops a stream, as a phone call does when it is spoken over, is no failure.
+            Delivery::Error(Error::Cancelled) => self.ended = Some((now, "cancelled".to_owned())),
             Delivery::Error(error) => self.ended = Some((now, format!("{error:?}"))),
             Delivery::Mark { .. } | Delivery::Break { .. } | Delivery::Flushed(_) => {}
         }
@@ -101,7 +104,7 @@ impl Drop for Outlet {
         let _entered = self.span.enter();
         METRICS.open_streams.dec();
         // An error's text would make a series of its own for every message.
-        let failed = !matches!(outcome.as_str(), "done" | "flushed" | "closed");
+        let failed = !matches!(outcome.as_str(), "done" | "flushed" | "closed" | "cancelled");
         METRICS.streams.with_label_values(&[if failed { "error" } else { outcome.as_str() }]).inc();
         METRICS.audio_ms.inc_by(self.audio.as_millis() as u64);
         METRICS.stalled.observe(self.stalled.as_secs_f64());

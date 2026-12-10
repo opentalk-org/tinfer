@@ -29,6 +29,7 @@ type Queued = (Result<pb::OutputEvent, Status>, Option<OwnedSemaphorePermit>);
 pub(super) struct Output {
     tx: mpsc::UnboundedSender<Queued>,
     budget: Arc<Semaphore>,
+    span: Span,
 }
 
 /// When the transport took a stream's audio, logged when the response is dropped. Beside the
@@ -66,13 +67,13 @@ impl Drop for Sent {
 /// The response queue of engine stream `stream` and the events the transport takes from it.
 pub(super) fn output(max_bytes: usize, span: Span) -> (Output, impl Stream<Item = Result<pb::OutputEvent, Status>>) {
     let (tx, rx) = mpsc::unbounded_channel::<Queued>();
-    let mut sent = Sent { span, opened: Instant::now(), first_audio: None, last: Instant::now(), bytes: 0 };
+    let mut sent = Sent { span: span.clone(), opened: Instant::now(), first_audio: None, last: Instant::now(), bytes: 0 };
     let stream = UnboundedReceiverStream::new(rx).map(move |(event, permit)| {
         drop(permit);
         sent.note(&event);
         event
     });
-    (Output { tx, budget: Arc::new(Semaphore::new(max_bytes)) }, stream)
+    (Output { tx, budget: Arc::new(Semaphore::new(max_bytes)), span }, stream)
 }
 
 impl Output {
@@ -81,7 +82,7 @@ impl Output {
         let event = pb::OutputEvent { event: Some(event) };
         let size = u32::try_from(event.encoded_len()).map_err(|_| ())?;
         let Ok(permit) = self.budget.clone().try_acquire_many_owned(size) else {
-            tracing::warn!(tts.waiting_bytes = size, "Client stopped reading");
+            tracing::warn!(parent: &self.span, tts.queue_free_bytes = self.budget.available_permits(), tts.event_bytes = size, "Client stopped reading");
             self.fail(Status::resource_exhausted("output queue exceeds its byte limit; the client is not reading"));
             return Err(());
         };

@@ -20,7 +20,7 @@ const TURNS: [f64; 10] = [0.005, 0.01, 0.015, 0.02, 0.03, 0.04, 0.06, 0.1, 0.25,
 
 pub(crate) struct Metrics {
     pub open_streams: IntGauge,
-    /// Streams that ended, by how: done, flushed, closed or error.
+    /// Streams that ended, by how: done, flushed, closed, cancelled or error.
     pub streams: IntCounterVec,
     pub first_audio: Histogram,
     /// Time a stream's listener ran out of audio while more was to come.
