@@ -17,9 +17,6 @@ use crate::{AlignmentType, Result};
 const START: usize = 3;
 /// Words at the end of the text so far that stay unsaid while more may follow.
 const HOLD: usize = 2;
-/// How long before its audio runs out a paused passage goes on with the words that came.
-/// Waiting that long gathers words, so the text and its audio run again only a few times.
-const MARGIN: Duration = Duration::from_millis(150);
 
 /// What a stream's step does.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -73,6 +70,8 @@ pub(super) struct Flow {
     ended: bool,
     /// When the audio handed out ends, played as it came.
     silent_at: Option<Instant>,
+    /// When the passage went on with a longer text, until its next audio comes.
+    pub resumed_at: Option<Instant>,
 }
 
 impl Flow {
@@ -110,7 +109,9 @@ impl Flow {
         Some((whole, taken))
     }
 
-    pub fn next(&self, now: Instant) -> Next {
+    /// `lead` is how long before its audio runs out a paused passage goes on with the words
+    /// that came: waiting gathers words, so the text and its audio run again only a few times.
+    pub fn next(&self, now: Instant, lead: Duration) -> Next {
         if let Some(unit) = self.finished.front() {
             return Next::Finish(*unit);
         }
@@ -124,7 +125,7 @@ impl Flow {
             (Some(passage), _) if !passage.paused => Next::Collect,
             (Some(_), _) if complete => Next::Extend(None),
             (Some(passage), Some(target)) if passage.until.is_some_and(|said| target > said) => {
-                match self.silent_at.is_none_or(|silent_at| now + MARGIN >= silent_at) {
+                match self.silent_at.is_none_or(|silent_at| now + lead >= silent_at) {
                     true => Next::Extend(Some(target)),
                     false => Next::Idle,
                 }
@@ -240,6 +241,8 @@ mod tests {
     use crate::models::codeclm::shared::Stage;
     use crate::models::{Controls, Progress, Scope, Unit};
 
+    const LEAD: Duration = Duration::from_millis(150);
+
     fn unit(id: u64, text: &str, continues: bool) -> Unit {
         let scope = Scope { voice: String::new(), language: String::new(), controls: Controls::NEUTRAL, gain: 1.0 };
         Unit { id, text: text.into(), scope, continues, styles: Vec::new(), cues: Vec::new(), tokens: Vec::new() }
@@ -257,11 +260,11 @@ mod tests {
     fn a_passage_starts_at_three_words_and_keeps_two_unsaid() {
         let (mut flow, now) = (Flow::default(), Instant::now());
         receive(&mut flow, &[unit(0, "Ala ma ", false)], false);
-        assert_eq!(flow.next(now), Next::Wait);
+        assert_eq!(flow.next(now, LEAD), Next::Wait);
         receive(&mut flow, &[unit(1, "kota ", true)], false);
-        assert_eq!(flow.next(now), Next::Start(Some(1)));
+        assert_eq!(flow.next(now, LEAD), Next::Start(Some(1)));
         flow.begin(Some(1));
-        assert_eq!((flow.next(now), flow.unit()), (Next::Collect, 0));
+        assert_eq!((flow.next(now, LEAD), flow.unit()), (Next::Collect, 0));
     }
 
     #[test]
@@ -271,24 +274,24 @@ mod tests {
         flow.begin(Some(1));
         assert_eq!(flow.collected(Stage::Running, 24_000, 24_000, now), Progress::Rendering);
         assert_eq!(flow.collected(Stage::Paused, 0, 24_000, now), Progress::Rendering);
-        assert_eq!(flow.next(now), Next::Wait);
+        assert_eq!(flow.next(now, LEAD), Next::Wait);
         receive(&mut flow, &[unit(1, "i psa ", true)], false);
-        assert_eq!(flow.next(now), Next::Idle);
-        assert_eq!(flow.next(now + Duration::from_millis(900)), Next::Extend(Some(3)));
+        assert_eq!(flow.next(now, LEAD), Next::Idle);
+        assert_eq!(flow.next(now + Duration::from_millis(900), LEAD), Next::Extend(Some(3)));
         receive(&mut flow, &[], true);
-        assert_eq!(flow.next(now), Next::Extend(None));
+        assert_eq!(flow.next(now, LEAD), Next::Extend(None));
     }
 
     #[test]
     fn a_passage_ends_where_the_next_chunk_starts_and_its_units_finish_in_order() {
         let (mut flow, now) = (Flow::default(), Instant::now());
         receive(&mut flow, &[unit(0, "Ala. ", false), unit(1, "Ma ", true), unit(2, "Kot. ", false)], false);
-        assert_eq!(flow.next(now), Next::Start(None));
+        assert_eq!(flow.next(now, LEAD), Next::Start(None));
         flow.begin(None);
         assert_eq!(flow.collected(Stage::Ended, 480, 24_000, now), Progress::Finished);
-        assert_eq!(flow.next(now), Next::Finish(1));
+        assert_eq!(flow.next(now, LEAD), Next::Finish(1));
         flow.finish();
         receive(&mut flow, &[], false);
-        assert_eq!((flow.next(now), flow.unit()), (Next::Wait, 2));
+        assert_eq!((flow.next(now, LEAD), flow.unit()), (Next::Wait, 2));
     }
 }

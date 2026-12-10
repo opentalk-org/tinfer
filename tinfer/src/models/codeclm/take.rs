@@ -131,9 +131,11 @@ impl Take {
         let settled = if last { complete } else { complete.saturating_sub(HOLD) };
         let fresh = settled.saturating_sub(self.emitted);
         let due = match (self.pause, self.emitted) {
+            // A listener who gets less than a first chunk and then the pause runs out of
+            // audio before the take goes on, so a take that pauses that early sends nothing.
+            (_, 0) => fresh >= FIRST,
             // Nothing follows a pause for a while, so what is settled leaves at once.
             (Some(_), _) => fresh > 0,
-            (None, 0) => fresh >= FIRST,
             (None, emitted) => fresh >= EVERY.min(emitted),
         };
         (last || due).then(|| Window { decoded: first..complete.max(first + 1), sent: self.emitted..settled.max(self.emitted), last })

@@ -19,7 +19,7 @@ pub fn stub_model() -> ModelConfig {
 pub fn config(models: Vec<ModelConfig>) -> Config {
     let localhost = IpAddr::V4(Ipv4Addr::LOCALHOST);
     Config {
-        engine: EngineSettings { engine_timeout_ms: 0, queue_capacity: 64 },
+        engine: EngineSettings { engine_timeout_ms: 0, queue_capacity: 64, shutdown_grace_ms: 1_000 },
         defaults: SynthesisSettings {
             inactivity_timeout_ms: 80,
             alignment_type: AlignmentType::Word,
@@ -33,6 +33,7 @@ pub fn config(models: Vec<ModelConfig>) -> Config {
             max_element_depth: 32,
             max_output_bytes: 1 << 22,
             idle_timeout_ms: 5_000,
+            max_connection_age_ms: 600_000,
         },
         web: web_settings(SocketAddr::new(localhost, 0)),
         admin: AdminSettings { enabled: true, address: SocketAddr::new(localhost, 0), drain_timeout_ms: 1_000 },

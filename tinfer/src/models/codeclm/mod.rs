@@ -10,7 +10,7 @@
 
 use std::collections::HashMap;
 use std::hash::{BuildHasher, RandomState};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -50,6 +50,8 @@ const MAX_UNIT_TOKENS: usize = 598;
 /// How long a step waits for audio before it returns without any, so that new streams and
 /// new text reach the loop soon.
 const PATIENCE: Duration = Duration::from_millis(2);
+/// The least a paused passage goes on ahead of its audio's end.
+const LEAD_FLOOR: Duration = Duration::from_millis(150);
 
 struct Session {
     params: Params,
@@ -69,6 +71,9 @@ struct CodecLm {
     sessions: Mutex<HashMap<u64, Session>>,
     /// Streams with a take in the loop.
     running: AtomicUsize,
+    /// Microseconds before its audio runs out that a paused passage goes on: what going on
+    /// took lately and a quarter more, since it takes longer the more streams generate.
+    lead: AtomicU64,
     max_batch: usize,
     shared: Arc<Shared>,
     serve: Option<JoinHandle<()>>,
@@ -110,6 +115,7 @@ pub fn load(config: &ModelConfig) -> Result<Arc<dyn Model>> {
         timed,
         sessions: Mutex::new(HashMap::new()),
         running: AtomicUsize::new(0),
+        lead: AtomicU64::new(LEAD_FLOOR.as_micros() as u64),
         max_batch: config.max_batch,
         shared,
         serve: Some(serve),
@@ -124,6 +130,15 @@ impl Drop for CodecLm {
 }
 
 impl CodecLm {
+    /// Notes that a passage's audio came `took` after it went on. The lead follows the
+    /// slowest of late at once and eases back a sixteenth of the way to its floor each time.
+    fn took(&self, took: Duration) {
+        let floor = LEAD_FLOOR.as_micros() as u64;
+        let _ = self.lead.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |lead| {
+            Some((took.as_micros() as u64 * 5 / 4).max(lead - (lead - floor) / 16).max(floor))
+        });
+    }
+
     fn sessions(&self) -> std::sync::MutexGuard<'_, HashMap<u64, Session>> {
         self.sessions.lock().expect("codeclm session lock poisoned")
     }
@@ -196,7 +211,10 @@ impl Model for CodecLm {
             if session.flow.draft.is_none() {
                 session.flow.draft = self.draft(&session.flow)?;
             }
-            let next = session.flow.next(now);
+            let next = session.flow.next(now, Duration::from_micros(self.lead.load(Ordering::Relaxed)));
+            if matches!(next, Next::Extend(_)) {
+                session.flow.resumed_at = Some(now);
+            }
             if let Next::Start(until) | Next::Extend(until) = next {
                 let draft = session.flow.draft.as_ref().expect("the loop is handed a draft");
                 let request = Box::new(self.request(input.stream, draft, &session.params, session.alignment, session.seed, until)?);
@@ -228,6 +246,9 @@ impl Model for CodecLm {
                     let Some(chunk) = chunks.next().expect("a listening stream has an answer") else {
                         return silent(flow.unit(), Progress::Rendering);
                     };
+                    if let Some(resumed_at) = flow.resumed_at.take_if(|_| !chunk.audio.is_empty()) {
+                        self.took(resumed_at.elapsed());
+                    }
                     let progress = flow.collected(chunk.stage, chunk.audio.len(), self.manifest.sample_rate, now);
                     if progress == Progress::Finished {
                         self.running.fetch_sub(1, Ordering::Relaxed);
