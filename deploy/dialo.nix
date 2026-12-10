@@ -48,16 +48,8 @@ in {
     template.metadata.annotations."nvidia.com/use-gputype" = "5090";
     template.spec = {
       runtimeClassName = "nvidia";
-      # Longer than the server's drain of 30 s, so open streams finish before a kill.
-      terminationGracePeriodSeconds = 45;
-      topologySpreadConstraints = [
-        {
-          maxSkew = 1;
-          topologyKey = "kubernetes.io/hostname";
-          whenUnsatisfiable = "ScheduleAnyway";
-          labelSelector.matchLabels = labels;
-        }
-      ];
+      # Longer than the server's drain of 60 s, so open streams finish before a kill.
+      terminationGracePeriodSeconds = 75;
       containers = [
         {
           inherit name image;

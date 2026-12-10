@@ -3,7 +3,7 @@
 engine:
   engine_timeout_ms: 5
   queue_capacity: 64
-  shutdown_grace_ms: 30000
+  shutdown_grace_ms: 60000
 
 defaults:
   inactivity_timeout_ms: 80
