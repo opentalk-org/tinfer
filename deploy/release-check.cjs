@@ -26,7 +26,7 @@ const texts = fs.readFileSync(textsFile, "utf8").split("\n").map((line) => line.
 async function counters() {
   const body = await (await fetch(metricsUrl)).text();
   const sum = (name) => body.split("\n").filter((line) => line.startsWith(name)).reduce((total, line) => total + Number(line.split(" ").pop()), 0);
-  return { takes: sum("tinfer_takes_total"), suspect: sum("tinfer_suspect_takes_total"), stalled: sum("tinfer_stalled_seconds_sum"), failed: sum('tinfer_streams_total{outcome="error"}') };
+  return { first: sum("tinfer_first_audio_seconds_sum"), streams: sum("tinfer_first_audio_seconds_count"), takes: sum("tinfer_takes_total"), suspect: sum("tinfer_suspect_takes_total"), stalled: sum("tinfer_stalled_seconds_sum"), failed: sum('tinfer_streams_total{outcome="error"}') };
 }
 
 function speak(text) {
@@ -66,7 +66,10 @@ async function main() {
   const suspect = (100 * (after.suspect - before.suspect)) / takes;
   const stalled = after.stalled - before.stalled;
   console.log(`texts ${texts.length}  errors ${errors.length}  no audio ${silent.length}`);
-  console.log(`first audio ms  p50 ${quantile(0.5)}  p95 ${quantile(0.95)}  max ${firsts[firsts.length - 1]}`);
+  // The client's times include the network and its own reading; the server's are from a
+  // stream's first text to its first audio.
+  console.log(`first audio ms at the client  p50 ${quantile(0.5)}  p95 ${quantile(0.95)}  max ${firsts[firsts.length - 1]}`);
+  console.log(`first audio ms in the server  mean ${((1000 * (after.first - before.first)) / (after.streams - before.streams)).toFixed(0)}`);
   console.log(`takes ${takes}  suspect ${suspect.toFixed(1)}%  stalled ${stalled.toFixed(2)} s  failed streams ${after.failed - before.failed}`);
   errors.slice(0, 5).forEach((result) => console.log("error:", result.error));
   const passed = errors.length === 0 && silent.length === 0 && stalled === 0 && after.failed === before.failed && suspect <= Number(maxSuspect);

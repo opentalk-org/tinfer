@@ -16,6 +16,7 @@ pub const OPEN: &str = r#"<speak xml:lang="en-US">"#;
 
 pub struct Server {
     pub client: SpeechServiceClient<Channel>,
+    pub channel: Channel,
     pub engine: Engine,
     server: GrpcServer,
 }
@@ -29,8 +30,8 @@ impl Server {
         let engine = Engine::new(config.clone()).unwrap();
         let server = GrpcServer::new(AsyncEngine::new(engine.clone()), Arc::new(HealthState::new()), config.grpc, Duration::from_secs(1));
         let address = server.start().await.unwrap();
-        let client = SpeechServiceClient::connect(format!("http://{address}")).await.unwrap();
-        Self { client, engine, server }
+        let channel = Channel::from_shared(format!("http://{address}")).unwrap().connect().await.unwrap();
+        Self { client: SpeechServiceClient::new(channel.clone()), channel, engine, server }
     }
 
     pub async fn stop(self) {

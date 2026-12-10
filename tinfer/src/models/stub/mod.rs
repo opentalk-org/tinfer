@@ -1,5 +1,6 @@
 use std::collections::{HashMap, VecDeque};
 use std::fs;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use serde::Deserialize;
@@ -49,6 +50,9 @@ struct Stub {
     sample_rate: u32,
     text_input: TextInput,
     max_tokens: usize,
+    /// Its folder: while a file named `unhealthy` is in it the stub reports that it cannot
+    /// render, so tests can take a model out of service and bring it back.
+    folder: PathBuf,
     sessions: Mutex<HashMap<u64, Session>>,
 }
 
@@ -77,6 +81,7 @@ pub fn load(config: &ModelConfig, text_input: TextInput) -> Result<Arc<dyn Model
         sample_rate: manifest.sample_rate,
         text_input,
         max_tokens: manifest.max_tokens,
+        folder: config.path.clone(),
         sessions: Mutex::new(HashMap::new()),
     }))
 }
@@ -100,6 +105,13 @@ impl Model for Stub {
 
     fn sample_rate(&self) -> u32 {
         self.sample_rate
+    }
+
+    fn health(&self) -> Result<()> {
+        match self.folder.join("unhealthy").exists() {
+            true => Err(Error::Inference("the stub model is marked unhealthy".into())),
+            false => Ok(()),
+        }
     }
 
     fn text_input(&self) -> TextInput {
