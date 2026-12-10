@@ -6,7 +6,7 @@ use super::carry::Carry;
 use super::native::{CODEBOOKS, FILL_BUCKETS, FillRow, PAGE, Slot, W8_TILE};
 use super::serve::{CHECK, Serve};
 use super::shared::{Command, Request};
-use super::take::{Take, Track, row_limit};
+use super::take::{Heard, Take, Track, row_limit};
 use crate::Result;
 
 /// Text rows one step takes along at most.
@@ -112,6 +112,7 @@ impl Serve {
             tracks.push(Track { slot: *slot, tokens, codes: codes.clone(), own: 0, filled: 0, pages });
         }
         self.takes.push(Take {
+            heard: Heard::new(),
             stream: request.stream,
             unit: request.unit,
             text: request.text,

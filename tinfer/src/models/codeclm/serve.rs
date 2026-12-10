@@ -252,6 +252,7 @@ impl Serve {
             if item.window.sent.start == 0 {
                 audio.iter_mut().take(FADE_IN).enumerate().for_each(|(index, sample)| *sample *= index as f32 / FADE_IN as f32);
             }
+            take.heard.chunk(&audio);
             if item.window.last {
                 audio.iter_mut().rev().take(FADE_OUT).enumerate().for_each(|(index, sample)| *sample *= index as f32 / FADE_OUT as f32);
             }

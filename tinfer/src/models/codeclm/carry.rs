@@ -86,8 +86,31 @@ impl Serve {
     /// unit: its text, and a copy of its rows queued behind the steps that recorded them.
     pub(super) fn keep(&mut self, position: usize) -> Result<()> {
         let take = &self.takes[position];
+        let suspects = take.suspects();
         of(take.stream).in_scope(|| {
-            tracing::info!(tts.prompts = take.prompts, tts.prompt_rows = take.prompt_rows, tts.rows = take.rows, "Take finished");
+            tracing::info!(
+                tts.take.unit = take.unit,
+                tts.take.text = take.text,
+                tts.take.seed = take.sampling.seed,
+                tts.take.temperature = take.sampling.temperature,
+                tts.take.top_k = take.sampling.top_k,
+                tts.take.tag_guidance = take.sampling.guidance,
+                tts.take.guided = take.tracks.len() > 1,
+                tts.take.carried = take.carried.is_some(),
+                tts.take.prompts = take.prompts,
+                tts.take.prompt_rows = take.prompt_rows,
+                tts.take.rows = take.rows,
+                tts.take.row_limit = take.sampling.cap,
+                tts.take.words = take.words.len(),
+                tts.take.words_said = take.pointer.as_ref().map(Pointer::said),
+                tts.take.first_audio_ms = take.heard.first_audio.map(|at| at.duration_since(take.heard.started).as_millis() as u64),
+                tts.take.total_ms = take.heard.started.elapsed().as_millis() as u64,
+                tts.take.suspect = suspects.join(","),
+                "Take finished"
+            );
+            if !suspects.is_empty() {
+                tracing::warn!(tts.take.unit = take.unit, tts.take.suspect = suspects.join(","), "Take suspect");
+            }
         });
         // The rows after the first codebook's end code only close the other codebooks.
         let count = take.rows.saturating_sub(CODEBOOKS - 1);
@@ -136,6 +159,7 @@ impl Serve {
             // off. So the end code comes into reach only a little after the last word is said,
             // or once the pointer is lost; while more text is to come the take pauses before that instead.
             let free = take.held && take.until.is_none() && (pointer.left() == 0 && pointer.stood() > TAIL || pointer.stood() >= STUCK);
+            take.heard.lost |= free && pointer.left() != 0;
             take.held &= !free;
             for track in take.tracks.iter().filter(|_| free) {
                 self.state.set_open(&mut self.lm, track.slot, false)?;

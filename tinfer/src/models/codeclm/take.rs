@@ -3,6 +3,7 @@
 
 use std::collections::VecDeque;
 use std::ops::Range;
+use std::time::Instant;
 
 use super::align::Pointer;
 use super::native::{CODEBOOKS, PAGE, Slot, TABLE_PAGES};
@@ -53,7 +54,43 @@ impl Track {
     }
 }
 
+/// What a take's log line says of how it went, noted as it goes.
+pub(super) struct Heard {
+    pub started: Instant,
+    pub first_audio: Option<Instant>,
+    /// The sum of its samples' squares and their count: how loud it is over all.
+    pub energy: f64,
+    pub samples: usize,
+    /// How loud its last 80 ms are, before they fade out.
+    pub tail: f64,
+    /// Its pointer stood so long that the take was let end with words unsaid.
+    pub lost: bool,
+}
+
+/// Samples of the 80 ms a take's end is judged by.
+const TAIL_SAMPLES: usize = 1920;
+/// Rows a word takes at the fastest and the slowest a voice speaks: a take outside them
+/// skipped words or went on without them.
+const PACE: Range<usize> = 3..40;
+
+impl Heard {
+    pub fn new() -> Self {
+        Self { started: Instant::now(), first_audio: None, energy: 0.0, samples: 0, tail: 0.0, lost: false }
+    }
+
+    /// Notes a chunk of the take's audio as it leaves.
+    pub fn chunk(&mut self, audio: &[f32]) {
+        let energy = |samples: &[f32]| samples.iter().map(|sample| f64::from(*sample).powi(2)).sum::<f64>();
+        self.first_audio.get_or_insert_with(Instant::now);
+        self.energy += energy(audio);
+        self.samples += audio.len();
+        let tail = &audio[audio.len().saturating_sub(TAIL_SAMPLES)..];
+        self.tail = (energy(tail) / tail.len().max(1) as f64).sqrt();
+    }
+}
+
 pub(super) struct Take {
+    pub heard: Heard,
     pub stream: u64,
     pub unit: u64,
     pub text: String,
@@ -117,6 +154,25 @@ pub(super) struct Window {
 }
 
 impl Take {
+    /// What looks wrong with a finished take, for its log line: words left unsaid, a pointer
+    /// that was lost, a take cut at its row limit, an end in the middle of a sound, and a
+    /// pace no voice speaks at.
+    pub fn suspects(&self) -> Vec<&'static str> {
+        let said = self.pointer.as_ref().map(Pointer::said);
+        let level = (self.heard.energy / self.heard.samples.max(1) as f64).sqrt();
+        let pace = self.rows.saturating_sub(CODEBOOKS - 1) / self.words.len().max(1);
+        [
+            ("unsaid", said.is_some_and(|said| said < self.words.len())),
+            ("lost", self.heard.lost),
+            ("runaway", self.rows >= self.sampling.cap as usize),
+            ("loud_end", self.heard.tail > 0.25 * level),
+            ("pace", !self.words.is_empty() && !PACE.contains(&pace)),
+        ]
+        .into_iter()
+        .filter_map(|(name, wrong)| wrong.then_some(name))
+        .collect()
+    }
+
     pub fn slot(&self) -> usize {
         self.tracks[0].slot
     }
@@ -146,12 +202,13 @@ impl Take {
 mod tests {
     use std::collections::VecDeque;
 
-    use super::{Take, Track, Window, row_limit};
+    use super::{Heard, Take, Track, Window, row_limit};
     use crate::models::codeclm::native::Slot;
     use crate::AlignmentType;
 
     fn take(rows: usize, emitted: usize, ended: bool) -> Take {
         Take {
+            heard: Heard::new(),
             stream: 0,
             unit: 0,
             text: String::new(),
