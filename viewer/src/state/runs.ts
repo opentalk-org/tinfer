@@ -12,7 +12,7 @@ import { buildRun, SettingsError } from "./build";
 import { useConnection } from "./connection";
 import { useDocument } from "./document";
 import { useRequest } from "./request";
-import { detailOf, summarise, type Run } from "./run-model";
+import { detailOf, summarise, wayOf, type Run } from "./run-model";
 import { useUi } from "./ui";
 
 interface Audio {
@@ -88,7 +88,7 @@ function onAudio(run: Run, held: Audio, t: number, bytes: Uint8Array): void {
 
 /** Applies one event to a run in place. */
 function reduce(run: Run, held: Audio, event: RunEvent): void {
-  run.events.push({ seq: run.events.length, t: event.t, type: event.type, summary: summarise(event), detail: detailOf(event) });
+  run.events.push({ seq: run.events.length, t: event.t, type: event.type, way: wayOf(event.type), summary: summarise(event), detail: detailOf(event) });
   switch (event.type) {
     case "ready": {
       run.effective = event.config;
@@ -126,6 +126,7 @@ function reduce(run: Run, held: Audio, event: RunEvent): void {
       if (run.status === "running") run.status = "done";
       break;
     case "open":
+    case "response":
     case "flushed":
       break;
   }

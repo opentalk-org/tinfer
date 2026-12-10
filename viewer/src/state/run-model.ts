@@ -15,10 +15,19 @@ export interface Chunk {
   end: number;
 }
 
+/** Whether an event is a message to the server, one from it, or the client's own note. */
+export type Way = "sent" | "received" | "local";
+
+export function wayOf(type: RunEvent["type"]): Way {
+  if (type === "sent") return "sent";
+  return type === "open" || type === "closed" ? "local" : "received";
+}
+
 export interface LoggedEvent {
   seq: number;
   t: number;
   type: RunEvent["type"];
+  way: Way;
   summary: string;
   detail: unknown;
 }
@@ -62,6 +71,8 @@ export function summarise(event: RunEvent): string {
       return event.detail;
     case "sent":
       return clip(event.label);
+    case "response":
+      return event.status;
     case "ready":
       return event.generationId || "ready";
     case "audio":
@@ -83,7 +94,8 @@ export function summarise(event: RunEvent): string {
   }
 }
 
-/** The event without its audio payload, for the inspector. */
+/** What the inspector shows: a sent event as the message itself, audio without its payload. */
 export function detailOf(event: RunEvent): unknown {
+  if (event.type === "sent") return event.message;
   return event.type === "audio" ? { type: "audio", t: event.t, bytes: event.bytes.length } : event;
 }

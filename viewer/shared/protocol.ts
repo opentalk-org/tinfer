@@ -168,7 +168,8 @@ export interface Annotation {
 /** Everything a run reports. `t` is milliseconds since the request was sent. */
 export type RunEvent =
   | { type: "open"; t: number; detail: string }
-  | { type: "sent"; t: number; label: string; bytes: number }
+  | { type: "sent"; t: number; label: string; bytes: number; message: Json }
+  | { type: "response"; t: number; status: string }
   | { type: "ready"; t: number; config: JsonObject; applied: Feature[]; generationId: string }
   | { type: "audio"; t: number; bytes: Uint8Array }
   | { type: "annotations"; t: number; items: Annotation[] }

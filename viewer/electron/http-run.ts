@@ -47,14 +47,16 @@ async function request(run: Run, spec: HttpRunSpec, signal: AbortSignal): Promis
   const query = new URLSearchParams(spec.query).toString();
   const path = `/v1/text-to-speech/${encodeURIComponent(spec.voice)}${PATHS[spec.endpoint]}`;
   run.emit({ type: "open", detail: `POST ${path}${query ? `?${query}` : ""}` });
+  const body = JSON.stringify(spec.body);
+  run.emit({ type: "sent", label: body, bytes: Buffer.byteLength(body), message: spec.body });
   const response = await fetch(`${httpBase(spec.endpoints, spec.endpoints.httpPort)}${path}?${query}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify(spec.body),
+    body,
     signal,
   });
   if (!response.ok) return run.fail(`HTTP ${response.status}`, failure(await response.text()));
-  run.emit({ type: "sent", label: `${response.status} ${response.headers.get("content-type") ?? ""}`, bytes: 0 });
+  run.emit({ type: "response", status: `${response.status} ${response.headers.get("content-type") ?? ""}` });
   if (spec.endpoint === "timestamps") timedRecord(run, (await response.json()) as TimedRecord);
   else if (spec.endpoint === "stream-timestamps") await records(run, response.body as ReadableStream<Uint8Array>);
   else for await (const piece of response.body as ReadableStream<Uint8Array>) run.emit({ type: "audio", bytes: piece });

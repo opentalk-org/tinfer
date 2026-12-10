@@ -23,7 +23,7 @@ async function send(run: Run, socket: WebSocket, spec: SocketRunSpec, signal: Ab
     await wait(message.delayMs, signal);
     const text = JSON.stringify(message.payload);
     socket.send(text);
-    run.emit({ type: "sent", label: text, bytes: Buffer.byteLength(text) });
+    run.emit({ type: "sent", label: text, bytes: Buffer.byteLength(text), message: message.payload });
   }
 }
 

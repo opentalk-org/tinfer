@@ -1,6 +1,6 @@
 import * as grpc from "@grpc/grpc-js";
 
-import type { Annotation, Capabilities, Endpoints, Feature, GrpcConfig, GrpcRunSpec, Json } from "../shared/protocol";
+import type { Annotation, Capabilities, Endpoints, Feature, GrpcConfig, GrpcRunSpec, Json, JsonObject } from "../shared/protocol";
 import { client, fromStruct, plainConfig, toStruct, type WireStruct } from "./proto";
 import { wait, type Run } from "./runs";
 
@@ -88,8 +88,15 @@ function listen(run: Run, stream: grpc.ClientReadableStream<Wire>): void {
   stream.on("end", () => run.close());
 }
 
+/** Reports the whole request of a call that sends one message. */
+function sentRequest(run: Run, spec: GrpcRunSpec): void {
+  const message = { config: spec.config, ssml: spec.ssml } as unknown as Json;
+  run.emit({ type: "sent", label: "request", bytes: Buffer.byteLength(spec.ssml), message });
+}
+
 function unary(run: Run, spec: GrpcRunSpec): void {
   const request = { config: wireConfig(spec.config), ssml: spec.ssml };
+  sentRequest(run, spec);
   const synthesize = method<(request: Wire, done: Done) => grpc.ClientUnaryCall>(spec.endpoints, run.line, "Synthesize");
   const pending = synthesize(request, (error, reply) => {
     if (error) return fail(run, error);
@@ -116,17 +123,16 @@ async function incremental(run: Run, spec: GrpcRunSpec): Promise<void> {
     ended = true;
   };
   listen(run, stream);
+  run.emit({ type: "sent", label: "config", bytes: 0, message: { sequence, config: spec.config } as unknown as Json });
   stream.write({ sequence: sequence++, config: wireConfig(spec.config) });
-  run.emit({ type: "sent", label: "config", bytes: 0 });
   for (const step of spec.steps) {
     await wait(step.delayMs, abort.signal);
-    const bytes = Buffer.byteLength(step.text);
-    if (step.kind === "chunk") stream.write({ sequence: sequence++, ssmlChunk: step.text });
-    else stream.write({ sequence: sequence++, flush: {} });
-    run.emit({ type: "sent", label: step.kind === "chunk" ? step.text : "flush", bytes });
+    const message: JsonObject = step.kind === "chunk" ? { sequence: sequence++, ssmlChunk: step.text } : { sequence: sequence++, flush: {} };
+    stream.write(message);
+    run.emit({ type: "sent", label: step.kind === "chunk" ? step.text : "flush", bytes: Buffer.byteLength(step.text), message });
   }
+  run.emit({ type: "sent", label: "finish", bytes: 0, message: { sequence, finish: {} } });
   stream.write({ sequence: sequence++, finish: {} });
-  run.emit({ type: "sent", label: "finish", bytes: 0 });
   stream.end();
   ended = true;
 }
@@ -139,6 +145,7 @@ export function runGrpc(run: Run, spec: GrpcRunSpec): void {
     return;
   }
   const request = { config: wireConfig(spec.config), ssml: spec.ssml };
+  sentRequest(run, spec);
   const stream = method<(request: Wire) => grpc.ClientReadableStream<Wire>>(spec.endpoints, run.line, "SynthesizeStream")(request);
   run.cancel = () => stream.cancel();
   listen(run, stream);
