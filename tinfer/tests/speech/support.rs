@@ -85,12 +85,24 @@ impl Incremental {
     }
 }
 
-pub fn annotations(events: &[output_event::Event]) -> Vec<pb::Annotation> {
+/// The items of one kind that a stream's events report.
+pub fn annotations(events: &[output_event::Event], kind: &str) -> Vec<pb::Annotation> {
     events
         .iter()
-        .filter_map(|event| if let output_event::Event::Annotations(batch) = event { Some(batch.items.clone()) } else { None })
+        .filter_map(|event| match event {
+            output_event::Event::Annotations(batch) if batch.kind == kind => Some(batch.items.clone()),
+            _ => None,
+        })
         .flatten()
         .collect()
+}
+
+/// The one group of a kind in a complete result.
+pub fn group<'a>(groups: &'a [pb::Annotations], kind: &str) -> &'a pb::Annotations {
+    let mut found = groups.iter().filter(|group| group.kind == kind);
+    let group = found.next().expect("the result has the kind");
+    assert!(found.next().is_none(), "a result reports each kind once");
+    group
 }
 
 pub fn source(document: &str, range: &pb::SourceRange) -> String {

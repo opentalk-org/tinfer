@@ -38,13 +38,15 @@ impl Writer {
                 if !audio.is_empty() {
                     output.push(Event::Audio(audio.to_vec()));
                 }
-                let annotations = self.setup.timing.map(|timing| self.timings(timing, &chunk)).unwrap_or_default();
-                annotate(output, annotations);
+                if let Some(timing) = self.setup.timing {
+                    let items = self.timings(timing, &chunk);
+                    annotate(output, timing.kind, timing.provenance, items);
+                }
             }
             StreamEvent::Mark { name, at_us } => {
                 let book = self.book.lock().expect("source book lock poisoned");
                 let (mark, source) = &book.marks[name.parse::<usize>().expect("engine marks are named by book index")];
-                annotate(output, vec![point("mark", mark.clone(), at_us, None, source)]);
+                annotate(output, "mark", COMPILER, vec![point(mark.clone(), at_us, None, source)]);
             }
             StreamEvent::Break { at_us, duration } => {
                 let book = self.book.lock().expect("source book lock poisoned");
@@ -52,7 +54,7 @@ impl Writer {
                 self.breaks += 1;
                 if self.setup.breaks {
                     let value = format!("{}ms", duration.as_millis());
-                    annotate(output, vec![point("break", value, at_us, Some(at_us + duration.as_micros() as u64), source)]);
+                    annotate(output, "break", COMPILER, vec![point(value, at_us, Some(at_us + duration.as_micros() as u64), source)]);
                 }
             }
             StreamEvent::Flushed(sequence) => output.push(Event::Flushed(sequence)),
@@ -62,7 +64,9 @@ impl Writer {
                 if !tail.is_empty() {
                     output.push(Event::Audio(tail.to_vec()));
                 }
-                annotate(output, self.held.take().into_iter().collect());
+                if let Some(timing) = self.setup.timing {
+                    annotate(output, timing.kind, timing.provenance, self.held.take().into_iter().collect());
+                }
                 output.push(Event::End(pb::End {
                     duration_us: Some(self.end_us),
                     completion_evidence: "generated".into(),
@@ -81,11 +85,11 @@ impl Writer {
         let items = chunk.alignment.as_ref().map(|alignment| alignment.items.as_slice()).unwrap_or_default();
         let book = self.book.lock().expect("source book lock poisoned");
         let mut annotations =
-            items.iter().filter(|item| spoken(timing.kind, item)).map(|item| timed(timing, item, chunk, &book)).collect::<Vec<_>>();
+            items.iter().filter(|item| spoken(timing.kind, item)).map(|item| timed(item, chunk, &book)).collect::<Vec<_>>();
         let mut ready = Vec::new();
         if let Some(held) = self.held.take() {
             match annotations.first_mut() {
-                Some(first) if continues(&held, first) => {
+                Some(first) if continues(timing.kind, &held, first) => {
                     first.start_us = held.start_us;
                 }
                 _ => ready.push(held),
@@ -99,10 +103,13 @@ impl Writer {
 
 const FRAME_US: u64 = 25_000;
 
-fn continues(held: &pb::Annotation, next: &pb::Annotation) -> bool {
-    let same = held.kind == next.kind && held.value == next.value && held.sources == next.sources;
+/// What the SSML compiler placed on the clock itself, as opposed to what a model timed.
+const COMPILER: &str = "compiler";
+
+fn continues(kind: &str, held: &pb::Annotation, next: &pb::Annotation) -> bool {
+    let same = held.value == next.value && held.sources == next.sources;
     let gap = next.start_us.unwrap_or_default().abs_diff(held.end_us.unwrap_or_default());
-    same && (held.kind != "phoneme" || gap <= FRAME_US)
+    same && (kind != "phoneme" || gap <= FRAME_US)
 }
 
 /// Alignment also reports the punctuation and whitespace between words; they are not spoken units.
@@ -113,36 +120,31 @@ fn spoken(kind: &str, item: &AlignmentItem) -> bool {
     }
 }
 
-fn timed(timing: Timing, item: &AlignmentItem, chunk: &AudioChunk, book: &Book) -> pb::Annotation {
+fn timed(item: &AlignmentItem, chunk: &AudioChunk, book: &Book) -> pb::Annotation {
     pb::Annotation {
-        kind: timing.kind.into(),
         value: item.item.clone(),
         start_us: Some(chunk.start_us + item.start_ms * 1_000),
         end_us: Some(chunk.start_us + item.end_ms * 1_000),
         sources: book.ranges(item.span.clone()),
-        provenance: timing.provenance.into(),
-        time_origin: "utterance".into(),
         ..Default::default()
     }
 }
 
 /// An element placed on the utterance clock by the engine.
-fn point(kind: &str, value: String, start_us: u64, end_us: Option<u64>, source: &Range<usize>) -> pb::Annotation {
+fn point(value: String, start_us: u64, end_us: Option<u64>, source: &Range<usize>) -> pb::Annotation {
     pb::Annotation {
-        kind: kind.into(),
         value,
         start_us: Some(start_us),
         end_us,
         sources: vec![source_range(source)],
-        provenance: "compiler".into(),
-        time_origin: "utterance".into(),
         ..Default::default()
     }
 }
 
-fn annotate(output: &mut Vec<Event>, items: Vec<pb::Annotation>) {
+/// Every time the server reports is on the utterance's clock.
+fn annotate(output: &mut Vec<Event>, kind: &str, provenance: &str, items: Vec<pb::Annotation>) {
     if !items.is_empty() {
-        output.push(Event::Annotations(pb::Annotations { items }));
+        output.push(Event::Annotations(pb::Annotations { items, kind: kind.into(), provenance: provenance.into(), time_origin: "utterance".into() }));
     }
 }
 

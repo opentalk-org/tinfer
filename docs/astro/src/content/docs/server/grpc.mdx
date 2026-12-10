@@ -94,7 +94,10 @@ Audio events concatenate into one stream in the requested format. The formats, r
 rates are the ones the HTTP and WebSocket endpoints produce: PCM at 8, 16, 22.05, 24, 32, 44.1
 or 48 kHz; Opus at 48 kHz and 32, 64, 96, 128 or 192 kbit/s; MP3 at 44.1 kHz and the same bit
 rates, 22.05 kHz at 32 or 24 kHz at 48; µ-law and A-law at 8 kHz. Audio is resampled from the
-model's rate. Anything else fails `UNIMPLEMENTED`. Annotations are final and use the utterance
+model's rate. Anything else fails `UNIMPLEMENTED`. Annotations arrive in groups of one kind: a group states its
+`kind`, `provenance` and `time_origin` once, and its items carry only their value, times and
+sources. A stream sends a group whenever items are final; a unary result holds one group per kind.
+Annotations use the utterance
 clock in microseconds, which includes break silence; sources are byte ranges of the original SSML.
 Word and phoneme timings are the model's predicted durations; marks and breaks are reported at
 their position on the clock. A client that stops reading fails `RESOURCE_EXHAUSTED` once

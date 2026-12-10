@@ -78,7 +78,7 @@ export function summarise(event: RunEvent): string {
     case "audio":
       return `${event.bytes.length.toLocaleString()} B`;
     case "annotations":
-      return clip(event.items.map((item) => `${item.kind}:${item.value}`).join("  "));
+      return clip(`${event.kind}  ${event.items.map((item) => item.value).join(" ")}`);
     case "alignment":
       return clip(event.chars.join(""));
     case "applied":

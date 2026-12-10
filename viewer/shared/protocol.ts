@@ -155,12 +155,16 @@ export interface SourceRange {
   xmlId?: string;
 }
 
-export interface Annotation {
-  kind: string;
+/** One timed item as the server sends it: what it is comes with its group. */
+export interface TimedItem {
   value: string;
   startUs?: number;
   endUs?: number;
   sources: SourceRange[];
+}
+
+export interface Annotation extends TimedItem {
+  kind: string;
   provenance: string;
   timeOrigin: string;
 }
@@ -172,7 +176,7 @@ export type RunEvent =
   | { type: "response"; t: number; status: string }
   | { type: "ready"; t: number; config: JsonObject; applied: Feature[]; generationId: string }
   | { type: "audio"; t: number; bytes: Uint8Array }
-  | { type: "annotations"; t: number; items: Annotation[] }
+  | { type: "annotations"; t: number; kind: string; provenance: string; timeOrigin: string; items: TimedItem[] }
   | { type: "alignment"; t: number; chars: string[]; startMs: number[]; endMs: number[] }
   | { type: "applied"; t: number; feature: Feature }
   | { type: "flushed"; t: number; sequence: number }

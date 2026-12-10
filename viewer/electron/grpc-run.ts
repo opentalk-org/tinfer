@@ -1,6 +1,6 @@
 import * as grpc from "@grpc/grpc-js";
 
-import type { Annotation, Capabilities, Endpoints, Feature, GrpcConfig, GrpcRunSpec, Json, JsonObject } from "../shared/protocol";
+import type { Capabilities, Endpoints, Feature, GrpcConfig, GrpcRunSpec, Json, JsonObject, TimedItem } from "../shared/protocol";
 import { client, fromStruct, plainConfig, toStruct, type WireStruct } from "./proto";
 import { wait, type Run } from "./runs";
 
@@ -27,20 +27,18 @@ function features(items: unknown): Feature[] {
   }));
 }
 
-function annotations(message: Wire | undefined): Annotation[] {
-  return ((message?.items as Wire[] | undefined) ?? []).map((item) => ({
-    kind: String(item.kind ?? ""),
-    value: String(item.value ?? ""),
+function annotations(run: Run, message: Wire): void {
+  const items: TimedItem[] = (message.items as Wire[]).map((item) => ({
+    value: String(item.value),
     startUs: item.startUs as number | undefined,
     endUs: item.endUs as number | undefined,
-    sources: ((item.sources as Wire[] | undefined) ?? []).map((source) => ({
-      start: Number(source.startUtf8 ?? 0),
-      end: Number(source.endUtf8 ?? 0),
+    sources: (item.sources as Wire[]).map((source) => ({
+      start: Number(source.startUtf8),
+      end: Number(source.endUtf8),
       xmlId: source.xmlId as string | undefined,
     })),
-    provenance: String(item.provenance ?? ""),
-    timeOrigin: String(item.timeOrigin ?? ""),
   }));
+  run.emit({ type: "annotations", kind: String(message.kind), provenance: String(message.provenance), timeOrigin: String(message.timeOrigin), items });
 }
 
 function ready(run: Run, message: Wire): void {
@@ -66,7 +64,7 @@ function end(run: Run, message: Wire): void {
 function output(run: Run, message: Wire): void {
   if (message.ready) ready(run, message.ready as Wire);
   else if (message.audio) run.emit({ type: "audio", bytes: new Uint8Array(message.audio as Buffer) });
-  else if (message.annotations) run.emit({ type: "annotations", items: annotations(message.annotations as Wire) });
+  else if (message.annotations) annotations(run, message.annotations as Wire);
   else if (message.flushed !== undefined) run.emit({ type: "flushed", sequence: Number(message.flushed) });
   else if (message.end) end(run, message.end as Wire);
   else if (message.applied) run.emit({ type: "applied", feature: features([message.applied])[0] });
@@ -102,7 +100,7 @@ function unary(run: Run, spec: GrpcRunSpec): void {
     if (error) return fail(run, error);
     if (reply.ready) ready(run, reply.ready as Wire);
     if (reply.audio) run.emit({ type: "audio", bytes: new Uint8Array(reply.audio as Buffer) });
-    if (reply.annotations) run.emit({ type: "annotations", items: annotations(reply.annotations as Wire) });
+    for (const group of reply.annotations as Wire[]) annotations(run, group);
     if (reply.end) end(run, reply.end as Wire);
     run.close();
   });

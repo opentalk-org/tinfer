@@ -101,7 +101,7 @@ function reduce(run: Run, held: Audio, event: RunEvent): void {
       onAudio(run, held, event.t, event.bytes);
       break;
     case "annotations":
-      run.annotations.push(...event.items);
+      run.annotations.push(...event.items.map((item) => ({ ...item, kind: event.kind, provenance: event.provenance, timeOrigin: event.timeOrigin })));
       break;
     case "alignment":
       run.annotations.push(...aligned(run, held, event));

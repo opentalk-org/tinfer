@@ -1,6 +1,6 @@
 use tinfer::server::pb::{self, output_event::Event};
 
-use crate::support::{Server, annotations, config, document, source};
+use crate::support::{Server, annotations, config, document, group, source};
 
 #[tokio::test]
 async fn unary_returns_audio_and_annotations_mapped_to_the_document() {
@@ -15,14 +15,15 @@ async fn unary_returns_audio_and_annotations_mapped_to_the_document() {
     let Some(pb::result::AudioOutput::Audio(audio)) = result.audio_output else { panic!("expected byte audio") };
     let end = result.end.unwrap();
     assert_eq!(end.duration_us, Some(audio.len() as u64 / 2 * 1_000_000 / 24_000));
-    let items = result.annotations.unwrap().items;
-    let words = items.iter().filter(|item| item.kind == "word").collect::<Vec<_>>();
-    assert_eq!(words.iter().map(|item| item.value.as_str()).collect::<String>(), "Hiyo");
-    for word in &words {
+    let words = group(&result.annotations, "word");
+    assert_eq!((words.provenance.as_str(), words.time_origin.as_str()), ("native", "utterance"));
+    assert_eq!(words.items.iter().map(|item| item.value.as_str()).collect::<String>(), "Hiyo");
+    for word in &words.items {
         assert_eq!(source(&ssml, &word.sources[0]), word.value);
-        assert_eq!(word.time_origin, "utterance");
     }
-    let mark = items.iter().find(|item| item.kind == "mark").unwrap();
+    let marks = group(&result.annotations, "mark");
+    assert_eq!((marks.provenance.as_str(), marks.time_origin.as_str()), ("compiler", "utterance"));
+    let mark = &marks.items[0];
     assert_eq!((mark.value.as_str(), source(&ssml, &mark.sources[0]).as_str()), ("end", "<mark name=\"end\"/>"));
     assert_eq!(mark.start_us, end.duration_us);
     server.stop().await;
@@ -42,7 +43,7 @@ async fn server_stream_orders_ready_audio_breaks_and_end() {
 
     assert!(matches!(events.first(), Some(Event::Ready(_))));
     assert!(matches!(events.last(), Some(Event::End(end)) if !end.cancelled && end.completion_evidence == "generated"));
-    let pause = annotations(&events).into_iter().find(|item| item.kind == "break").unwrap();
+    let pause = annotations(&events, "break").remove(0);
     assert_eq!(pause.end_us.unwrap() - pause.start_us.unwrap(), 100_000);
     assert_eq!(source(&ssml, &pause.sources[0]), "<break time=\"100ms\"/>");
     server.stop().await;

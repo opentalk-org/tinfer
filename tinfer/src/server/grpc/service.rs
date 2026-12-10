@@ -46,12 +46,15 @@ impl pb::speech_service_server::SpeechService for Speech {
         let _ = utterance.stream.cancel().await;
         let _ = utterance.stream.close().await;
         let events = result?;
-        let mut response = pb::Result { ready: Some(utterance.ready), audio_output: None, annotations: None, end: None };
-        let (mut audio, mut annotations) = (Vec::new(), Vec::new());
+        let mut response = pb::Result { ready: Some(utterance.ready), audio_output: None, annotations: Vec::new(), end: None };
+        let mut audio = Vec::new();
         for event in events {
             match event {
                 Event::Audio(bytes) => audio.extend(bytes),
-                Event::Annotations(batch) => annotations.extend(batch.items),
+                Event::Annotations(batch) => match response.annotations.iter_mut().find(|group| group.kind == batch.kind) {
+                    Some(group) => group.items.extend(batch.items),
+                    None => response.annotations.push(batch),
+                },
                 Event::End(end) => response.end = Some(end),
                 Event::Flushed(_) | Event::Ready(_) | Event::Applied(_) | Event::Updated(_) | Event::Cleared(_) => {
                     unreachable!("a complete request has no commands or feature events")
@@ -59,7 +62,6 @@ impl pb::speech_service_server::SpeechService for Speech {
             }
         }
         response.audio_output = Some(pb::result::AudioOutput::Audio(audio));
-        response.annotations = Some(pb::Annotations { items: annotations });
         Ok(Response::new(response))
     }
 

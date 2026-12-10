@@ -2,7 +2,7 @@ use tinfer::server::pb;
 use tinfer::server::pb::output_event::Event;
 use tonic::Code;
 
-use crate::support::{Incremental, OPEN, Server, config, document, source};
+use crate::support::{Incremental, OPEN, Server, config, document, group, source};
 
 #[tokio::test]
 async fn substitutions_turns_and_pause_ranges_render_natively() {
@@ -14,12 +14,11 @@ async fn substitutions_turns_and_pause_ranges_render_natively() {
 
     let result = server.client.synthesize(pb::Request { config: Some(config), ssml: ssml.clone() }).await.unwrap().into_inner();
 
-    let items = result.annotations.unwrap().items;
-    let words = items.iter().filter(|item| item.kind == "word").collect::<Vec<_>>();
+    let words = &group(&result.annotations, "word").items;
     assert_eq!(words.iter().map(|item| item.value.as_str()).collect::<String>(), "HiPayonedollarnow");
     let substituted = words.iter().filter(|item| source(&ssml, &item.sources[0]) == "$1");
     assert_eq!(substituted.map(|item| item.value.as_str()).collect::<String>(), "onedollar");
-    let pause = items.iter().find(|item| item.kind == "break").unwrap();
+    let pause = &group(&result.annotations, "break").items[0];
     assert!((100_000..=300_000).contains(&(pause.end_us.unwrap() - pause.start_us.unwrap())));
     assert_eq!(source(&ssml, &pause.sources[0]), "<break time=\"100ms-300ms\"/>");
     server.stop().await;

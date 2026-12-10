@@ -109,20 +109,21 @@ message Artifact {
   string media_type = 2;
   oneof source { string asset_id = 3; bytes data = 4; }
 }
+// Items of one kind, with what holds for all of them stated once.
 message Annotations {
   repeated Annotation items = 1; // Final-only; independent of audio chunk boundaries.
+  string kind = 2; // word, character, phoneme, viseme, mark, action, break.
+  string provenance = 3; // native, forced_alignment, estimated, compiler.
+  string time_origin = 4; // utterance, segment, unknown; required, never inferred from zero.
 }
 message Annotation {
-  string kind = 1;
-  string value = 2;
-  optional uint64 start_us = 3; // Coordinate in time_origin; absent if unknown.
-  optional uint64 end_us = 4;
-  repeated SourceRange sources = 5;
-  string provenance = 6; // native, forced_alignment, estimated, compiler.
-  google.protobuf.Struct extensions = 7; // e.g. versioned viseme animation payload.
-  string time_origin = 8; // utterance, segment, unknown; required, never inferred from zero.
-  optional string segment_id = 9; // Absent if provider exposes no reliable grouping.
-  optional uint64 utterance_offset_us = 10; // segment-local -> utterance, when genuinely known.
+  string value = 1;
+  optional uint64 start_us = 2; // Coordinate in the time origin; absent if unknown.
+  optional uint64 end_us = 3;
+  repeated SourceRange sources = 4;
+  google.protobuf.Struct extensions = 5; // e.g. versioned viseme animation payload.
+  optional string segment_id = 6; // Absent if provider exposes no reliable grouping.
+  optional uint64 utterance_offset_us = 7; // segment-local -> utterance, when genuinely known.
 }
 message SourceRange {
   uint64 start_utf8 = 1;
@@ -132,7 +133,7 @@ message SourceRange {
 message Result {
   Ready ready = 1;
   oneof audio_output { bytes audio = 2; AudioPackets packet_audio = 5; }
-  Annotations annotations = 3;
+  repeated Annotations annotations = 3; // One per kind.
   End end = 4;
 }
 message AudioPackets { repeated bytes packets = 1; }
