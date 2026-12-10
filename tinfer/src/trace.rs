@@ -1,22 +1,21 @@
-//! The server's log on stderr: a line for every stream when it closes, saying how long its
-//! audio took from the server's side, and a line every few seconds for a busy model loop.
-//! A line is `name=value` pairs after the time.
+//! What the server measures of its work and logs: every stream when it closes, with how long
+//! its audio took from the server's side, and every few seconds a busy model loop.
 
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use crossbeam_channel::{SendError, Sender};
+use tracing::Span;
 
 use crate::engine::Delivery;
+use crate::log::leave;
 
-/// The time of day in UTC, to the millisecond, that starts a log line.
-pub(crate) fn stamp() -> String {
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).expect("the clock is past 1970");
-    let seconds = now.as_secs() % 86_400;
-    format!("{:02}:{:02}:{:02}.{:03}", seconds / 3600, seconds / 60 % 60, seconds % 60, now.subsec_millis())
+fn millis(from: Instant, to: Option<Instant>) -> Option<u64> {
+    to.map(|to| to.duration_since(from).as_millis() as u64)
 }
 
-fn millis(from: Instant, to: Option<Instant>) -> String {
-    to.map_or("-".to_owned(), |to| to.duration_since(from).as_millis().to_string())
+/// A number with `digits` after its point, as a log line holds it.
+fn rounded(number: f64, digits: i32) -> f64 {
+    (number * 10f64.powi(digits)).round() / 10f64.powi(digits)
 }
 
 /// A stream's way out of the engine. It measures what passes and logs it when the stream is
@@ -24,8 +23,8 @@ fn millis(from: Instant, to: Option<Instant>) -> String {
 pub(crate) struct Outlet {
     tx: Sender<Delivery>,
     id: u64,
-    model: String,
-    voice: String,
+    /// The span every line of the stream is written in.
+    span: Span,
     sample_rate: u32,
     /// Streams the model served when this one opened, itself among them.
     streams: usize,
@@ -44,12 +43,11 @@ pub(crate) struct Outlet {
 }
 
 impl Outlet {
-    pub fn new(tx: Sender<Delivery>, id: u64, model: &str, voice: &str, sample_rate: u32, streams: usize) -> Self {
+    pub fn new(tx: Sender<Delivery>, id: u64, span: Span, sample_rate: u32, streams: usize) -> Self {
         Self {
             tx,
             id,
-            model: model.to_owned(),
-            voice: voice.to_owned(),
+            span,
             sample_rate,
             streams,
             created: Instant::now(),
@@ -98,21 +96,24 @@ impl Drop for Outlet {
         let (ended, outcome) = self.ended.clone().map_or((None, "closed".to_owned()), |(at, outcome)| (Some(at), outcome));
         let took = ended.map_or(Duration::ZERO, |at| at.duration_since(heard));
         let speed = if took.is_zero() { 0.0 } else { self.audio.as_secs_f64() / took.as_secs_f64() };
-        eprintln!(
-            "{} stream id={} model={} voice={} streams={} chars={} wait_ms={} first_audio_ms={} total_ms={} audio_s={:.2} speed={speed:.1} chunks={} stalled_ms={} outcome={outcome:?}",
-            stamp(),
-            self.id,
-            self.model,
-            self.voice,
-            self.streams,
-            self.chars,
-            millis(self.created, self.heard),
-            millis(heard, self.first_audio),
-            millis(heard, ended),
-            self.audio.as_secs_f64(),
-            self.chunks,
-            self.stalled.as_millis(),
+        let _entered = self.span.enter();
+        if !matches!(outcome.as_str(), "done" | "flushed" | "closed") {
+            tracing::error!(error.message = outcome, tts.audio_s = rounded(self.audio.as_secs_f64(), 2), "Stream failed");
+        }
+        tracing::info!(
+            tts.concurrent_streams = self.streams,
+            tts.text_bytes = self.chars,
+            tts.wait_ms = millis(self.created, self.heard),
+            tts.first_audio_ms = millis(heard, self.first_audio),
+            tts.total_ms = millis(heard, ended),
+            tts.audio_s = rounded(self.audio.as_secs_f64(), 2),
+            tts.speed = rounded(speed, 1),
+            tts.chunks = self.chunks,
+            tts.stalled_ms = self.stalled.as_millis() as u64,
+            tts.outcome = outcome,
+            "Stream finished"
         );
+        leave(self.id);
     }
 }
 
@@ -162,17 +163,16 @@ impl Pulse {
         let mean = |total: Duration| total.as_secs_f64() * 1000.0 / f64::from(self.turns);
         let period = self.since.elapsed();
         if period >= PULSE {
-            eprintln!(
-                "{} load model={} turns_per_s={:.0} slowest_turn_ms={:.1} most_generating={} most_waiting={} queue_ms={:.1} steps_ms={:.1} first_audio_ms={:.1}",
-                stamp(),
-                self.name,
-                f64::from(self.turns) / period.as_secs_f64(),
-                self.slowest.as_secs_f64() * 1000.0,
-                self.active,
-                self.waiting,
-                mean(self.spent.queue),
-                mean(self.spent.steps),
-                mean(self.spent.first_audio),
+            tracing::info!(
+                tts.model = self.name,
+                tts.turns_per_s = rounded(f64::from(self.turns) / period.as_secs_f64(), 0),
+                tts.slowest_turn_ms = rounded(self.slowest.as_secs_f64() * 1000.0, 1),
+                tts.most_generating = self.active,
+                tts.most_waiting = self.waiting,
+                tts.queue_ms = rounded(mean(self.spent.queue), 1),
+                tts.steps_ms = rounded(mean(self.spent.steps), 1),
+                tts.first_audio_ms = rounded(mean(self.spent.first_audio), 1),
+                "Model load"
             );
             *self = Self::new(self.name);
         }

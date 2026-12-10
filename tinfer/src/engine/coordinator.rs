@@ -217,7 +217,10 @@ fn create(
     entry.model.open(id, &SessionSpec { alignment: params.alignment_type, settings: &settings })?;
     // A stalled consumer must not block control messages for every stream.
     let (tx, rx) = unbounded();
-    let outlet = Outlet::new(tx, id, model, voice, entry.model.sample_rate(), streams(entry.id) + 1);
+    let trace = &params.trace;
+    let span = tracing::info_span!(parent: None, "stream", trace_id = %trace.trace_id, span_id = %trace.span_id, call_id = trace.call_id.as_deref(), tts.stream = id, tts.model = model, tts.voice = voice);
+    crate::log::enter(id, span.clone());
+    let outlet = Outlet::new(tx, id, span, entry.model.sample_rate(), streams(entry.id) + 1);
     match Request::new(id, entry.id, entry.model.text_input(), resolution, scope, entry.model.sample_rate(), params, outlet) {
         Ok(request) => Ok((request, rx)),
         Err(error) => {

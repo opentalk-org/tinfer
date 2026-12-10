@@ -96,6 +96,8 @@ pub struct ModelInfo {
 #[derive(Clone, Debug)]
 pub struct StreamParams {
     pub timeout: Duration,
+    /// The trace the stream's log lines join.
+    pub trace: crate::Trace,
     pub alignment_type: AlignmentType,
     /// Requested language; the model's default language when absent.
     pub language: Option<String>,

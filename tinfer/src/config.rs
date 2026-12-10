@@ -95,6 +95,7 @@ impl SynthesisSettings {
     pub fn stream_params(&self) -> StreamParams {
         StreamParams {
             timeout: std::time::Duration::from_millis(self.inactivity_timeout_ms),
+            trace: crate::Trace::fresh(),
             alignment_type: self.alignment_type,
             language: None,
             model: serde_json::Value::Object(Default::default()),

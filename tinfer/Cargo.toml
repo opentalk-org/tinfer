@@ -40,6 +40,9 @@ cudarc = { version = "0.17", optional = true, default-features = false, features
 memmap2 = { version = "0.9", optional = true }
 safetensors = { version = "0.6", optional = true }
 tokenizers = { version = "0.23.2", default-features = false, features = ["onig"], optional = true }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["json"] }
+tracing-appender = "0.2"
 
 [build-dependencies]
 tonic-build = "0.12"

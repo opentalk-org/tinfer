@@ -67,9 +67,22 @@ describe("simulated calls", () => {
 });
 
 it("a stream line of the server's log is a sample of when the stream began", () => {
-  const line = '15:45:00.154 stream id=1 model=codeclm voice=oink streams=1 chars=236 wait_ms=4 first_audio_ms=209 total_ms=612 audio_s=14.60 speed=23.9 chunks=9 stalled_ms=0 outcome="done"';
-  expect(streamSample(line)).toEqual({ call: -1, step: -1, at: 56_700_154 - 612 - 4, chars: 236, firstMs: 209, totalMs: 612, audioMs: 14_600, stallMs: 0, error: null });
-  const cut = line.replace("first_audio_ms=209", "first_audio_ms=-").replace('"done"', '"Cancelled"');
-  expect(streamSample(cut)).toMatchObject({ firstMs: null, error: "Cancelled" });
-  expect(streamSample("15:44:59.486 take model=codeclm stream=1 prompts=1 prompt_rows=53 rows=227")).toBeNull();
+  const record = {
+    timestamp: "2026-12-10T15:45:00.154000Z",
+    level: "INFO",
+    message: "Stream finished",
+    "tts.stream": 1,
+    "tts.text_bytes": 236,
+    "tts.wait_ms": 4,
+    "tts.first_audio_ms": 209,
+    "tts.total_ms": 612,
+    "tts.audio_s": 14.6,
+    "tts.stalled_ms": 0,
+    "tts.outcome": "done",
+  };
+  expect(streamSample(JSON.stringify(record))).toEqual({ call: -1, step: -1, at: 56_700_154 - 612 - 4, chars: 236, firstMs: 209, totalMs: 612, audioMs: 14_600, stallMs: 0, error: null });
+  const { "tts.first_audio_ms": _first, ...cut } = { ...record, "tts.outcome": "Cancelled" };
+  expect(streamSample(JSON.stringify(cut))).toMatchObject({ firstMs: null, error: "Cancelled" });
+  expect(streamSample(JSON.stringify({ ...record, message: "Take finished" }))).toBeNull();
+  expect(streamSample("warning: Git tree is dirty")).toBeNull();
 });

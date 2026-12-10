@@ -5,34 +5,51 @@ const DAY_MS = 86_400_000;
 /** How often the log is read while calls run. */
 const EVERY_MS = 1000;
 
-/** The line the server logs when a stream is over, with its own measurements of it. */
-const STREAM =
-  /^(\d\d):(\d\d):(\d\d)\.(\d{3}) stream id=\d+ .* chars=(\d+) wait_ms=(\S+) first_audio_ms=(\S+) total_ms=(\S+) audio_s=([\d.]+) .* stalled_ms=(\d+) outcome="(.*)"$/;
+/** What the server logs when a stream is over, with its own measurements of it. */
+interface Finished {
+  timestamp: string;
+  message: string;
+  "tts.stream": number;
+  "tts.text_bytes": number;
+  "tts.wait_ms"?: number;
+  "tts.first_audio_ms"?: number;
+  "tts.total_ms"?: number;
+  "tts.audio_s": number;
+  "tts.stalled_ms": number;
+  "tts.outcome": string;
+}
 
-/** A stream line as a sample, `at` milliseconds of the server's day; null for any other line. */
+/** The record of a line that says a stream is over; null for any other line. The log is one
+ * JSON object a line. */
+function finished(line: string): Finished | null {
+  if (!line.startsWith("{")) return null;
+  const record = JSON.parse(line) as Finished;
+  return record.message === "Stream finished" ? record : null;
+}
+
+/** A stream's last line as a sample, `at` milliseconds of the server's day; null for any other line. */
 export function streamSample(line: string): CallSample | null {
-  const found = STREAM.exec(line);
-  if (!found) return null;
-  const [, hours, minutes, seconds, millis, chars, wait, first, total, audio, stalled, outcome] = found;
-  const number = (text: string) => (text === "-" ? 0 : Number(text));
-  const logged = ((Number(hours) * 60 + Number(minutes)) * 60 + Number(seconds)) * 1000 + Number(millis);
+  const record = finished(line);
+  if (!record) return null;
+  const total = record["tts.total_ms"] ?? 0;
+  const outcome = record["tts.outcome"];
   return {
     call: -1,
     step: -1,
     // The line is logged when the stream ends; the stream began its wait and its total before.
-    at: logged - number(total) - number(wait),
-    chars: Number(chars),
-    firstMs: first === "-" ? null : Number(first),
-    totalMs: number(total),
-    audioMs: Number(audio) * 1000,
-    stallMs: Number(stalled),
+    at: (new Date(record.timestamp).getTime() % DAY_MS) - total - (record["tts.wait_ms"] ?? 0),
+    chars: record["tts.text_bytes"],
+    firstMs: record["tts.first_audio_ms"] ?? null,
+    totalMs: total,
+    audioMs: record["tts.audio_s"] * 1000,
+    stallMs: record["tts.stalled_ms"],
     error: outcome === "done" || outcome === "flushed" ? null : outcome,
   };
 }
 
 /** The id the server gave the stream a line is of; its ids count up from one each time it starts. */
 function streamId(line: string): number {
-  return Number(/ stream id=(\d+) /.exec(line)![1]);
+  return finished(line)!["tts.stream"];
 }
 
 /** Reads the server's log over HTTP while calls run and reports the streams that end in that
@@ -53,7 +70,7 @@ export class ServerLog {
   private async lines(): Promise<{ lines: string[]; now: number }> {
     const reply = await fetch(this.url, { cache: "no-store" });
     if (!reply.ok) throw new Error(`server log: HTTP ${reply.status}`);
-    const lines = (await reply.text()).split("\n").filter((line) => STREAM.test(line));
+    const lines = (await reply.text()).split("\n").filter((line) => finished(line) !== null);
     return { lines, now: new Date(reply.headers.get("date") ?? Date.now()).getTime() % DAY_MS };
   }
 

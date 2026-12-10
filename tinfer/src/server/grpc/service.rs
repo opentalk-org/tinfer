@@ -5,7 +5,9 @@ use std::time::Duration;
 
 use tokio::sync::mpsc;
 use tokio_stream::Stream;
+use tonic::metadata::MetadataMap;
 use tonic::{Request, Response, Status, Streaming};
+use tracing::Span;
 
 use super::feed::Feeder;
 use super::output::Writer;
@@ -17,7 +19,7 @@ use super::setup::{self, Setup};
 use super::ssml::{Item, Limits, Parser};
 use super::{capabilities, ssml_status, status};
 use crate::server::health::{Admission, HealthState};
-use crate::{AlignmentType, AsyncEngine, AsyncStream, GrpcSettings, StreamParams};
+use crate::{AlignmentType, AsyncEngine, AsyncStream, GrpcSettings, StreamParams, Trace};
 
 type Events = Pin<Box<dyn Stream<Item = Result<pb::OutputEvent, Status>> + Send>>;
 
@@ -28,6 +30,17 @@ pub(super) struct Speech {
     pub generations: AtomicU64,
 }
 
+/// The trace a caller names in its request's metadata, in the W3C form or the B3 form, or a
+/// trace of the request's own; and the call it serves, when `x-call-id` names it.
+fn caller(metadata: &MetadataMap) -> Trace {
+    let header = |name: &str| metadata.get(name).and_then(|value| value.to_str().ok());
+    let trace = header("traceparent")
+        .and_then(Trace::from_traceparent)
+        .or_else(|| header("x-b3-traceid").and_then(|trace| Trace::from_b3(trace, header("x-b3-spanid"))))
+        .unwrap_or_else(Trace::fresh);
+    Trace { call_id: header("x-call-id").map(str::to_owned), ..trace }
+}
+
 /// One utterance's engine stream and the halves that feed and read it.
 struct Utterance {
     stream: AsyncStream,
@@ -35,13 +48,17 @@ struct Utterance {
     writer: Writer,
     ready: pb::Ready,
     admission: Admission,
+    span: Span,
 }
 
 #[tonic::async_trait]
 impl pb::speech_service_server::SpeechService for Speech {
     async fn synthesize(&self, request: Request<pb::Request>) -> Result<Response<pb::Result>, Status> {
-        let (config, items) = self.complete(request.into_inner())?;
-        let mut utterance = self.open(config, true).await?;
+        let trace = caller(request.metadata());
+        let request = request.into_inner();
+        let text = request.ssml.clone();
+        let (config, items) = self.complete(request)?;
+        let mut utterance = self.open(config, "Synthesize", trace, Some(&text)).await?;
         let result = collect(&mut utterance, items).await;
         let _ = utterance.stream.cancel().await;
         let _ = utterance.stream.close().await;
@@ -68,14 +85,17 @@ impl pb::speech_service_server::SpeechService for Speech {
     type SynthesizeStreamStream = Events;
 
     async fn synthesize_stream(&self, request: Request<pb::Request>) -> Result<Response<Events>, Status> {
-        let (config, items) = self.complete(request.into_inner())?;
-        let Utterance { stream, mut feeder, writer, ready, admission } = self.open(config, false).await?;
+        let trace = caller(request.metadata());
+        let request = request.into_inner();
+        let text = request.ssml.clone();
+        let (config, items) = self.complete(request)?;
+        let Utterance { stream, mut feeder, writer, ready, admission, span } = self.open(config, "SynthesizeStream", trace, Some(&text)).await?;
         if let Err(error) = feeder.document(items).await {
             let _ = stream.cancel().await;
             let _ = stream.close().await;
             return Err(error);
         }
-        let (output, events) = output(self.settings.max_output_bytes, stream.id());
+        let (output, events) = output(self.settings.max_output_bytes, span);
         let _ = output.send(Event::Ready(ready));
         let (_, control) = mpsc::unbounded_channel();
         tokio::spawn(pump(stream, writer, control, output, admission));
@@ -85,6 +105,7 @@ impl pb::speech_service_server::SpeechService for Speech {
     type SynthesizeIncrementalStream = Events;
 
     async fn synthesize_incremental(&self, request: Request<Streaming<pb::InputEvent>>) -> Result<Response<Events>, Status> {
+        let trace = caller(request.metadata());
         let mut inbound = request.into_inner();
         let idle = Duration::from_millis(self.settings.idle_timeout_ms);
         let first = tokio::time::timeout(idle, inbound.message())
@@ -94,12 +115,12 @@ impl pb::speech_service_server::SpeechService for Speech {
             Some(pb::InputEvent { sequence: 1, event: Some(Input::Config(config)) }) => config,
             _ => return Err(Status::invalid_argument("the first input event must be config with sequence 1")),
         };
-        let Utterance { stream, feeder, writer, ready, admission } = self.open(config, false).await?;
-        let (output, events) = output(self.settings.max_output_bytes, stream.id());
+        let Utterance { stream, feeder, writer, ready, admission, span } = self.open(config, "SynthesizeIncremental", trace, None).await?;
+        let (output, events) = output(self.settings.max_output_bytes, span.clone());
         let _ = output.send(Event::Ready(ready));
         let (control_tx, control_rx) = mpsc::unbounded_channel();
         tokio::spawn(pump(stream, writer, control_rx, output, admission));
-        let session = Session { parser: Parser::new(self.limits()), feeder, control: control_tx, idle };
+        let session = Session { parser: Parser::new(self.limits()), feeder, control: control_tx, idle, span };
         tokio::spawn(session.run(inbound));
         Ok(Response::new(Box::pin(events)))
     }
@@ -128,16 +149,37 @@ impl Speech {
         Ok((config, items))
     }
 
-    async fn open(&self, config: pb::Config, unary: bool) -> Result<Utterance, Status> {
+    /// Opens the stream of a request; `text` is the whole of it when it came complete.
+    async fn open(&self, config: pb::Config, method: &'static str, trace: Trace, text: Option<&str>) -> Result<Utterance, Status> {
+        let unary = method == "Synthesize";
         let admission = self.health.admit().ok_or_else(|| Status::unavailable("server is not accepting requests"))?;
         let setup: Arc<Setup> = Arc::new(setup::resolve(&self.engine, config, unary).await?);
         let params = StreamParams {
             alignment_type: setup.timing.map_or(AlignmentType::None, |timing| timing.alignment),
             language: Some(setup.info.default_language.clone()),
             model: serde_json::Value::Object(setup.settings.clone()),
+            trace,
             ..self.engine.stream_params()
         };
         let stream = self.engine.create_stream(&setup.model, &setup.default_voice, params).await.map_err(status)?;
+        let span = crate::log::of(stream.id());
+        // Logged before anything is generated, with all that a repeat of the request needs.
+        let output = setup.effective.output.as_ref().expect("a resolved config names its output");
+        span.in_scope(|| {
+            tracing::info!(
+                rpc.system = "grpc",
+                rpc.service = "speech.v1.SpeechService",
+                rpc.method = method,
+                tts.language = setup.info.default_language,
+                tts.settings = %serde_json::Value::Object(setup.settings.clone()),
+                tts.output_codec = output.codec,
+                tts.output_container = output.container,
+                tts.output_sample_rate_hz = output.sample_rate_hz,
+                tts.annotations = setup.effective.annotations.join(","),
+                tts.text = text,
+                "Request received"
+            );
+        });
         let book = Arc::default();
         let writer = Writer::new(setup.clone(), Arc::clone(&book))?;
         let ready = pb::Ready {
@@ -145,7 +187,7 @@ impl Speech {
             applied: Vec::new(),
             generation_id: format!("tinfer-{}", self.generations.fetch_add(1, Ordering::Relaxed)),
         };
-        Ok(Utterance { feeder: Feeder::new(setup, stream.clone(), book), stream, writer, ready, admission })
+        Ok(Utterance { feeder: Feeder::new(setup, stream.clone(), book), stream, writer, ready, admission, span })
     }
 }
 
@@ -162,6 +204,7 @@ struct Session {
     feeder: Feeder,
     control: mpsc::UnboundedSender<Control>,
     idle: Duration,
+    span: Span,
 }
 
 impl Session {
@@ -198,6 +241,7 @@ impl Session {
                     return Ok(());
                 }
                 (Some(Input::SsmlChunk(chunk)), false) => {
+                    self.span.in_scope(|| tracing::info!(tts.text = chunk, "Text received"));
                     let items = self.parser.push(&chunk).map_err(|error| ssml_status(&error))?;
                     self.feeder.items(items).await?;
                 }

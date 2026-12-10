@@ -6,6 +6,7 @@ use tokio::signal::unix::{SignalKind, signal};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let _log = tinfer::init_log();
     let path = std::env::args_os().nth(1).ok_or("usage: tinfer CONFIG.yaml")?;
     let config: Config = serde_yaml::from_str(&std::fs::read_to_string(path)?)?;
     let engine = Engine::new(config.clone())?;

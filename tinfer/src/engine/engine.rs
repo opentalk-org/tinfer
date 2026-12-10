@@ -166,8 +166,9 @@ impl Engine {
         request(&self.tx, |reply| Message::Serving(model.into(), reply))?.iter().try_for_each(|instance| instance.remove_voice(voice))
     }
 
+    /// The configured defaults, with a trace of the stream's own.
     pub fn stream_params(&self) -> StreamParams {
-        self.defaults.clone()
+        StreamParams { trace: crate::Trace::fresh(), ..self.defaults.clone() }
     }
 
     pub fn create_stream(&self, model: &str, voice: &str, params: StreamParams) -> Result<Stream> {

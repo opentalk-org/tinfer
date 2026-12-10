@@ -16,7 +16,7 @@ use super::shared::{Chunk, Request, Stage};
 use super::take::{MAX_ROWS, row_limit};
 use crate::Result;
 use crate::gpu::{Event, Pinned};
-use crate::trace::stamp;
+use crate::log::of;
 
 /// The most rows of audio a unit carries, thirty seconds: about what the longest sentence the
 /// engine sends makes. After a longer unit the next starts from the reference, so its prompt
@@ -86,7 +86,9 @@ impl Serve {
     /// unit: its text, and a copy of its rows queued behind the steps that recorded them.
     pub(super) fn keep(&mut self, position: usize) -> Result<()> {
         let take = &self.takes[position];
-        eprintln!("{} take model=codeclm stream={} prompts={} prompt_rows={} rows={}", stamp(), take.stream, take.prompts, take.prompt_rows, take.rows);
+        of(take.stream).in_scope(|| {
+            tracing::info!(tts.prompts = take.prompts, tts.prompt_rows = take.prompt_rows, tts.rows = take.rows, "Take finished");
+        });
         // The rows after the first codebook's end code only close the other codebooks.
         let count = take.rows.saturating_sub(CODEBOOKS - 1);
         self.carried.remove(&take.stream);
