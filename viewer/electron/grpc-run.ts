@@ -106,10 +106,14 @@ async function incremental(run: Run, spec: GrpcRunSpec): Promise<void> {
   const stream = method<() => grpc.ClientDuplexStream<Wire, Wire>>(spec.endpoints, run.line, "SynthesizeIncremental")();
   const abort = new AbortController();
   let sequence = 1;
+  let ended = false;
   run.cancel = () => {
     abort.abort();
+    // Once its input has ended the stream takes no cancel message: the call itself is dropped.
+    if (ended) return stream.cancel();
     stream.write({ sequence: sequence++, cancel: {} });
     stream.end();
+    ended = true;
   };
   listen(run, stream);
   stream.write({ sequence: sequence++, config: wireConfig(spec.config) });
@@ -124,6 +128,7 @@ async function incremental(run: Run, spec: GrpcRunSpec): Promise<void> {
   stream.write({ sequence: sequence++, finish: {} });
   run.emit({ type: "sent", label: "finish", bytes: 0 });
   stream.end();
+  ended = true;
 }
 
 export function runGrpc(run: Run, spec: GrpcRunSpec): void {

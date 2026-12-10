@@ -1,5 +1,5 @@
 import type { Annotation, Feature, JsonObject, RunEvent, RunSpec } from "../../shared/protocol";
-import type { StreamFormat } from "../audio/format";
+import type { StreamFormat } from "../../shared/format";
 
 export type RunStatus = "running" | "done" | "error" | "cancelled";
 

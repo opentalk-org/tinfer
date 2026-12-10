@@ -5,6 +5,7 @@ import type { CallEvent, CallPlan, CallSample, RunSpec } from "../shared/protoco
 import { Calls, spread } from "../electron/calls";
 import type { Run } from "../electron/runs";
 
+const PCM = { encoding: "pcm" as const, sampleRate: 24000, label: "pcm_24000" };
 const SPEC = { transport: "http" } as RunSpec;
 
 /** A server that answers after 10 ms with 100 ms of audio at 48 kB a second. */
@@ -17,7 +18,7 @@ function answer(run: Run): void {
 
 function simulate(plan: Partial<CallPlan>): Promise<CallSample[]> {
   const samples: CallSample[] = [];
-  const whole = { calls: 2, seconds: 0.5, callerShare: 0.5, callerSpread: 0, staggerMs: 0, bytesPerSecond: 48000, script: [[{ chars: 5, spec: SPEC }], [{ chars: 9, spec: SPEC }]], serverLog: "", ...plan };
+  const whole = { calls: 2, seconds: 0.5, callerShare: 0.5, callerSpread: 0, staggerMs: 0, format: PCM, script: [[{ chars: 5, spec: SPEC }], [{ chars: 9, spec: SPEC }]], serverLog: "", ...plan };
   return new Promise((resolve) => {
     new Calls(whole, answer, (event: CallEvent) => {
       if (event.type === "sample") samples.push(event.sample);
@@ -54,7 +55,7 @@ describe("simulated calls", () => {
   it("stops when told to", async () => {
     const samples: CallSample[] = [];
     const done = new Promise<void>((resolve) => {
-      const calls = new Calls({ calls: 3, seconds: 60, callerShare: 0.5, callerSpread: 0, staggerMs: 0, bytesPerSecond: 48000, script: [[{ chars: 5, spec: SPEC }]], serverLog: "" }, answer, (event) => {
+      const calls = new Calls({ calls: 3, seconds: 60, callerShare: 0.5, callerSpread: 0, staggerMs: 0, format: PCM, script: [[{ chars: 5, spec: SPEC }]], serverLog: "" }, answer, (event) => {
         if (event.type === "sample") samples.push(event.sample);
         if (event.type === "done") resolve();
       });

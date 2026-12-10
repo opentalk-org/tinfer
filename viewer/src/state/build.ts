@@ -1,5 +1,5 @@
 import type { GrpcConfig, IncrementalStep, JsonObject, RunSpec, SocketMessage } from "../../shared/protocol";
-import { parseWebFormat, type StreamFormat } from "../audio/format";
+import { parseWebFormat, type StreamFormat } from "../../shared/format";
 import { scan } from "../speech/scan";
 import { MODEL_SETTINGS, PROVIDER, useConnection } from "./connection";
 import { useRequest, type GrpcSettings, type WebSettings } from "./request";

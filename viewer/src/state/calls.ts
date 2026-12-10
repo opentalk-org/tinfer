@@ -1,7 +1,7 @@
 import { create } from "zustand";
 
+import type { StreamFormat } from "../../shared/format";
 import type { CallPrompt, CallSample } from "../../shared/protocol";
-import { bytesPerSample, isLinear } from "../audio/format";
 import type { LintContext } from "../speech/lint";
 import { presetText, usablePresets } from "../speech/presets";
 import { stripTags } from "../speech/scan";
@@ -89,12 +89,11 @@ export function sendsMarkup(): boolean {
   return useRequest.getState().transport === "grpc";
 }
 
-/** The request the current settings make for `text`, with the bytes a second of its audio takes. */
-function prompt(text: string, voice: string): { prompt: CallPrompt; bytesPerSecond: number } {
+/** The request the current settings make for `text`, with the format of its audio when the
+ * request names it. */
+function prompt(text: string, voice: string): { prompt: CallPrompt; format: StreamFormat | null } {
   const built = buildRun(text, voice);
-  if (built.format && !isLinear(built.format)) throw new SettingsError("output_format", "Calls need a PCM or WAV format, to tell how long the audio is.");
-  const bytesPerSecond = built.format ? bytesPerSample(built.format) * built.format.sampleRate : 0;
-  return { prompt: { chars: spoken(text), spec: built.spec }, bytesPerSecond };
+  return { prompt: { chars: spoken(text), spec: built.spec }, format: built.format };
 }
 
 /** How many characters of `text` are said. */
@@ -159,7 +158,7 @@ export const useCalls = create<CallsState>((set, get) => ({
         callerShare: settings.callerShare / 100,
         callerSpread: settings.callerSpread / 100,
         staggerMs: settings.staggerSeconds * 1000,
-        bytesPerSecond: built[0][0].bytesPerSecond,
+        format: built[0][0].format,
         script: built.map((options) => options.map((option) => option.prompt)),
         serverLog: settings.serverLog.trim(),
       });

@@ -1,5 +1,4 @@
 import type { Annotation } from "../../../shared/protocol";
-import { isLinear } from "../../audio/format";
 import type { PcmStore } from "../../audio/pcm-store";
 import type { Chunk, Run } from "../../state/run-model";
 import type { Theme } from "../../theme/tokens";
@@ -66,13 +65,6 @@ export function durationOf(run: Run, store: PcmStore): number {
   return Math.max(store.duration, run.reported ?? 0, last);
 }
 
-/** Where a chunk sits in the audio. Compressed audio has no exact answer, so its share of the bytes stands in. */
-export function chunkSpan(run: Run, store: PcmStore, chunk: Chunk): [number, number] {
-  if (run.format && isLinear(run.format)) return [chunk.start, chunk.end];
-  const last = run.chunks[run.chunks.length - 1];
-  const total = last.byteStart + last.bytes;
-  return [(chunk.byteStart / total) * store.duration, ((chunk.byteStart + chunk.bytes) / total) * store.duration];
-}
 
 export function toX(view: View, seconds: number): number {
   return (seconds - view.start) * view.scale;
@@ -94,8 +86,7 @@ export function hit(scene: Pick<Scene, "lanes" | "view" | "run" | "store">, x: n
   const slack = 3 / scene.view.scale;
   if (lane.kind === "chunks") {
     const chunk = scene.run.chunks.find((candidate) => {
-      const [start, end] = chunkSpan(scene.run, scene.store, candidate);
-      return seconds >= start && seconds < Math.max(end, start + slack);
+      return seconds >= candidate.start && seconds < Math.max(candidate.end, candidate.start + slack);
     });
     return chunk ? { lane: lane.kind, chunk } : null;
   }

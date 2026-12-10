@@ -8,7 +8,7 @@ import { useDocument } from "../../state/document";
 import type { Run } from "../../state/run-model";
 import { paint } from "./paint";
 import { Readout } from "./Readout";
-import { chunkSpan, durationOf, fit, hit, lanesOf, toSeconds, type Lane, type Target, type View } from "./scene";
+import { durationOf, fit, hit, lanesOf, toSeconds, type Lane, type Target, type View } from "./scene";
 
 const GUTTER = 84;
 
@@ -171,7 +171,7 @@ export function Timeline({ run, store, ref }: Props) {
     const { x, y } = locate(event);
     const target = hit({ lanes, view: view.current, run, store }, x, y);
     if (target && "annotation" in target) return player.seek((target.annotation.startUs ?? 0) / 1e6);
-    if (target && "chunk" in target) return player.seek(chunkSpan(run, store, target.chunk)[0]);
+    if (target && "chunk" in target) return player.seek(target.chunk.start);
     event.currentTarget.setPointerCapture(event.pointerId);
     player.seek(toSeconds(view.current, x));
   };
@@ -207,7 +207,7 @@ export function Timeline({ run, store, ref }: Props) {
   }, [store]);
 
   const tints: Record<string, string> = { word: theme.series[0], character: theme.series[2], phoneme: theme.series[1], events: theme.series[4] };
-  const span = readout && "chunk" in readout.target ? chunkSpan(run, store, readout.target.chunk) : null;
+  const span = readout && "chunk" in readout.target ? ([readout.target.chunk.start, readout.target.chunk.end] as [number, number]) : null;
   return (
     <Wrap>
       <Gutter>

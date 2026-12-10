@@ -1,5 +1,7 @@
 /** Types shared by the Electron main process and the renderer. */
 
+import type { StreamFormat } from "./format";
+
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 export type JsonObject = { [key: string]: Json };
 
@@ -208,8 +210,8 @@ export interface CallPlan {
   callerSpread: number;
   /** Calls start at random moments within this long, so they do not arrive as one burst. */
   staggerMs: number;
-  /** Bytes of a second of audio, to tell its length; zero when the stream's Ready event says. */
-  bytesPerSecond: number;
+  /** The format of the audio, to tell its length; null when the stream's Ready event says. */
+  format: StreamFormat | null;
   /** Each step's prompts; a step with several sends one of them, picked at random. */
   script: CallPrompt[][];
   /** Where the server's log is read over HTTP, for its own measurements; empty reads none. */

@@ -1,5 +1,5 @@
 import type { AudioFormatSpec, CallEvent, CallPlan, CallPrompt, CallSample, RunSpec } from "../shared/protocol";
-import { Meter } from "./meter";
+import { grpcFormat, Meter } from "../shared/format";
 import { Run, wait } from "./runs";
 import { ServerLog } from "./server-log";
 
@@ -80,19 +80,19 @@ export class Calls {
   private request(call: number, prompt: CallPrompt): Promise<Outcome> {
     return new Promise((resolve) => {
       const outcome: Outcome = { firstMs: null, totalMs: 0, audioMs: 0, stallMs: 0, error: null };
-      let meter = Meter.linear(this.plan.bytesPerSecond);
+      let meter = this.plan.format && new Meter(this.plan.format);
       // When a listener who started playing at the first audio runs out of it.
       let dry = 0;
       const run = new Run(
         this.nextRun++,
         call + 1,
         ({ event }) => {
-          if (event.type === "ready") meter = Meter.of(event.config.output as AudioFormatSpec);
+          if (event.type === "ready") meter = new Meter(grpcFormat(event.config.output as AudioFormatSpec));
           if (event.type === "error") outcome.error = `${event.code}: ${event.message}`;
           if (event.type === "audio") {
             if (outcome.firstMs === null) [outcome.firstMs, dry] = [event.t, event.t];
             outcome.stallMs += Math.max(0, event.t - dry);
-            const length = meter.add(event.bytes);
+            const length = meter!.add(event.bytes);
             dry = Math.max(dry, event.t) + length;
             outcome.audioMs += length;
           }

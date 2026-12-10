@@ -37,9 +37,10 @@ export class Run {
   }
 }
 
-/** Resolves after `ms`, or rejects as soon as the signal aborts. */
+/** Resolves after `ms`, or rejects as soon as the signal aborts; at once when it already has. */
 export function wait(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
+    if (signal.aborted) return reject(new Error("cancelled"));
     const timer = setTimeout(resolve, ms);
     signal.addEventListener("abort", () => {
       clearTimeout(timer);

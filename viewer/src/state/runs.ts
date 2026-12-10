@@ -1,8 +1,8 @@
 import { create } from "zustand";
 
+import { grpcFormat, Meter, type StreamFormat } from "../../shared/format";
 import type { Annotation, AudioFormatSpec, RunEvent } from "../../shared/protocol";
 import { Assembler } from "../audio/assemble";
-import { bytesPerSample, isLinear, type Encoding, type StreamFormat } from "../audio/format";
 import { PcmStore } from "../audio/pcm-store";
 import { player } from "../audio/player";
 import { ByteMap } from "../speech/bytes";
@@ -18,6 +18,9 @@ import { useUi } from "./ui";
 interface Audio {
   store: PcmStore;
   assembler: Assembler | null;
+  /** How much audio its bytes have held so far, in seconds. */
+  meter: Meter | null;
+  metered: number;
   /** Where the next plain-text alignment character is looked for in the source. */
   cursor: number;
   map: ByteMap;
@@ -70,17 +73,17 @@ function beginAudio(run: Run, held: Audio, format: StreamFormat): void {
   run.format = format;
   held.store.sampleRate = format.sampleRate;
   held.assembler = new Assembler(held.store, format);
+  held.meter = new Meter(format);
 }
 
 function onAudio(run: Run, held: Audio, t: number, bytes: Uint8Array): void {
   if (!held.assembler) return;
   const byteStart = held.assembler.received;
-  const start = held.store.duration;
+  const start = held.metered;
   held.assembler.push(bytes);
   run.firstAudioT ??= t;
-  const linear = run.format !== null && isLinear(run.format);
-  const end = linear ? start + bytes.length / bytesPerSample(run.format!) / run.format!.sampleRate : start;
-  run.chunks.push({ index: run.chunks.length, t, bytes: bytes.length, byteStart, start, end: Math.max(end, held.store.duration) });
+  held.metered += held.meter!.add(bytes) / 1000;
+  run.chunks.push({ index: run.chunks.length, t, bytes: bytes.length, byteStart, start, end: held.metered });
 }
 
 /** Applies one event to a run in place. */
@@ -91,9 +94,7 @@ function reduce(run: Run, held: Audio, event: RunEvent): void {
       run.effective = event.config;
       run.applied.push(...event.applied);
       run.generationId = event.generationId;
-      const output = event.config.output as AudioFormatSpec;
-      const encoding = (output.container === "wav" ? "wav" : output.codec) as Encoding;
-      beginAudio(run, held, { encoding, sampleRate: output.sampleRateHz!, label: `${output.codec}/${output.container}` });
+      beginAudio(run, held, grpcFormat(event.config.output as AudioFormatSpec));
       break;
     }
     case "audio":
@@ -166,7 +167,7 @@ export const useRuns = create<RunsState>((set, get) => ({
       firstAudioT: null, endT: null, reported: null, sent: 0,
     };
     run.label = labelOf(run);
-    const held: Audio = { store: new PcmStore(24000), assembler: null, cursor: 0, map: new ByteMap(source) };
+    const held: Audio = { store: new PcmStore(24000), assembler: null, meter: null, metered: 0, cursor: 0, map: new ByteMap(source) };
     if (built.format) beginAudio(run, held, built.format);
     audio.set(id, held);
     for (const dropped of get().runs.slice(KEEP - 1)) audio.delete(dropped.id);

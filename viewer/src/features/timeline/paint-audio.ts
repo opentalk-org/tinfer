@@ -1,4 +1,4 @@
-import { chunkSpan, toSeconds, toX, type Lane, type Scene } from "./scene";
+import { toSeconds, toX, type Lane, type Scene } from "./scene";
 
 const BAR = 2;
 const STEP = 3;
@@ -94,14 +94,14 @@ export function paintAudio(scene: Scene, lane: Lane): void {
 }
 
 export function paintChunks(scene: Scene, lane: Lane): void {
-  const { context, theme, view, run, store, width, hover, elapsed } = scene;
+  const { context, theme, view, run, width, hover, elapsed } = scene;
   context.font = `500 10.5px ${theme.font.mono}`;
   context.textBaseline = "middle";
   context.textAlign = "left";
   const top = lane.top + 5;
   const height = lane.height - 10;
   for (const chunk of run.chunks) {
-    const [start, end] = chunkSpan(run, store, chunk);
+    const { start, end } = chunk;
     const x = toX(view, start);
     const span = Math.max(1.5, toX(view, end) - x - 1);
     if (x > width || x + span < 0) continue;

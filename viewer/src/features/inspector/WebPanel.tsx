@@ -1,4 +1,4 @@
-import { WEB_FORMATS } from "../../audio/format";
+import { WEB_FORMATS } from "../../../shared/format";
 import { useTarget } from "../../state/connection";
 import { useRequest } from "../../state/request";
 import { Field, NumberInput, TextArea } from "../../ui/Field";

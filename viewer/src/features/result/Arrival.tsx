@@ -3,7 +3,6 @@ import styled, { useTheme } from "styled-components";
 import type { PcmStore } from "../../audio/pcm-store";
 import type { Run } from "../../state/run-model";
 import { Row } from "../../ui/layout";
-import { chunkSpan } from "../timeline/scene";
 import { useSize } from "./use-size";
 
 const Wrap = styled.div`
@@ -48,7 +47,7 @@ function ticks(limit: number, count: number): number[] {
 export function Arrival({ run, store }: { run: Run; store: PcmStore }) {
   const theme = useTheme();
   const { ref, width: W, height: H } = useSize<HTMLDivElement>();
-  const points = run.chunks.map((chunk) => ({ t: chunk.t, audio: chunkSpan(run, store, chunk)[1] }));
+  const points = run.chunks.map((chunk) => ({ t: chunk.t, audio: chunk.end }));
   const first = run.firstAudioT ?? 0;
   const maxT = Math.max(run.endT ?? 0, points[points.length - 1]?.t ?? 0, 1);
   const maxAudio = Math.max(store.duration, 0.1);

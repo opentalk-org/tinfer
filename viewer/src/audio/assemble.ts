@@ -1,4 +1,4 @@
-import { isLinear, type StreamFormat } from "./format";
+import { isLinear, type StreamFormat } from "../../shared/format";
 import type { PcmStore } from "./pcm-store";
 
 /** G.711 expansion of one byte to a linear sample in [-1, 1]. */
