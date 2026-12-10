@@ -23,6 +23,17 @@ use crate::trace::stamp;
 /// leaves its table room for its own audio.
 pub(super) const CARRY_ROWS: usize = 750;
 
+/// Rows a pointer may stand on one word before its take may end all the same, three seconds:
+/// longer than a word takes, a date written in digits among them. A take kept from ending
+/// after the model was done says sounds its pointer cannot follow, so the pointer would
+/// never reach the last word and the take would run to its row limit.
+const STUCK: usize = 75;
+
+/// Rows a take goes on after its last word before it may end, a fifth of a second. Told to
+/// speak fast the model ends the moment it may, and with no row after the word its last
+/// sound is cut off.
+const TAIL: usize = 5;
+
 pub(super) struct Carry {
     /// The unit's voice and the styles open where it ended.
     delivery: (String, Vec<String>),
@@ -41,11 +52,11 @@ pub(super) struct Carry {
 }
 
 impl Carry {
-    /// Whether `request` goes on as the unit ended: in its voice, with the same styles open.
-    /// After a style closes or the voice changes, audio said the old way would pull the new
-    /// unit back into it, so that unit starts from the reference.
+    /// Whether `request` goes on from the unit: in its voice. A change of styles does not
+    /// part them: a text that changes its styles sentence by sentence would else be said as
+    /// so many separate recordings, and the tags of the new unit steer it out of the old way.
     pub fn continued_by(&self, request: &Request) -> bool {
-        request.params.carry && self.delivery.0 == request.voice && self.delivery.1 == request.opens
+        request.params.carry && self.delivery.0 == request.voice
     }
 
     /// The unit's rows under the delay pattern, up to where its first codebook ended. A unit
@@ -120,9 +131,9 @@ impl Serve {
             }
             // The model ends some takes with their last words unsaid or cut, most often when
             // it is steered to speak fast or continues a unit in a voice whose reference breaks
-            // off. So the end code comes into reach only once the last word is said; while
-            // more text is to come the take pauses before that instead.
-            let free = take.held && take.until.is_none() && pointer.left() == 0;
+            // off. So the end code comes into reach only a little after the last word is said,
+            // or once the pointer is lost; while more text is to come the take pauses before that instead.
+            let free = take.held && take.until.is_none() && (pointer.left() == 0 && pointer.stood() > TAIL || pointer.stood() >= STUCK);
             take.held &= !free;
             for track in take.tracks.iter().filter(|_| free) {
                 self.state.set_open(&mut self.lm, track.slot, false)?;

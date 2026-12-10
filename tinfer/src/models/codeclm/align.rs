@@ -105,6 +105,11 @@ impl Pointer {
         self.tokens[self.tokens.len() - 1] - self.tokens[at]
     }
 
+    /// Rows since the pointer last moved on a word.
+    pub fn stood(&self) -> usize {
+        self.said.iter().rev().take_while(|said| Some(*said) == self.said.last()).count()
+    }
+
     /// Words of the unit said so far.
     pub fn said(&self) -> usize {
         self.said.last().map_or(0, |said| said.saturating_sub(self.carried))
@@ -209,7 +214,7 @@ mod tests {
         pointer.advance(&[0.01]);
         assert_eq!(pointer.said(), 1);
         pointer.advance(&[-1.0]);
-        assert_eq!(pointer.said(), 1);
+        assert_eq!((pointer.said(), pointer.stood()), (1, 3));
         pointer.advance(&[1.0]);
         pointer.advance(&[1.0]);
         assert_eq!(pointer.said(), 2);
