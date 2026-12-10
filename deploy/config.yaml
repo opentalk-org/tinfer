@@ -1,5 +1,5 @@
 # What the image serves when no other configuration is mounted over it: the codeclm model
-# from a bundle mounted at /models/codeclm.
+# from the models folder mounted at /models.
 engine:
   engine_timeout_ms: 5
   queue_capacity: 64

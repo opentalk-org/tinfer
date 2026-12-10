@@ -1,10 +1,10 @@
 # The Deployment, Service and disruption budget for the cluster in dialohq/dialo, written as
 # the entries of `resources` its k8s/apps modules hold. `image` is the tag the image workflow
-# pushed and `bundle` the model folder on the shared volume, so a rollout names both.
+# pushed and `models` the folder of models on the shared volume, so a rollout names both.
 {
   containerSecurityContext,
   image,
-  bundle,
+  models,
 }: let
   name = "tinfer-tts";
   labels."app.kubernetes.io/name" = name;
@@ -95,9 +95,9 @@ in {
           };
           volumeMounts = [
             {
-              mountPath = "/models/codeclm";
+              mountPath = "/models";
               name = "data";
-              subPath = bundle;
+              subPath = models;
               readOnly = true;
             }
           ];
