@@ -46,6 +46,7 @@ pub(crate) enum Message {
     Unload(String, Duration, Sender<Result<()>>),
     Instances(Sender<Result<Vec<InstanceInfo>>>),
     Models(Sender<Result<Vec<ModelInfo>>>),
+    Health(Sender<Result<()>>),
     Voices(String, Sender<Result<Vec<String>>>),
     /// The serving instances of a model, for work on them that must not hold up the streams.
     Serving(String, Sender<Result<Vec<Arc<dyn Model>>>>),
@@ -145,6 +146,11 @@ impl Engine {
 
     pub fn get_model_infos(&self) -> Result<Vec<ModelInfo>> {
         request(&self.tx, Message::Models)
+    }
+
+    /// Fails while the coordinator or a loaded model cannot render.
+    pub fn health(&self) -> Result<()> {
+        request(&self.tx, Message::Health)
     }
 
     pub fn get_voice_ids(&self, model: &str) -> Result<Vec<String>> {

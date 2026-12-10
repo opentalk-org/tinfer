@@ -4,7 +4,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Condvar, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::settings::Params;
 use crate::{Alignment, AlignmentType, Error};
@@ -71,7 +71,12 @@ struct Board {
     /// What stopped the serve loop; every later step reports it.
     failure: Option<String>,
     stopping: bool,
+    /// When the serve loop last came for commands, which it does every turn.
+    turned: Option<Instant>,
 }
+
+/// How long the serve loop may go without a turn before it counts as hung.
+const STALL: Duration = Duration::from_secs(10);
 
 /// One lock for both directions; neither side holds it while it works.
 #[derive(Default)]
@@ -110,6 +115,7 @@ impl Shared {
     /// waits here for the next command.
     pub fn commands(&self, idle: bool) -> Option<Vec<Command>> {
         let mut board = self.board();
+        board.turned = Some(Instant::now());
         if idle && board.commands.is_empty() && !board.stopping {
             board = self.commands.wait_timeout(board, Duration::from_millis(100)).expect("codeclm board lock poisoned").0;
         }
@@ -122,6 +128,20 @@ impl Shared {
             chunks.push_back(chunk);
         }
         self.chunks.notify_all();
+    }
+
+    /// What stopped the serve loop, or that it hangs: a turn takes milliseconds and an idle
+    /// loop turns ten times a second, so one that has not turned for `STALL` waits on a GPU
+    /// that no longer answers.
+    pub fn health(&self) -> Result<(), Error> {
+        let board = self.board();
+        if let Some(failure) = &board.failure {
+            return Err(Error::Inference(format!("codeclm serve loop stopped: {failure}")));
+        }
+        if board.turned.is_some_and(|turned| turned.elapsed() > STALL) {
+            return Err(Error::Inference("codeclm serve loop hangs".into()));
+        }
+        Ok(())
     }
 
     pub fn fail(&self, error: &Error) {
@@ -167,4 +187,19 @@ fn join(first: Option<Alignment>, second: Option<Alignment>, samples: usize) -> 
         item
     }));
     Some(first)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_stopped_loop_is_unhealthy() {
+        let shared = Shared::default();
+        assert!(shared.health().is_ok());
+        shared.commands(false);
+        assert!(shared.health().is_ok());
+        shared.fail(&Error::Inference("device lost".into()));
+        assert!(shared.health().is_err());
+    }
 }

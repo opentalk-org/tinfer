@@ -61,19 +61,20 @@ pub(super) fn router(engine: AsyncEngine, health: Arc<HealthState>, settings: cr
 }
 
 async fn health_status(State(app): State<App>) -> Response {
-    let ready = app.health.ready();
+    let ready = app.health.ready() && app.engine.health().await.is_ok();
     let status = if ready { axum::http::StatusCode::OK } else { axum::http::StatusCode::SERVICE_UNAVAILABLE };
     (status, Json(HealthResponse { ready, status: if ready { "serving" } else { "not_serving" } })).into_response()
 }
 
 async fn live(State(app): State<App>) -> Response {
-    let live = app.health.state() != super::ServingState::Stopped;
+    // A model that stopped rendering stays stopped: only a restart brings it back.
+    let live = app.health.state() != super::ServingState::Stopped && app.engine.health().await.is_ok();
     let status = if live { axum::http::StatusCode::OK } else { axum::http::StatusCode::SERVICE_UNAVAILABLE };
     (status, Json(LiveResponse { live, status: if live { "serving" } else { "not_serving" } })).into_response()
 }
 
 async fn ready(State(app): State<App>) -> Response {
-    let ready = app.health.ready();
+    let ready = app.health.ready() && app.engine.health().await.is_ok();
     let status = if ready { axum::http::StatusCode::OK } else { axum::http::StatusCode::SERVICE_UNAVAILABLE };
     (status, Json(HealthResponse { ready, status: if ready { "serving" } else { "not_serving" } })).into_response()
 }

@@ -122,6 +122,10 @@ impl Registry {
         Ok(serving)
     }
 
+    pub fn health(&self) -> Result<()> {
+        self.entries.iter().try_for_each(|entry| entry.model.health())
+    }
+
     pub fn voices(&self, model: &str) -> Result<Vec<String>> {
         self.active()
             .find(|entry| entry.model.info().model_id == model)

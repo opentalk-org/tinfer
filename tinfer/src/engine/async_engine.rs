@@ -45,6 +45,10 @@ impl AsyncEngine {
         self.call(|engine| engine.get_model_infos()).await
     }
 
+    pub async fn health(&self) -> Result<()> {
+        self.call(|engine| engine.health()).await
+    }
+
     pub async fn get_voice_ids(&self, model: &str) -> Result<Vec<String>> {
         let model = model.to_owned();
         self.call(move |engine| engine.get_voice_ids(&model)).await

@@ -153,6 +153,10 @@ impl Model for CodecLm {
         self.voices.names()
     }
 
+    fn health(&self) -> Result<()> {
+        self.shared.health()
+    }
+
     fn add_voice(&self, name: &str, recording: &Recording) -> Result<()> {
         let path = self.voices.make(name, &self.voice_tool, recording)?;
         if let Err(error) = Voice::read(&path) {

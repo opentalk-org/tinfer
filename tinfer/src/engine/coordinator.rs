@@ -99,6 +99,9 @@ fn process(message: Message, state: &mut State) -> bool {
         Message::Models(reply) => {
             let _ = reply.send(Ok(registry.infos()));
         }
+        Message::Health(reply) => {
+            let _ = reply.send(registry.health());
+        }
         Message::Voices(model, reply) => {
             let _ = reply.send(registry.voices(&model));
         }

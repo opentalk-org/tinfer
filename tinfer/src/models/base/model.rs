@@ -172,4 +172,10 @@ pub trait Model: Send + Sync {
     /// model must not answer `NeedsInput`.
     fn step(&self, batch: &[StepInput]) -> Result<Vec<StepOutput>>;
     fn close(&self, stream: u64) -> Result<()>;
+    /// What keeps the model from rendering, when something does: the server then reports
+    /// itself unhealthy, to be taken out of service and restarted. A model that renders
+    /// inside `step` has nothing that could stop without a step failing.
+    fn health(&self) -> Result<()> {
+        Ok(())
+    }
 }
