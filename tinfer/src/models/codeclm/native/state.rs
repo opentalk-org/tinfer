@@ -274,17 +274,16 @@ impl State {
         Ok(raw.chunks_exact(size_of::<Slot>() / 4).map(|slot| unsafe { std::ptr::read_unaligned(slot.as_ptr().cast::<Slot>()) }).collect())
     }
 
-    /// The codes of `windows` (slot, first frame, frames) for the codec, each padded to
-    /// `frames` by repeating its last frame: int32 `[windows × frames, 8]` in the arena.
-    pub fn frames(&self, gpu: &mut Gpu, windows: &[[i32; 3]], frames: usize) -> Result<Tensor> {
-        let list = gpu.alloc(DType::I32, 1, windows.len(), 3, 0);
-        gpu.upload(&list, windows)?;
-        let output = gpu.alloc(DType::I32, 1, windows.len() * frames, CODEBOOKS, 0);
+    /// The codes of the windows `list` names, int32 `[windows, 3]` of (slot, first frame,
+    /// frames), for the codec, each padded to `frames` by repeating its last frame: int32
+    /// `[windows × frames, 8]` in the arena.
+    pub fn frames(&self, gpu: &mut Gpu, list: &Tensor, frames: usize) -> Result<Tensor> {
+        let output = gpu.alloc(DType::I32, 1, list.rows * frames, CODEBOOKS, 0);
         let params = FramesParams {
             record: self.record.ptr,
             windows: list.ptr,
             output: output.ptr,
-            count: windows.len() as i32,
+            count: list.rows as i32,
             frames: frames as i32,
             max_rows: self.max_rows as i32,
         };

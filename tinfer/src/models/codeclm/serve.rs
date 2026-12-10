@@ -1,5 +1,5 @@
-//! The loop that generates: it owns the device and runs turn after turn. A turn queues decode
-//! steps for every slot in use and only then looks at the counters the turn before left, so
+//! The loop that generates: it owns the device and runs turn after turn. A turn queues a decode
+//! step for every slot in use and only then looks at the counters the turn before left, so
 //! the device never waits for the host: while it steps, the host sends the earlier frames
 //! through the codec, on streams of their own, and hands finished audio to the engine.
 
@@ -20,8 +20,6 @@ use crate::Result;
 use crate::gpu::{Context, Event, Gpu, Pinned};
 use crate::trace::{Pulse, Spent};
 
-/// Decode steps of a turn when no listener waits for a first chunk; one step when one does.
-pub(super) const CHECK: usize = 4;
 /// Later chunks go to the codec every so many turns, a few takes' at a time.
 const LATER_TURNS: u64 = 4;
 /// Samples a take's audio fades in and out over, so it starts and ends without a click.
@@ -177,22 +175,18 @@ impl Serve {
         let generating = self.takes.iter().any(|take| take.ready.is_some() && !take.sealed && !take.cancelled && !take.resting);
         let mut queued = None;
         if generating || !rows.is_empty() {
-            // A take whose text grew has a listener waiting too: its audio stopped where it paused.
-            let urgent = !self.waiting.is_empty() || self.takes.iter().any(|take| !take.resting && (take.emitted == 0 || take.ready.is_none()));
-            let count = if urgent { 1 } else { CHECK };
+            // A turn is one step: a request that comes while several are queued waits for
+            // them all before its text is read, and one may come at any time.
             let timed = self.head.is_some() && self.takes.iter().any(|take| take.pointer.is_some());
             let mut pointed = Vec::new();
-            for step in 0..count {
-                let fill = if step == 0 { rows.as_slice() } else { &[] };
-                if timed {
-                    let spare = match self.spare_pointed.pop() {
-                        Some(spare) => spare,
-                        None => Pinned::new(self.lm.context, (self.state.capacity + FILL_ROWS) * POINTER)?,
-                    };
-                    pointed.push(spare);
-                }
-                self.steps.run(&mut self.lm, &self.state, slots, fill, &adapters[..slots + fill.len()], pointed.last_mut())?;
+            if timed {
+                let spare = match self.spare_pointed.pop() {
+                    Some(spare) => spare,
+                    None => Pinned::new(self.lm.context, (self.state.capacity + FILL_ROWS) * POINTER)?,
+                };
+                pointed.push(spare);
             }
+            self.steps.run(&mut self.lm, &self.state, slots, &rows, &adapters, pointed.last_mut())?;
             for index in going_live {
                 let take = &mut self.takes[index];
                 take.ready = Some(self.index);
@@ -248,7 +242,7 @@ impl Serve {
         }
         if !firsts.is_empty() {
             let started = Instant::now();
-            self.first.launch(&self.network, &self.state, &turn.event, firsts)?;
+            self.first.launch(&turn.event, firsts)?;
             self.hand_over(true, false)?;
             self.spent.first_audio += started.elapsed();
         }
@@ -256,7 +250,7 @@ impl Serve {
         // last chunk goes at once, since its slot is taken until that chunk has left.
         let pressing = self.previous.is_none() || self.deferred.iter().any(|item| item.window.last);
         if !self.deferred.is_empty() && (turn.index % LATER_TURNS == 0 || pressing) {
-            self.later.launch(&self.network, &self.state, &turn.event, std::mem::take(&mut self.deferred))?;
+            self.later.launch(&turn.event, std::mem::take(&mut self.deferred))?;
         }
         Ok(())
     }

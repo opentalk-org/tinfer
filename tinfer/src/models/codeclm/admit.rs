@@ -4,7 +4,7 @@
 use super::align::Pointer;
 use super::carry::Carry;
 use super::native::{CODEBOOKS, FILL_BUCKETS, FillRow, PAGE, Slot, W8_TILE};
-use super::serve::{CHECK, Serve};
+use super::serve::Serve;
 use super::shared::{Chunk, Command, Request, Stage};
 use super::take::{Heard, Take, Track, row_limit};
 use super::voices::Found;
@@ -13,9 +13,9 @@ use crate::Result;
 /// Text rows one step takes along at most.
 pub(super) const FILL_ROWS: usize = FILL_BUCKETS[FILL_BUCKETS.len() - 1];
 
-/// Rows a take may run ahead of the pages the host has given it: the steps of this turn and
-/// the next, as the host sees a turn's counters one turn late.
-pub(super) const AHEAD: usize = 2 * CHECK + 2;
+/// Rows a take may run ahead of the pages the host has given it: the step of this turn and
+/// of the next, as the host sees a turn's counters one turn late, and two to spare.
+pub(super) const AHEAD: usize = 4;
 /// The text and audio tokens around a prompt's text.
 pub(super) const FRAME: usize = 2;
 /// Turns text rows wait for a tile of their own before they take one as they are.
