@@ -1,0 +1,23 @@
+name: Server image
+
+on:
+  push:
+    branches: [main]
+
+jobs:
+  image:
+    runs-on: nixos
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the image
+        run: nix build .#tinfer-server --print-build-logs
+      - name: Push it under the commit it was built from
+        run: |
+          image="ghcr.io/${{ github.repository }}:${GITHUB_SHA:0:12}"
+          nix run nixpkgs#skopeo -- copy \
+            --dest-creds "${{ github.actor }}:${{ secrets.GITHUB_TOKEN }}" \
+            "docker-archive:$(readlink -f result)" "docker://$image"
+          echo "Pushed $image" >> "$GITHUB_STEP_SUMMARY"

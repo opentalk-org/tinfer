@@ -1,0 +1,45 @@
+# What the image serves when no other configuration is mounted over it: the codeclm model
+# from a bundle mounted at /models/codeclm.
+engine:
+  engine_timeout_ms: 5
+  queue_capacity: 64
+  shutdown_grace_ms: 30000
+
+defaults:
+  inactivity_timeout_ms: 80
+  alignment_type: word
+
+grpc:
+  enabled: true
+  address: 0.0.0.0:50051
+  max_message_bytes: 1048576
+  max_xml_bytes: 4194304
+  max_incomplete_markup_bytes: 8192
+  max_element_depth: 32
+  max_output_bytes: 4194304
+  idle_timeout_ms: 30000
+  max_connection_age_ms: 600000
+
+web:
+  enabled: true
+  websocket_enabled: true
+  address: 0.0.0.0:8000
+  output_format: mp3_44100_128
+  websocket_inactivity_timeout_seconds: 20
+  sync_alignment: false
+  auto_mode: false
+
+# The lifecycle endpoints have no authentication: they stay inside the container.
+admin:
+  enabled: true
+  address: 127.0.0.1:8001
+  drain_timeout_ms: 30000
+
+models:
+  - id: codeclm
+    model: codeclm
+    path: /models/codeclm
+    device: cuda:0
+    max_batch: 128
+    max_streams: 256
+    settings: {temperature: 0.8, top_k: 50, tag_guidance: 1.0, carry: true, seed: null, cache_gb: 6.0}
