@@ -4,6 +4,7 @@ const CONFIG: &str = r#"
 engine:
   engine_timeout_ms: 80
   queue_capacity: 64
+  shutdown_grace_ms: 30000
 defaults:
   inactivity_timeout_ms: 80
   alignment_type: word
@@ -16,6 +17,7 @@ grpc:
   max_element_depth: 32
   max_output_bytes: 4194304
   idle_timeout_ms: 30000
+  max_connection_age_ms: 600000
 web:
   enabled: true
   websocket_enabled: true

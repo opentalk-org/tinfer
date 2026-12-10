@@ -80,6 +80,8 @@ impl ModelConfig {
 pub struct EngineSettings {
     pub engine_timeout_ms: u64,
     pub queue_capacity: usize,
+    /// How long a stopping server lets its open streams finish before it ends them.
+    pub shutdown_grace_ms: u64,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -115,6 +117,9 @@ pub struct GrpcSettings {
     pub max_output_bytes: usize,
     /// Longest wait for the next input event before an incremental stream is finished.
     pub idle_timeout_ms: u64,
+    /// Longest life of a client's connection before it is told to reconnect, so that clients
+    /// with long-lived connections spread over servers started after them.
+    pub max_connection_age_ms: u64,
 }
 
 /// Model lifecycle endpoints. They have no authentication, so bind them to a private address.
@@ -160,7 +165,8 @@ impl Config {
         let invalid_grpc =
             [grpc.max_message_bytes, grpc.max_xml_bytes, grpc.max_incomplete_markup_bytes, grpc.max_element_depth, grpc.max_output_bytes]
                 .contains(&0)
-                || grpc.idle_timeout_ms == 0;
+                || grpc.idle_timeout_ms == 0
+                || grpc.max_connection_age_ms == 0;
         if self.engine.queue_capacity == 0
             || invalid_model
             || invalid_web
