@@ -223,6 +223,13 @@ pub const W8_SHARES: usize = 8;
 /// Rows of the product's largest tile. Rows past a whole number of them cost a further read
 /// of the weights, which is most of what a tile costs.
 pub const W8_TILE: usize = 128;
+/// Rows a block can take, largest first.
+const W8_TILES: [usize; 4] = [W8_TILE, 64, 32, 16];
+/// Rows from which a step spends its time multiplying rather than reading weights.
+const W8_MANY: usize = 96;
+/// Blocks a product of many rows starts at least, more than the device has
+/// multiprocessors: with fewer, some of them run nothing while the others multiply.
+const W8_FILL: usize = 200;
 /// Outputs past which a block takes 128 of them instead of 64.
 const W8_WIDE: usize = 8192;
 
@@ -247,22 +254,29 @@ fn product(gpu: &mut Gpu, weight: &Quantized, input: &Tensor, output: &Tensor, s
     let wide = split > 1 || outputs > W8_WIDE;
     let block = if wide { 128 } else { 64 };
     assert!(outputs % block == 0 && inputs % (split * W8_CHUNK) == 0, "a {inputs} by {outputs} product does not tile");
-    // Each tile of rows reads the weights again, so rows go in the largest tiles, and what
-    // is left over in the smallest tile that holds it: a few rows must not pay for many.
-    let whole = input.rows / W8_TILE * W8_TILE;
+    // A block takes a tile of rows, and each tile reads the weights again. A step of a few
+    // rows spends its time reading them, so its rows go in the largest tiles. A step of many
+    // spends it multiplying, and a product of few outputs in tiles of many rows would start
+    // fewer blocks than the device runs at once: its rows go in the largest tiles that still
+    // fill it. What is left over goes in the smallest tile that holds it.
+    let of_tile = outputs / block * split;
+    let filling = W8_TILES.into_iter().find(|tile| input.rows >= W8_MANY && of_tile * (input.rows / tile) >= W8_FILL).unwrap_or(W8_TILE);
+    let whole = input.rows / filling * filling;
     for (start, end) in [(0, whole), (whole, input.rows)] {
         if start == end {
             continue;
         }
-        let (name, tile): (&'static str, usize) = match (end - start, wide) {
-            (..=16, false) => ("codeclm_w8_16_64", 16),
-            (..=32, false) => ("codeclm_w8_32_64", 32),
-            (..=64, false) => ("codeclm_w8_64_64", 64),
-            (_, false) => ("codeclm_w8_128_64", W8_TILE),
-            (..=16, true) => ("codeclm_w8_16_128", 16),
-            (..=32, true) => ("codeclm_w8_32_128", 32),
-            (..=64, true) => ("codeclm_w8_64_128", 64),
-            (_, true) => ("codeclm_w8_128_128", W8_TILE),
+        let tile = if end == whole { filling } else { W8_TILES.into_iter().rev().find(|tile| *tile >= end - start).unwrap() };
+        let name: &'static str = match (tile, wide) {
+            (16, false) => "codeclm_w8_16_64",
+            (32, false) => "codeclm_w8_32_64",
+            (64, false) => "codeclm_w8_64_64",
+            (128, false) => "codeclm_w8_128_64",
+            (16, true) => "codeclm_w8_16_128",
+            (32, true) => "codeclm_w8_32_128",
+            (64, true) => "codeclm_w8_64_128",
+            (128, true) => "codeclm_w8_128_128",
+            _ => unreachable!("no kernel takes tiles of {tile} rows"),
         };
         let params = W8Params {
             x: input.ptr,
