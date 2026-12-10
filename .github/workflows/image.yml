@@ -6,12 +6,18 @@ on:
 
 jobs:
   image:
-    runs-on: nixos
+    runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
     steps:
       - uses: actions/checkout@v4
+      # The CUDA toolkit and the image need more room than a hosted runner has free.
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      - uses: cachix/install-nix-action@v31
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
       - name: Build the image
         run: nix build .#tinfer-server --print-build-logs
       - name: Push it under the commit it was built from
