@@ -1,7 +1,8 @@
 //! The loop that generates: it owns the device and runs turn after turn. A turn queues a decode
-//! step for every slot in use and only then looks at the counters the turn before left, so
-//! the device never waits for the host: while it steps, the host sends the earlier frames
-//! through the codec, on streams of their own, and hands finished audio to the engine.
+//! step for every slot in use as soon as the step before is done, and only then looks at the
+//! counters that step left, so the device waits for the host no longer than queueing takes:
+//! while it steps, the host sends the earlier frames through the codec, on streams of their
+//! own, and hands finished audio to the engine.
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::path::PathBuf;
@@ -206,6 +207,14 @@ impl Serve {
         let resting = self.previous.is_none();
         self.hand_over(resting, resting)?;
         let working = self.takes.iter().any(|take| !take.resting) || !self.waiting.is_empty() || !self.extensions.is_empty();
+        // The next turn queues its step once this one's is done, not behind it: a request
+        // that comes while a step runs is in the next step, where one queued ahead would
+        // keep it waiting a whole step more. The device idles for as long as queueing takes.
+        if let Some(running) = &self.previous {
+            let started = Instant::now();
+            running.event.wait()?;
+            self.spent.steps += started.elapsed();
+        }
         Ok(working || self.previous.is_some() || self.first.busy() || self.later.busy())
     }
 
