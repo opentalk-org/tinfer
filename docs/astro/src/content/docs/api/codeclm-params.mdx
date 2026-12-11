@@ -20,6 +20,7 @@ through `StreamParams.model`. Missing and unknown fields are rejected.
 | `carry` | Whether a sentence continues from the text and audio of the sentence before it in its stream |
 | `seed` | Fixed seed or null for a new one per stream. A seed fixes the codes; where chunks meet, samples can differ slightly between runs |
 | `cache_gb` | Device memory for attention keys and values, shared by all streams and cached voices |
+| `cached_voices` | Voices kept ready at once; one more makes the voice unused longest give way |
 | `adapter_rank` | The largest rank an adapter may have, a multiple of 16; 0 for a model that takes no adapters |
 | `adapter_gb` | Device memory for the adapters loaded at once |
 
@@ -31,14 +32,17 @@ models:
     device: cuda:0
     max_batch: 32
     max_streams: 256
-    settings: {temperature: 0.8, top_k: 50, tag_guidance: 1.0, carry: true, seed: null, cache_gb: 6.0, adapter_rank: 0, adapter_gb: 0.0}
+    settings: {temperature: 0.8, top_k: 50, tag_guidance: 1.0, carry: true, seed: null, cache_gb: 6.0, cached_voices: 16, adapter_rank: 0, adapter_gb: 0.0}
 ```
 
 `max_batch` is how many sentences generate at once; further ones wait their turn. A
 sentence takes pages of `cache_gb` as it grows, about 9.4 MB for each 2.5 s of audio or 64
-text tokens, and is admitted once its text fits. A sentence that needs a page when none is
-free ends there, so size `cache_gb` for `max_batch` sentences of the usual length plus the
-cached voices.
+text tokens. It is admitted once the cache has room for its text and the audio expected of
+it, a second and 0.4 s for each text token, beside what the running sentences are expected
+to take yet. A sentence that needs a page when none is free pauses until one is, and goes on
+from the same place; its listener hears a gap. Only when every running sentence is paused
+is the youngest ended there, so that the others have room. `tinfer_cache_free_pages`,
+`tinfer_cache_pages` and `tinfer_cache_waits_total` show how close a server comes to that.
 
 ## Text that is still arriving
 

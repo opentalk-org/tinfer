@@ -63,6 +63,10 @@ impl Pool {
         self.table_rows - 1
     }
 
+    pub fn pages(&self) -> usize {
+        self.pages
+    }
+
     pub fn free_pages(&self) -> usize {
         self.free.len()
     }

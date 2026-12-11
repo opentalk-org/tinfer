@@ -7,6 +7,7 @@ use std::time::Instant;
 
 use super::align::Pointer;
 use super::native::{CODEBOOKS, PAGE, Slot, TABLE_PAGES};
+use super::room::Wait;
 use crate::AlignmentType;
 use crate::gpu::{Event, Pinned};
 
@@ -43,11 +44,6 @@ pub(super) struct Track {
 }
 
 impl Track {
-    /// Pages for its prompt and the take's `rows` generated rows, within what a table lists.
-    pub fn pages_for(&self, rows: usize) -> usize {
-        (self.prompt() - self.own + rows).div_ceil(PAGE).min(TABLE_PAGES)
-    }
-
     /// Rows of its prompt.
     pub fn prompt(&self) -> usize {
         self.tokens.len() + self.codes.len()
@@ -65,6 +61,7 @@ pub(super) struct Heard {
     pub tail: f64,
     /// Its pointer stood so long that the take was let end with words unsaid.
     pub lost: bool,
+    pub wait: Wait,
 }
 
 /// Samples of the 80 ms a take's end is judged by.
@@ -75,7 +72,7 @@ const PACE: Range<usize> = 3..40;
 
 impl Heard {
     pub fn new() -> Self {
-        Self { started: Instant::now(), first_audio: None, energy: 0.0, samples: 0, tail: 0.0, lost: false }
+        Self { started: Instant::now(), first_audio: None, energy: 0.0, samples: 0, tail: 0.0, lost: false, wait: Wait::default() }
     }
 
     /// Notes a chunk of the take's audio as it leaves.
@@ -168,6 +165,7 @@ impl Take {
         [
             ("unsaid", said.is_some_and(|said| said < self.words.len())),
             ("lost", self.heard.lost),
+            ("cut", self.heard.wait.cut),
             ("runaway", self.rows >= self.sampling.cap as usize),
             ("loud_end", self.heard.tail > 0.25 * level),
             ("pace", !self.words.is_empty() && !PACE.contains(&pace)),
@@ -284,14 +282,5 @@ mod tests {
         assert_eq!(row_limit(10, 12), 264);
         assert_eq!(row_limit(500, 502), 2048);
         assert_eq!(row_limit(500, 2000), 48 * 64 - 2001);
-    }
-
-    #[test]
-    fn pages_cover_the_prompt_and_the_rows() {
-        let track = Track { slot: 0, tokens: vec![0; 20], codes: vec![[0; 8]; 10], own: 0, filled: 0, pages: Vec::new() };
-        assert_eq!((track.pages_for(34), track.pages_for(35), track.pages_for(100_000)), (1, 2, 48));
-        // Rows it generated and runs again with a longer text are counted once.
-        let again = Track { own: 6, ..track };
-        assert_eq!((again.pages_for(40), again.pages_for(41)), (1, 2));
     }
 }

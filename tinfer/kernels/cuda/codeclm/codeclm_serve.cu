@@ -29,6 +29,7 @@ struct Slot {
   float temperature;
   unsigned int seed;
   int open;           // more of its text is to come: it does not sample the end code
+  int held;           // stopped where it is, with rows still to record
 };
 
 // A uniform number in (0, 1) for one logit of one row of one stream, the same on every run.
@@ -172,12 +173,15 @@ struct AdvanceParams {
 // late and the stream ends a fixed number of rows after codebook 0's end code; records it for
 // a live slot; and writes the row the slot feeds this pass. A slot that is not live feeds a
 // row too, at the position it stands on, which the row that later really takes it overwrites.
+// A held slot feeds its last row again where that row stands: its hidden state stays the one
+// its next row is sampled from, so it goes on as if it had not stopped.
 extern "C" __global__ void codeclm_advance(AdvanceParams p) {
   const int index = blockIdx.x * blockDim.x + threadIdx.x;
   if (index >= p.count) return;
   Slot& slot = reinterpret_cast<Slot*>(p.slots)[index];
   const int* sampled = reinterpret_cast<const int*>(p.sampled) + index * kCodebooks;
-  const bool live = slot.live != 0;
+  const bool live = slot.live != 0 && slot.held == 0;
+  const bool again = slot.live != 0 && slot.held != 0 && slot.count > 0;
   const bool in_delay = slot.delay < kCodebooks;
   int codes[kCodebooks];
   for (int c = 0; c < kCodebooks; ++c) codes[c] = in_delay && c >= slot.delay + 1 ? kBeginCode : sampled[c];
@@ -186,12 +190,15 @@ extern "C" __global__ void codeclm_advance(AdvanceParams p) {
   if (counting) slot.countdown -= 1;
   const bool ended = counting && slot.countdown <= 0;
   if (live && !in_delay && !counting && codes[0] == kEndCode) slot.countdown = kTailRows;
+  int* row = reinterpret_cast<int*>(p.record) + ((long long)index * p.max_rows + min(slot.count - again, p.max_rows - 1)) * kCodebooks;
   if (live) {
-    int* row = reinterpret_cast<int*>(p.record) + ((long long)index * p.max_rows + min(slot.count, p.max_rows - 1)) * kCodebooks;
     for (int c = 0; c < kCodebooks; ++c) row[c] = codes[c];
     slot.count += 1;
   }
-  const int position = min(slot.fill, p.max_position);
+  if (again) {
+    for (int c = 0; c < kCodebooks; ++c) codes[c] = row[c];
+  }
+  const int position = min(slot.fill - again, p.max_position);
   reinterpret_cast<int*>(p.rows.tokens)[index] = -1;
   for (int c = 0; c < kCodebooks; ++c) reinterpret_cast<int*>(p.rows.codes)[index * kCodebooks + c] = codes[c];
   reinterpret_cast<int*>(p.rows.prefix_table)[index] = slot.voice_table;
@@ -200,7 +207,7 @@ extern "C" __global__ void codeclm_advance(AdvanceParams p) {
   reinterpret_cast<int*>(p.rows.position)[index] = position;
   reinterpret_cast<int*>(p.rows.rotary)[index] = slot.prefix_length + position;
   if (live) slot.fill += 1;
-  slot.live = live && !ended && slot.count < slot.cap;
+  if (live) slot.live = !ended && slot.count < slot.cap;
 }
 
 struct KeepParams {

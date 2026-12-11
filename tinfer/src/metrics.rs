@@ -32,6 +32,10 @@ pub(crate) struct Metrics {
     pub turn: Histogram,
     pub generating: IntGauge,
     pub waiting: IntGauge,
+    pub cache_pages: IntGauge,
+    pub cache_free_pages: IntGauge,
+    /// Takes a serving loop stopped for want of cache: paused until pages came, or cut.
+    pub cache_waits: IntCounterVec,
 }
 
 pub(crate) static METRICS: LazyLock<Metrics> = LazyLock::new(|| Metrics {
@@ -50,6 +54,10 @@ pub(crate) static METRICS: LazyLock<Metrics> = LazyLock::new(|| Metrics {
     turn: register_histogram!("tinfer_turn_seconds", "One turn of a model's serving loop", TURNS.to_vec()).expect("metric registers once"),
     generating: register_int_gauge!("tinfer_generating", "Takes a serving loop is generating").expect("metric registers once"),
     waiting: register_int_gauge!("tinfer_waiting", "Units waiting for a place in a serving loop").expect("metric registers once"),
+    cache_pages: register_int_gauge!("tinfer_cache_pages", "Pages of a serving loop's key and value cache").expect("metric registers once"),
+    cache_free_pages: register_int_gauge!("tinfer_cache_free_pages", "Cache pages no take or voice holds").expect("metric registers once"),
+    cache_waits: register_int_counter_vec!("tinfer_cache_waits_total", "Takes stopped for want of cache pages, by outcome", &["outcome"])
+        .expect("metric registers once"),
 });
 
 async fn scrape() -> ([(axum::http::HeaderName, &'static str); 1], String) {

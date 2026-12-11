@@ -7,6 +7,7 @@
 //! generated so far, run again as its prompt.
 
 use std::collections::VecDeque;
+use std::mem::offset_of;
 
 use super::admit::{AHEAD, FRAME};
 use super::align::Pointer;
@@ -119,6 +120,7 @@ impl Serve {
                 tts.take.words_said = take.pointer.as_ref().map(Pointer::said),
                 tts.take.first_audio_ms = take.heard.first_audio.map(|at| at.duration_since(take.heard.started).as_millis() as u64),
                 tts.take.total_ms = take.heard.started.elapsed().as_millis() as u64,
+                tts.take.cache_wait_ms = take.heard.wait.total.as_millis() as u64,
                 tts.take.suspect = suspects.join(","),
                 "Take finished"
             );
@@ -165,7 +167,7 @@ impl Serve {
             }
             if take.pause.is_some() {
                 for track in &take.tracks {
-                    self.state.set_live(&mut self.lm, track.slot, false)?;
+                    self.state.switch(&mut self.lm, track.slot, offset_of!(Slot, live), false)?;
                 }
             }
             // The model ends some takes with their last words unsaid or cut, most often when
@@ -176,7 +178,7 @@ impl Serve {
             take.heard.lost |= free && pointer.left() != 0;
             take.held &= !free;
             for track in take.tracks.iter().filter(|_| free) {
-                self.state.set_open(&mut self.lm, track.slot, false)?;
+                self.state.switch(&mut self.lm, track.slot, offset_of!(Slot, open), false)?;
             }
             let stop = (after - pointer.stood() + SPARE_ROWS + TOKEN_ROWS * pointer.ahead()).min(take.limit);
             if take.until.is_none() && stop != take.sampling.cap as usize {

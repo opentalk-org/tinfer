@@ -46,4 +46,4 @@ models:
     device: cuda:0
     max_batch: 128
     max_streams: 256
-    settings: {temperature: 0.8, top_k: 50, tag_guidance: 1.0, carry: true, seed: null, cache_gb: 6.0, adapter_rank: 0, adapter_gb: 0.0}
+    settings: {temperature: 0.8, top_k: 50, tag_guidance: 1.0, carry: true, seed: null, cache_gb: 6.0, cached_voices: 16, adapter_rank: 0, adapter_gb: 0.0}

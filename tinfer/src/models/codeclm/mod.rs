@@ -27,6 +27,7 @@ mod flow;
 mod lanes;
 mod manifest;
 mod native;
+mod room;
 mod serve;
 mod settings;
 mod shared;
@@ -99,7 +100,7 @@ pub fn load(config: &ModelConfig) -> Result<Arc<dyn Model>> {
     let shared = Arc::new(Shared::default());
     // A unit holds two slots when its tags are guided.
     let adapters = (params.adapter_rank, (f64::from(params.adapter_gb) * 1e9) as usize);
-    let serve = Serve::new(context, network, head, vocabulary.frame()?, 2 * config.max_batch, (f64::from(params.cache_gb) * 1e9) as usize, adapters, shared.clone())?;
+    let serve = Serve::new(context, network, head, vocabulary.frame()?, 2 * config.max_batch, (f64::from(params.cache_gb) * 1e9) as usize, params.cached_voices, adapters, shared.clone())?;
     let serve = std::thread::Builder::new().name("codeclm-serve".into()).spawn(move || serve.run()).map_err(|error| Error::Inference(error.to_string()))?;
     let voices = VoiceFiles::scan(&config.path.join("voices"))?;
     let adapters = AdapterFiles::scan(&config.path.join("adapters"))?;
@@ -203,7 +204,7 @@ impl Model for CodecLm {
     }
 
     fn fixed_settings(&self) -> &'static [&'static str] {
-        &["cache_gb", "adapter_rank", "adapter_gb"]
+        &["cache_gb", "cached_voices", "adapter_rank", "adapter_gb"]
     }
 
     fn open(&self, stream: u64, spec: &SessionSpec) -> Result<()> {

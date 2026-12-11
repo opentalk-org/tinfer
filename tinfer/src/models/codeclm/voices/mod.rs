@@ -15,8 +15,6 @@ use voice::Voice;
 use crate::Result;
 use crate::gpu::Gpu;
 
-/// Voices kept at once.
-pub(super) const VOICE_TABLES: usize = 16;
 /// Rows of a pass while a voice's prefix is filled in.
 pub(super) const VOICE_ROWS: usize = 128;
 
@@ -37,8 +35,9 @@ pub(super) struct Voices {
 }
 
 impl Voices {
-    pub fn new(first_table: usize) -> Self {
-        Self { cached: (0..VOICE_TABLES).map(|_| None).collect(), first_table, clock: 0 }
+    /// Keeps `count` voices at once, in the tables from `first_table` on.
+    pub fn new(first_table: usize, count: usize) -> Self {
+        Self { cached: (0..count).map(|_| None).collect(), first_table, clock: 0 }
     }
 
     pub fn table(&self, voice: usize) -> usize {

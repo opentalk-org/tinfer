@@ -5,6 +5,7 @@
 //! own, and hands finished audio to the engine.
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::mem::offset_of;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
@@ -16,7 +17,7 @@ use super::native::{Adapters, FillRow, Network, POINTER, PointerHead, Pool, ROW_
 use super::shared::{Chunk, Request, Shared, Stage};
 use super::take::{MAX_ROWS, Take};
 use super::tokens::Frame;
-use super::voices::{VOICE_ROWS, VOICE_TABLES, Voices};
+use super::voices::{VOICE_ROWS, Voices};
 use crate::Result;
 use crate::gpu::{Context, Event, Gpu, Pinned};
 use crate::trace::{Pulse, Spent};
@@ -76,11 +77,11 @@ pub(super) struct Serve {
 }
 
 impl Serve {
-    /// A loop for `slots` slots on `context`, its arenas sized for the largest pass, with
-    /// adapters of at most `adapter_rank` in `adapter_bytes` of device memory.
-    pub fn new(context: Context, network: Network, head: Option<PointerHead>, frame: Frame, slots: usize, cache_bytes: usize, (adapter_rank, adapter_bytes): (usize, usize), shared: Arc<Shared>) -> Result<Self> {
+    /// A loop for `slots` slots on `context`, its arenas sized for the largest pass, with `voices`
+    /// voices kept ready and adapters of at most `adapter_rank` in `adapter_bytes` of device memory.
+    pub fn new(context: Context, network: Network, head: Option<PointerHead>, frame: Frame, slots: usize, cache_bytes: usize, voices: usize, (adapter_rank, adapter_bytes): (usize, usize), shared: Arc<Shared>) -> Result<Self> {
         let slots = slots.next_multiple_of(ROW_STEP);
-        let pool = Pool::new(context, Pool::pages_in(cache_bytes), slots + VOICE_TABLES + 1)?;
+        let pool = Pool::new(context, Pool::pages_in(cache_bytes), slots + voices + 1)?;
         let state = State::new(context, slots, MAX_ROWS, FILL_ROWS)?;
         let mut lm = Gpu::urgent(context)?;
         let trash = pool.trash() as i32;
@@ -100,7 +101,7 @@ impl Serve {
             first: Lane::new(context, &network, &state, true, FIRST)?,
             later: Lane::new(context, &network, &state, false, LATER)?,
             snapshots: [Pinned::new(context, slots)?, Pinned::new(context, slots)?],
-            voices: Voices::new(slots),
+            voices: Voices::new(slots, voices),
             adapters,
             free_slots: (0..slots).collect(),
             carried: HashMap::new(),
@@ -192,7 +193,7 @@ impl Serve {
                 let take = &mut self.takes[index];
                 take.ready = Some(self.index);
                 for track in &take.tracks {
-                    self.state.set_live(&mut self.lm, track.slot, true)?;
+                    self.state.switch(&mut self.lm, track.slot, offset_of!(Slot, live), true)?;
                 }
             }
             self.state.read_later(&mut self.lm, &mut self.snapshots[(self.index % 2) as usize], slots)?;

@@ -3,7 +3,8 @@
 
 use super::align::Pointer;
 use super::carry::Carry;
-use super::native::{CODEBOOKS, FILL_BUCKETS, FillRow, PAGE, Slot, W8_TILE};
+use super::native::{CODEBOOKS, FILL_BUCKETS, FillRow, PAGE, Slot, TABLE_PAGES, W8_TILE};
+use super::room::expected_rows;
 use super::serve::Serve;
 use super::shared::{Chunk, Command, Request, Stage};
 use super::take::{Heard, Take, Track, row_limit};
@@ -41,7 +42,7 @@ impl Serve {
     }
 
     /// Gives waiting requests slots, oldest first, while the pool has pages for their text
-    /// and one to spare for every track running. A request that continues its stream's unit
+    /// and the audio expected of it, beside the pages the running takes are expected to need yet. A request that continues its stream's unit
     /// before it waits for that one's audio and lets others pass.
     pub(super) fn admit(&mut self) -> Result<()> {
         self.preload()?;
@@ -55,8 +56,8 @@ impl Serve {
             let request = &self.waiting[position];
             let prompts = std::iter::once(&request.ids).chain(&request.plain);
             let carried = self.carried_rows(request);
-            let needed = prompts.clone().map(|ids| (ids.len() + FRAME + carried + AHEAD).div_ceil(PAGE)).sum::<usize>();
-            let running = self.takes.iter().map(|take| take.tracks.len()).sum::<usize>();
+            let needed = prompts.clone().map(|ids| (ids.len() + FRAME + carried + AHEAD + expected_rows(ids.len())).div_ceil(PAGE).min(TABLE_PAGES)).sum::<usize>();
+            let running = self.takes.iter().map(Take::pages_to_come).sum::<usize>();
             if self.free_slots.len() < prompts.count() {
                 break;
             }
@@ -213,28 +214,6 @@ impl Serve {
         let bucket = *FILL_BUCKETS.iter().find(|bucket| **bucket >= rows.len()).expect("a step's text rows fit the largest bucket");
         rows.resize(bucket, pad);
         (rows, keys, live)
-    }
-
-    /// Pages under the rows each generating take may record before the host looks again.
-    /// A take the pool has no page for stops where it is: its audio ends early.
-    pub(super) fn grow(&mut self) -> Result<()> {
-        for take in self.takes.iter_mut().filter(|take| take.ready.is_some() && !take.ended && !take.cancelled) {
-            for track in &mut take.tracks {
-                let wanted = track.pages_for(take.rows + AHEAD);
-                if wanted <= track.pages.len() {
-                    continue;
-                }
-                while self.pool.free_pages() < wanted - track.pages.len() && self.voices.evict(&mut self.pool) {}
-                match self.pool.take(wanted - track.pages.len()) {
-                    Some(pages) => {
-                        track.pages.extend(pages);
-                        self.pool.list(&mut self.lm, track.slot, &track.pages)?;
-                    }
-                    None => self.state.set_live(&mut self.lm, track.slot, false)?,
-                }
-            }
-        }
-        Ok(())
     }
 
     /// Gives back the slots of takes whose stream closed, once no codec job holds them.

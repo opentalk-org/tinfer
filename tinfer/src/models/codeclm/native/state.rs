@@ -41,6 +41,8 @@ pub struct Slot {
     /// After a finished sentence the model would end at a few words of the next instead of
     /// starting on them, and it ends some takes with their text unsaid.
     pub open: i32,
+    /// Stopped where it is, with rows still to record: it goes on from the same row.
+    pub held: i32,
 }
 
 /// A prompt row the host adds to a step, after the slots' rows.
@@ -153,16 +155,11 @@ impl State {
         gpu.upload(&Tensor { ptr, dtype: DType::I32, batch: 1, rows: 1, cols: size_of::<Slot>() / size_of::<i32>(), halo: 0 }, &[slot])
     }
 
-    /// Starts or stops a slot's generating, leaving the rest of it as it is.
-    pub fn set_live(&self, gpu: &mut Gpu, index: usize, live: bool) -> Result<()> {
-        let ptr = self.slots.ptr + (index * size_of::<Slot>()) as u64;
-        gpu.upload(&Tensor { ptr, dtype: DType::I32, batch: 1, rows: 1, cols: 1, halo: 0 }, &[i32::from(live)])
-    }
-
-    /// Sets whether a slot is kept from sampling the end code, from its next row on.
-    pub fn set_open(&self, gpu: &mut Gpu, index: usize, open: bool) -> Result<()> {
-        let ptr = self.slots.ptr + (index * size_of::<Slot>() + std::mem::offset_of!(Slot, open)) as u64;
-        gpu.upload(&Tensor { ptr, dtype: DType::I32, batch: 1, rows: 1, cols: 1, halo: 0 }, &[i32::from(open)])
+    /// Sets the switch of a slot that is `offset` bytes into it (`live`, `open` or `held`),
+    /// from its next row on and leaving the rest of it as it is.
+    pub fn switch(&self, gpu: &mut Gpu, index: usize, offset: usize, on: bool) -> Result<()> {
+        let ptr = self.slots.ptr + (index * size_of::<Slot>() + offset) as u64;
+        gpu.upload(&Tensor { ptr, dtype: DType::I32, batch: 1, rows: 1, cols: 1, halo: 0 }, &[i32::from(on)])
     }
 
     /// Sets the rows a slot may record, from its next row on.
