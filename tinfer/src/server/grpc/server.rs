@@ -56,6 +56,8 @@ impl GrpcServer {
         let task = tokio::spawn(async move {
             let result = tonic::transport::Server::builder()
                 .max_connection_age(age)
+                .http2_keepalive_interval(Some(KEEPALIVE_EVERY))
+                .http2_keepalive_timeout(Some(KEEPALIVE_WAIT))
                 .add_service(health_service)
                 .add_service(service)
                 .serve_with_incoming_shutdown(TcpListenerStream::new(listener).map(nodelay), async move {
@@ -94,6 +96,12 @@ impl GrpcServer {
     }
 }
 
+/// How often a connection is pinged and how long its answer may take. A client that is gone
+/// without closing, as behind a network that dropped, would otherwise keep its streams open
+/// until each ran into its own timeout.
+const KEEPALIVE_EVERY: Duration = Duration::from_secs(20);
+const KEEPALIVE_WAIT: Duration = Duration::from_secs(10);
+
 /// How often the health service asks the models whether they can render.
 const HEALTH_EVERY: Duration = Duration::from_secs(2);
 
@@ -101,8 +109,10 @@ const HEALTH_EVERY: Duration = Duration::from_secs(2);
 /// gRPC health service takes the server out of service, and logs each change once.
 async fn watch_models(engine: AsyncEngine, mut reporter: HealthReporter, mut stop: watch::Receiver<bool>) {
     let mut healthy = true;
-    while tokio::time::timeout(HEALTH_EVERY, stop.wait_for(|stop| *stop)).await.is_err() {
-        let health = engine.health().await;
+    // The first look comes before the first wait: a server that starts with no model is
+    // not reported as serving for its first seconds.
+    loop {
+        let health = engine.ready().await;
         match (&health, healthy) {
             (Err(error), true) => {
                 tracing::error!(error.message = %error, "Model unhealthy");
@@ -115,6 +125,9 @@ async fn watch_models(engine: AsyncEngine, mut reporter: HealthReporter, mut sto
             _ => {}
         }
         healthy = health.is_ok();
+        if tokio::time::timeout(HEALTH_EVERY, stop.wait_for(|stop| *stop)).await.is_ok() {
+            break;
+        }
     }
 }
 

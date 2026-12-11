@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, RwLock};
 
@@ -21,25 +22,37 @@ pub struct AdapterFiles {
     /// those passed over as no adapters of the model.
     seen: Mutex<BTreeMap<String, Stamp>>,
     passed: Mutex<BTreeMap<String, Stamp>>,
+    /// The listed adapters whose weights the last look did not find.
+    missed: Mutex<BTreeSet<String>>,
 }
 
 impl AdapterFiles {
     /// The adapters in `folder`, which a model without any need not have.
     pub fn scan(folder: &Path) -> Result<Self> {
         let adapters = Self::read(folder)?.into_keys().collect();
-        Ok(Self { folder: folder.to_owned(), adapters: RwLock::new(adapters), seen: Mutex::default(), passed: Mutex::default() })
+        Ok(Self { folder: folder.to_owned(), adapters: RwLock::new(adapters), seen: Mutex::default(), passed: Mutex::default(), missed: Mutex::default() })
     }
 
-    /// The folders of `folder` that hold weights, each with its weights' stamp.
+    /// The folders of `folder` that hold weights, each with its weights' stamp. A folder that
+    /// cannot be read is an error and not an empty one, which would read as every adapter
+    /// deleted.
     fn read(folder: &Path) -> Result<BTreeMap<String, Stamp>> {
         let mut found = BTreeMap::new();
-        if folder.is_dir() {
-            for entry in fs::read_dir(folder).map_err(|error| Error::Validation(format!("{}: {error}", folder.display())))? {
-                let path = entry.map_err(|error| Error::Validation(error.to_string()))?.path();
-                if path.join(WEIGHTS).is_file() {
-                    found.insert(path.file_name().expect("a folder entry has a name").to_string_lossy().into_owned(), stamp(&path.join(WEIGHTS))?);
-                }
-            }
+        let unreadable = |path: &Path, error: std::io::Error| Error::Validation(format!("{}: {error}", path.display()));
+        let entries = match fs::read_dir(folder) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(found),
+            Err(error) => return Err(unreadable(folder, error)),
+        };
+        for entry in entries {
+            let path = entry.map_err(|error| unreadable(folder, error))?.path();
+            let weights = path.join(WEIGHTS);
+            match fs::metadata(&weights) {
+                Ok(data) if data.is_file() => found.insert(path.file_name().expect("a folder entry has a name").to_string_lossy().into_owned(), stamp(&weights)?),
+                Ok(_) => None,
+                Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => None,
+                Err(error) => return Err(unreadable(&weights, error)),
+            };
         }
         Ok(found)
     }
@@ -77,12 +90,16 @@ impl AdapterFiles {
     /// folder that is new is returned once a second look finds its weights as the first did,
     /// as a file being copied grows between looks; it is not listed until `list` is called,
     /// or is passed over with `pass` when the weights are not the model's. Adapters whose
-    /// folders are gone are unlisted.
+    /// weights two looks in a row did not find are unlisted: a folder on a network can be
+    /// listed short for a moment.
     pub fn changes(&self) -> Result<(Vec<String>, Vec<String>)> {
         let now = Self::read(&self.folder)?;
         let mut adapters = self.adapters.write().expect("adapter list lock poisoned");
-        let gone = adapters.iter().filter(|name| !now.contains_key(*name)).cloned().collect::<Vec<_>>();
-        adapters.retain(|name| now.contains_key(name));
+        let mut missed = self.missed.lock().expect("adapter stamps lock poisoned");
+        let missing = adapters.iter().filter(|name| !now.contains_key(*name)).cloned().collect::<BTreeSet<_>>();
+        let gone = missing.intersection(&missed).cloned().collect::<Vec<_>>();
+        adapters.retain(|name| !gone.contains(name));
+        *missed = missing;
         let mut seen = self.seen.lock().expect("adapter stamps lock poisoned");
         let passed = self.passed.lock().expect("adapter stamps lock poisoned");
         let settled = |(name, stamp): (&String, &Stamp)| !adapters.contains(name) && seen.get(name) == Some(stamp) && passed.get(name) != Some(stamp);
@@ -163,6 +180,7 @@ mod tests {
         assert_eq!(adapters.changes().unwrap().0, Vec::<String>::new());
 
         fs::remove_dir_all(folder.join("warm")).unwrap();
+        assert_eq!(adapters.changes().unwrap().1, Vec::<String>::new(), "one look that misses it unlists nothing");
         assert_eq!(adapters.changes().unwrap().1, ["warm"]);
         fs::remove_dir_all(folder).unwrap();
     }

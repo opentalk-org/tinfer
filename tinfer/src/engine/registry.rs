@@ -130,8 +130,10 @@ impl Registry {
         Ok(serving)
     }
 
+    /// Whether what is loaded can render. Nothing loaded is no failure here: a server may
+    /// start empty and be given its models later, and must not be restarted for that.
     pub fn health(&self) -> Result<()> {
-        self.entries.iter().try_for_each(|entry| entry.model.health())
+        self.entries.iter().try_for_each(|entry| entry.model.health().and_then(|()| entry.workers.health()))
     }
 
     /// The voices of `model`, which its variants share.

@@ -61,7 +61,7 @@ pub(super) fn router(engine: AsyncEngine, health: Arc<HealthState>, settings: cr
 }
 
 async fn health_status(State(app): State<App>) -> Response {
-    let ready = app.health.ready() && app.engine.health().await.is_ok();
+    let ready = app.health.ready() && app.engine.ready().await.is_ok();
     let status = if ready { axum::http::StatusCode::OK } else { axum::http::StatusCode::SERVICE_UNAVAILABLE };
     (status, Json(HealthResponse { ready, status: if ready { "serving" } else { "not_serving" } })).into_response()
 }
@@ -74,7 +74,7 @@ async fn live(State(app): State<App>) -> Response {
 }
 
 async fn ready(State(app): State<App>) -> Response {
-    let ready = app.health.ready() && app.engine.health().await.is_ok();
+    let ready = app.health.ready() && app.engine.ready().await.is_ok();
     let status = if ready { axum::http::StatusCode::OK } else { axum::http::StatusCode::SERVICE_UNAVAILABLE };
     (status, Json(HealthResponse { ready, status: if ready { "serving" } else { "not_serving" } })).into_response()
 }

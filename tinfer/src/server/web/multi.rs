@@ -64,6 +64,8 @@ async fn session(
             },
             output = output_rx.recv() => match output {
                 Some((token, Ok((Some(chunk), _)))) => {
+                    // A context that still speaks is not inactive.
+                    deadline.as_mut().reset(tokio::time::Instant::now() + query.inactivity_timeout);
                     let context = contexts.get_mut(token);
                     let alignment = if query.sync_alignment { chunk.alignment.clone() } else { None };
                     match context.encoder.push(&chunk) {

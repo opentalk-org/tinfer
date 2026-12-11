@@ -103,7 +103,8 @@ pub fn load(config: &ModelConfig) -> Result<Arc<dyn Model>> {
     // A unit holds two slots when its tags are guided.
     let adapters = (params.adapter_rank, (f64::from(params.adapter_gb) * 1e9) as usize);
     let serve = Serve::new(context, network, head, vocabulary.frame()?, 2 * config.max_batch, (f64::from(params.cache_gb) * 1e9) as usize, params.cached_voices, adapters, shared.clone())?;
-    let serve = std::thread::Builder::new().name("codeclm-serve".into()).spawn(move || serve.run()).map_err(|error| Error::Inference(error.to_string()))?;
+    let watched = shared.clone();
+    let serve = std::thread::Builder::new().name("codeclm-serve".into()).spawn(move || watched.guard(|| serve.run())).map_err(|error| Error::Inference(error.to_string()))?;
     let voices = VoiceFiles::scan(&config.path.join("voices"))?;
     let adapters = AdapterFiles::scan(&config.path.join("adapters"))?;
     shared.send(voices::preloads(&voices, &adapters, &shapes, params.adapter_rank)?);
@@ -173,7 +174,7 @@ impl CodecLm {
     }
 
     fn sessions(&self) -> std::sync::MutexGuard<'_, HashMap<u64, Session>> {
-        self.sessions.lock().expect("codeclm session lock poisoned")
+        self.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner) // Closing the streams of a step that panicked still needs the lock.
     }
 }
 

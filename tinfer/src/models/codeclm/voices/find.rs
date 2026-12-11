@@ -52,7 +52,7 @@ impl Serve {
     }
 
     /// Runs the voices that were added into the cache, as the model's own speaks them, and
-    /// loads the adapters that were. One there is no room for now, and a voice with an
+    /// loads the adapters that were, one a turn while takes run. One there is no room for now, and a voice with an
     /// adapter, is there when a stream first asks for it. A file that is gone or is not what
     /// its place says is passed over: the request that asks for it ends alone, where a
     /// failure here would stop the model for every stream.
@@ -72,6 +72,10 @@ impl Serve {
                 Ok(()) => {}
                 Err(Error::Validation(reason)) => tracing::warn!(tts.model = "codeclm", tts.file = name, error.message = %reason, "Preload passed over"),
                 Err(error) => return Err(error),
+            }
+            // Running a voice in holds every take's next step back: one a turn while any speaks.
+            if !self.takes.is_empty() {
+                break;
             }
         }
         Ok(())

@@ -73,6 +73,8 @@ async fn session(
             },
             delivery = audio_rx.recv(), if stream.is_some() => match delivery {
                 Some(Ok((Some(chunk), _))) => {
+                    // A stream that still speaks is not inactive.
+                    deadline.as_mut().reset(tokio::time::Instant::now() + query.inactivity_timeout);
                     let alignment = if query.sync_alignment { chunk.alignment.clone() } else { None };
                     let bytes = match encoder.push(&chunk) {
                         Ok(bytes) => bytes,

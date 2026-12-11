@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use super::engine::StreamEvent;
 use crate::markup::Input;
-use crate::{AudioChunk, Engine, InstanceInfo, ModelConfig, ModelInfo, Recording, Result, Stream, StreamParams};
+use crate::{AudioChunk, Engine, Error, InstanceInfo, InstanceState, ModelConfig, ModelInfo, Recording, Result, Stream, StreamParams};
 
 #[derive(Clone)]
 pub struct AsyncEngine {
@@ -47,6 +47,16 @@ impl AsyncEngine {
 
     pub async fn health(&self) -> Result<()> {
         self.call(|engine| engine.health()).await
+    }
+
+    /// Whether a request can be served: what is loaded can render, and a model is loaded that
+    /// takes streams. A server with none is alive but not to be sent traffic.
+    pub async fn ready(&self) -> Result<()> {
+        self.health().await?;
+        if !self.instances().await?.iter().any(|instance| instance.state == InstanceState::Ready) {
+            return Err(Error::Catalog("no model is loaded".into()));
+        }
+        Ok(())
     }
 
     pub async fn get_voice_ids(&self, model: &str) -> Result<Vec<String>> {

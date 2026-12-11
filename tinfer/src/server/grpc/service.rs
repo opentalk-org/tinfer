@@ -239,9 +239,18 @@ impl Session {
         loop {
             let message = match finished {
                 true => inbound.message().await?,
-                false => tokio::time::timeout(self.idle, inbound.message())
-                    .await
-                    .map_err(|_| Status::deadline_exceeded("no input before the idle timeout"))??,
+                false => match tokio::time::timeout(self.idle, inbound.message()).await {
+                    Ok(message) => message?,
+                    // A client that went quiet has said all it will: what it sent is still
+                    // spoken to its end. Its document may be open yet, which a finish of its
+                    // own would be refused for.
+                    Err(_) => {
+                        self.span.in_scope(|| tracing::warn!("Input finished by the idle timeout"));
+                        self.feeder.finish().await?;
+                        finished = true;
+                        continue;
+                    }
+                },
             };
             let Some(pb::InputEvent { sequence: received, event }) = message else {
                 if !finished {
@@ -276,7 +285,7 @@ impl Session {
                 }
                 (Some(Input::Config(_)), _) => return Err(Status::invalid_argument("config may only be sent first")),
                 (None, _) => return Err(Status::invalid_argument("input event is empty")),
-                (Some(_), true) => return Err(Status::invalid_argument("only cancel may follow finish")),
+                (Some(_), true) => return Err(Status::invalid_argument("only cancel may follow finish or the idle timeout")),
             }
         }
     }

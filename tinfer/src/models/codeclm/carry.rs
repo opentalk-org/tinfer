@@ -162,12 +162,21 @@ impl Serve {
                 pointer.advance(pointed(step, slot));
                 if take.until.is_some_and(|until| pointer.said() >= until) {
                     take.pause = Some(before + step + 1);
-                    // A take held for a page stops waiting for it here: its longer text brings its own.
-                    take.heard.wait.total += take.heard.wait.since.take().map(|since| since.elapsed()).unwrap_or_default();
                     break;
                 }
             }
+            // How long the pointer stands counts from the take's last text on: a longer text
+            // gives it as long again to find its words.
+            let stood = pointer.stood().min(after - take.tracks[0].own);
+            // A take that is to pause but whose pointer is lost will not reach its pause: it
+            // would say sounds that are not its text up to its row limit. It pauses where it is.
+            if take.pause.is_none() && take.until.is_some() && stood >= STUCK {
+                take.pause = Some(after);
+                take.heard.lost = true;
+            }
             if take.pause.is_some() {
+                // A take held for a page stops waiting for it here: its longer text brings its own.
+                take.heard.wait.total += take.heard.wait.since.take().map(|since| since.elapsed()).unwrap_or_default();
                 for track in &take.tracks {
                     self.state.switch(&mut self.lm, track.slot, offset_of!(Slot, live), false)?;
                 }
@@ -176,13 +185,13 @@ impl Serve {
             // it is steered to speak fast or continues a unit in a voice whose reference breaks
             // off. So the end code comes into reach only a little after the last word is said,
             // or once the pointer is lost; while more text is to come the take pauses before that instead.
-            let free = take.held && take.until.is_none() && (pointer.left() == 0 && pointer.stood() > TAIL || pointer.stood() >= STUCK);
+            let free = take.held && take.until.is_none() && (pointer.left() == 0 && stood > TAIL || stood >= STUCK);
             take.heard.lost |= free && pointer.left() != 0;
             take.held &= !free;
             for track in take.tracks.iter().filter(|_| free) {
                 self.state.switch(&mut self.lm, track.slot, offset_of!(Slot, open), false)?;
             }
-            let stop = (after - pointer.stood() + SPARE_ROWS + TOKEN_ROWS * pointer.ahead()).min(take.limit);
+            let stop = (after - stood + SPARE_ROWS + TOKEN_ROWS * pointer.ahead()).min(take.limit);
             if take.until.is_none() && stop != take.sampling.cap as usize {
                 take.sampling.cap = stop as i32;
                 for track in &take.tracks {
@@ -190,8 +199,11 @@ impl Serve {
                 }
             }
             let said = pointer.said();
+            // Both slots of a pair draw the same code only while they are steered alike.
             while let Some((_, guidance)) = take.schedule.pop_front_if(|(words, _)| *words <= said) {
-                self.state.set_guidance(&mut self.lm, slot, guidance)?;
+                for track in &take.tracks {
+                    self.state.set_guidance(&mut self.lm, track.slot, guidance)?;
+                }
             }
         }
         Ok(())

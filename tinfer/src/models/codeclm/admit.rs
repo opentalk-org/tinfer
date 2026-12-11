@@ -56,7 +56,9 @@ impl Serve {
                 break;
             }
         }
-        while let Some(position) = self.waiting.iter().position(|request| !self.follows(request)) {
+        // Requests before `from` wait for a voice's table; one for a cached voice passes them.
+        let mut from = 0;
+        while let Some(position) = (from..self.waiting.len()).find(|position| self.admissible(&self.waiting[*position], from > 0)) {
             let request = &self.waiting[position];
             let prompts = std::iter::once(&request.ids).chain(&request.plain);
             let carried = self.carried_rows(request);
@@ -68,6 +70,10 @@ impl Serve {
             let room = needed + running;
             let (voice, adapter) = match self.find(position, room)? {
                 Found::Ready(voice, adapter) => (voice, adapter),
+                Found::Full if self.voices.patient(self.waiting[position].stream) => {
+                    from = position + 1;
+                    continue;
+                }
                 Found::Full => break,
                 Found::Gone => {
                     let request = self.waiting.remove(position).expect("found above");
@@ -89,6 +95,13 @@ impl Serve {
             self.start(request, voice, adapter)?;
         }
         Ok(())
+    }
+
+    /// Whether `request` may be given slots this turn: `passing` an older one that waits for a
+    /// voice's table, only when its own voice is cached.
+    fn admissible(&self, request: &Request, passing: bool) -> bool {
+        let adapter = request.adapter.as_ref().map(|(adapter, _)| adapter.as_str());
+        !self.follows(request) && (!passing || self.voices.has(&request.voice, adapter))
     }
 
     fn start(&mut self, request: Request, voice: usize, adapter: Option<usize>) -> Result<()> {

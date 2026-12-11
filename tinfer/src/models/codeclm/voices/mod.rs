@@ -2,6 +2,7 @@
 //! take of the voice reads. The voice unused longest makes room for a new one.
 
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 mod catalog;
 mod find;
@@ -14,6 +15,9 @@ use super::native::{Adapters, CODEBOOKS, Network, PAGE, Pool, RowInput, forward}
 use voice::Voice;
 use crate::Result;
 use crate::gpu::Gpu;
+
+/// How long a request waits for a voice's table while others go before it.
+const PATIENCE: Duration = Duration::from_secs(2);
 
 /// Rows of a pass while a voice's prefix is filled in.
 pub(super) const VOICE_ROWS: usize = 128;
@@ -34,12 +38,14 @@ pub(super) struct Voices {
     /// Voice `index` lists its pages in table `first_table + index`.
     first_table: usize,
     clock: u64,
+    /// The stream whose request waits for a table while every voice is read by a take, and since when.
+    crowded: Option<(u64, Instant)>,
 }
 
 impl Voices {
     /// Keeps `count` voices at once, in the tables from `first_table` on.
     pub fn new(first_table: usize, count: usize) -> Self {
-        Self { cached: (0..count).map(|_| None).collect(), first_table, clock: 0 }
+        Self { cached: (0..count).map(|_| None).collect(), first_table, clock: 0, crowded: None }
     }
 
     pub fn table(&self, voice: usize) -> usize {
@@ -55,7 +61,31 @@ impl Voices {
     }
 
     pub fn release(&mut self, voice: usize) {
-        self.cached[voice].as_mut().expect("a voice in use is cached").users -= 1;
+        let cached = self.cached[voice].as_mut().expect("a voice in use is cached");
+        cached.users -= 1;
+        if cached.users == 0 {
+            self.crowded = None;
+        }
+    }
+
+    /// Whether `name` with `adapter` is cached, so that a request for it needs no table.
+    pub fn has(&self, name: &str, adapter: Option<&str>) -> bool {
+        self.cached.iter().flatten().any(|voice| voice.name == name && voice.adapter.as_deref() == adapter)
+    }
+
+    /// Whether the request of `stream`, which found no room, waits for a voice's table and has
+    /// not waited `PATIENCE` for it: until then requests for cached voices go before it, after
+    /// that they wait behind it, so that the takes that keep the tables busy run out.
+    pub fn patient(&mut self, stream: u64) -> bool {
+        if !self.cached.iter().all(|voice| voice.as_ref().is_some_and(|voice| voice.users > 0)) {
+            return false;
+        }
+        let since = match self.crowded {
+            Some((waiting, since)) if waiting == stream => since,
+            _ => Instant::now(),
+        };
+        self.crowded = Some((stream, since));
+        since.elapsed() < PATIENCE
     }
 
     /// Makes a removed voice's cached prefixes unfindable: takes that read one finish with

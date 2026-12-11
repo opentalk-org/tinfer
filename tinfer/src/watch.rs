@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-use crate::{Engine, Result};
+use crate::{Engine, Error, Result};
 
 /// How often the folders are looked at. A new file is taken at the second look that finds it
 /// unchanged.
@@ -15,8 +15,21 @@ const EVERY: Duration = Duration::from_secs(5);
 fn look(engine: &Engine) -> Result<()> {
     let loaded = engine.instances()?.into_iter().map(|instance| instance.config.id).collect::<BTreeSet<_>>();
     for id in loaded {
-        for model in engine.serving(&id)? {
-            let found = model.rescan()?;
+        // A model unloaded since the list was made has no serving instance.
+        let models = match engine.serving(&id) {
+            Ok(models) => models,
+            Err(Error::Catalog(_)) => continue,
+            Err(error) => return Err(error),
+        };
+        for model in models {
+            // One model's folder that cannot be read keeps no other model from its own.
+            let found = match model.rescan() {
+                Ok(found) => found,
+                Err(error) => {
+                    tracing::error!(tts.model = id, error.message = %error, "Folder look failed");
+                    continue;
+                }
+            };
             if !found.added.is_empty() || !found.removed.is_empty() {
                 tracing::info!(tts.model = id, tts.added = found.added.join(","), tts.removed = found.removed.join(","), "Voices changed");
             }
@@ -34,9 +47,11 @@ pub async fn watch_folders(engine: Engine) {
     loop {
         tokio::time::sleep(EVERY).await;
         let looked = engine.clone();
-        match tokio::task::spawn_blocking(move || look(&looked)).await.expect("the folder look does not panic") {
-            Ok(()) => {}
-            Err(error) => tracing::error!(error.message = %error, "Folder look failed"),
+        // A look that panicked is one look lost: the next one still runs.
+        match tokio::task::spawn_blocking(move || look(&looked)).await {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => tracing::error!(error.message = %error, "Folder look failed"),
+            Err(panic) => tracing::error!(error.message = %panic, "Folder look failed"),
         }
     }
 }

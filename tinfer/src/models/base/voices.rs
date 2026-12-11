@@ -1,7 +1,7 @@
 //! A model's voices as files in its `voices` folder. The list is live: a voice added or
 //! removed while the model serves is there, or gone, for the next stream.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -36,6 +36,8 @@ struct Stamps {
     seen: BTreeMap<String, Stamp>,
     /// The files that were listed, or passed over as no voices, as they were then.
     taken: BTreeMap<String, Stamp>,
+    /// The listed voices whose files the last look did not find.
+    missed: BTreeSet<String>,
 }
 
 pub struct VoiceFiles {
@@ -57,30 +59,36 @@ impl VoiceFiles {
     fn listed(folder: &Path) -> Result<Self> {
         let files = Self::read(folder)?;
         let seen = files.iter().map(|(name, path)| Ok((name.clone(), stamp(path)?))).collect::<Result<BTreeMap<_, _>>>()?;
-        let stamps = Stamps { taken: seen.clone(), seen };
+        let stamps = Stamps { taken: seen.clone(), seen, missed: BTreeSet::new() };
         Ok(Self { folder: folder.to_owned(), files: RwLock::new(files), stamps: Mutex::new(stamps) })
     }
 
     /// What changed in the folder since its voices were listed. Files that are new or were
     /// replaced are returned once a second look finds them as the first did, as a file being
     /// copied grows between looks; one is not listed until `list` is called, or is passed
-    /// over with `pass` when it is no voice. Voices whose files are gone are unlisted and
-    /// their names returned.
+    /// over with `pass` when it is no voice. Voices whose files two looks in a row did not
+    /// find are unlisted and their names returned: a folder on a network can be listed short
+    /// for a moment, and a look that cannot read it at all changes nothing. The last voices
+    /// listed are not unlisted.
     pub fn changes(&self) -> Result<(Vec<(String, PathBuf)>, Vec<String>)> {
-        let found = if self.folder.is_dir() { Self::read(&self.folder)? } else { BTreeMap::new() };
+        let found = Self::read(&self.folder)?;
         let now = found.iter().map(|(name, path)| Ok((name.clone(), stamp(path)?))).collect::<Result<BTreeMap<_, _>>>()?;
         let mut stamps = self.stamps.lock().expect("voice stamps lock poisoned");
         let mut files = self.files.write().expect("voice list lock poisoned");
-        let gone = files.keys().filter(|name| !found.contains_key(*name)).cloned().collect::<Vec<_>>();
+        let settled = |(name, stamp): (&String, &Stamp)| stamps.seen.get(name) == Some(stamp) && stamps.taken.get(name) != Some(stamp);
+        let fresh = now.iter().filter(|entry| settled(*entry)).map(|(name, _)| (name.clone(), found[name].clone())).collect::<Vec<_>>();
+        let missing = files.keys().filter(|name| !found.contains_key(*name)).cloned().collect::<BTreeSet<_>>();
+        let mut gone = missing.intersection(&stamps.missed).cloned().collect::<Vec<_>>();
+        // A model always has a voice: its last ones stay listed, and served from what the
+        // model holds of them, until another is listed beside them.
         if files.len() == gone.len() {
-            return Err(Error::Validation(format!("{} lost its last voice; the model keeps serving it", self.folder.display())));
+            gone.clear();
         }
         for name in &gone {
             files.remove(name);
             stamps.taken.remove(name);
         }
-        let settled = |(name, stamp): (&String, &Stamp)| stamps.seen.get(name) == Some(stamp) && stamps.taken.get(name) != Some(stamp);
-        let fresh = now.iter().filter(|entry| settled(*entry)).map(|(name, _)| (name.clone(), found[name].clone())).collect();
+        stamps.missed = missing;
         stamps.seen = now;
         Ok((fresh, gone))
     }
@@ -156,6 +164,8 @@ impl VoiceFiles {
     /// Unlists a voice and deletes its file. The last voice of a model's own stays: a model
     /// serves at least one.
     pub fn remove(&self, name: &str) -> Result<()> {
+        // Taken in the order `changes` takes them, which runs beside this.
+        let mut stamps = self.stamps.lock().expect("voice stamps lock poisoned");
         let mut files = self.files.write().expect("voice list lock poisoned");
         if !files.contains_key(name) {
             return Err(Error::Catalog(format!("voice not found: {name}")));
@@ -164,7 +174,7 @@ impl VoiceFiles {
             return Err(Error::Validation("a model keeps at least one voice".into()));
         }
         let path = files.remove(name).expect("checked above");
-        self.stamps.lock().expect("voice stamps lock poisoned").taken.remove(name);
+        stamps.taken.remove(name);
         fs::remove_file(path).map_err(|error| Error::Inference(error.to_string()))
     }
 }
@@ -185,6 +195,21 @@ mod tests {
         fs::create_dir_all(&folder).unwrap();
         fs::write(folder.join("first.tinf"), b"one").unwrap();
         folder
+    }
+
+    #[test]
+    fn a_model_whose_only_voice_is_replaced_by_another_takes_the_other() {
+        let folder = folder("swap");
+        let voices = VoiceFiles::scan(&folder).unwrap();
+        fs::remove_file(folder.join("first.tinf")).unwrap();
+        let other = folder.join("other.tinf");
+        fs::write(&other, b"other").unwrap();
+        assert_eq!(voices.changes().unwrap(), (Vec::new(), Vec::new()));
+        assert_eq!(voices.changes().unwrap(), (vec![("other".to_owned(), other.clone())], Vec::new()), "the only voice stays until the other is listed");
+        voices.list("other", other).unwrap();
+        assert_eq!(voices.changes().unwrap(), (Vec::new(), vec!["first".to_owned()]));
+        assert_eq!(voices.names(), ["other"]);
+        fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]
@@ -250,7 +275,9 @@ mod tests {
         fs::remove_file(&second).unwrap();
         assert_eq!(voices.changes().unwrap(), (Vec::new(), Vec::new()));
         fs::remove_file(folder.join("first.tinf")).unwrap();
-        assert!(voices.changes().is_err(), "a model keeps its last voice");
+        assert_eq!(voices.changes().unwrap(), (Vec::new(), Vec::new()), "one look that misses a file unlists nothing");
+        assert_eq!(voices.changes().unwrap(), (Vec::new(), Vec::new()));
+        assert_eq!(voices.names(), ["first"], "a model keeps its last voice");
         assert_eq!(voices.names(), ["first"]);
         fs::remove_dir_all(folder).unwrap();
     }

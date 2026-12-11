@@ -1,11 +1,13 @@
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 
 use crossbeam_channel::{Sender, bounded, unbounded};
 
 use super::engine::Message;
 use super::registry::EntryId;
-use crate::Result;
+use crate::{Error, Result};
 use crate::models::{Cue, Model, Scope, Styling, StepInput, Token, TokenizeInput};
 
 /// One step for one model entry; outputs return in `inputs` order.
@@ -41,6 +43,9 @@ pub(crate) struct Workers {
     pub step: Sender<Call>,
     pub tokenize: Sender<TokenizeJob>,
     threads: Vec<JoinHandle<()>>,
+    /// A step of the model panicked: what it left half done is unknown, so the instance
+    /// counts as unhealthy from then on.
+    panicked: Arc<AtomicBool>,
 }
 
 impl Workers {
@@ -48,9 +53,15 @@ impl Workers {
     pub fn spawn(model: Arc<dyn Model>, tx: Sender<Message>) -> Self {
         let (step, steps) = bounded::<Call>(1);
         let results = tx.clone();
+        let panicked = Arc::new(AtomicBool::new(false));
+        let stepped = panicked.clone();
         let stepper = std::thread::spawn(move || {
             while let Ok(call) = steps.recv() {
-                let result = call.model.step(&call.inputs);
+                // A panic that ended this thread would leave the call's streams waiting forever.
+                let result = catch_unwind(AssertUnwindSafe(|| call.model.step(&call.inputs))).unwrap_or_else(|_| {
+                    stepped.store(true, Ordering::Relaxed);
+                    Err(Error::Inference("the model's step panicked".into()))
+                });
                 if results.send(Message::Complete(call, result)).is_err() {
                     break;
                 }
@@ -63,7 +74,12 @@ impl Workers {
                 // Everything queued meanwhile goes in one call, which the model batches.
                 while let Ok(first) = jobs.recv() {
                     let batch = std::iter::once(first).chain(jobs.try_iter()).collect::<Vec<_>>();
-                    let tokenized = tokenize_batch(model.as_ref(), batch);
+                    // A text the tokenizer panics on fails the streams of its batch and no
+                    // others: the instance keeps serving, where a restart would cut every call.
+                    let tokenized = catch_unwind(AssertUnwindSafe(|| tokenize_batch(model.as_ref(), &batch))).unwrap_or_else(|_| {
+                        let failed = |job: &TokenizeJob| job.texts.iter().map(|_| Err(Error::Inference("the model's tokenizer panicked".into()))).collect();
+                        batch.iter().map(|job| Tokenized { stream: job.stream, tokens: failed(job) }).collect()
+                    });
                     if tx.send(Message::Tokens(tokenized)).is_err() {
                         break;
                     }
@@ -71,12 +87,19 @@ impl Workers {
             })
         });
         let threads = std::iter::once(stepper).chain(tokenizers).collect();
-        Self { step, tokenize, threads }
+        Self { step, tokenize, threads, panicked }
+    }
+
+    pub fn health(&self) -> Result<()> {
+        if self.panicked.load(Ordering::Relaxed) {
+            return Err(Error::Inference("a step of the model panicked".into()));
+        }
+        Ok(())
     }
 
     /// Closes both queues and waits for the loops to finish their current work.
     pub fn join(self) {
-        let Self { step, tokenize, threads } = self;
+        let Self { step, tokenize, threads, .. } = self;
         drop((step, tokenize));
         for thread in threads {
             thread.join().expect("model worker threads must not panic");
@@ -84,7 +107,7 @@ impl Workers {
     }
 }
 
-fn tokenize_batch(model: &dyn Model, batch: Vec<TokenizeJob>) -> Vec<Tokenized> {
+fn tokenize_batch(model: &dyn Model, batch: &[TokenizeJob]) -> Vec<Tokenized> {
     let inputs = batch
         .iter()
         .flat_map(|job| job.texts.iter().zip(&job.marks).map(|(text, (styles, cues))| TokenizeInput { stream: job.stream, text, scope: &job.scope, styles, cues }))

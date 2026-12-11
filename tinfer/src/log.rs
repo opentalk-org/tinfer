@@ -147,6 +147,8 @@ pub fn init() -> WorkerGuard {
     } else {
         builder.fmt_fields(JsonFields::new()).event_format(Flat).init();
     }
+    // A panic is a line of the log as any other, with the level a collector alerts on.
+    std::panic::set_hook(Box::new(|panic| tracing::error!(error.message = %panic, "Panic")));
     guard
 }
 

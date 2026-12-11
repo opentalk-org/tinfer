@@ -104,7 +104,14 @@ impl CodecLm {
                 }
             }
         }
-        let (fresh, gone) = self.voices.changes()?;
+        let (fresh, gone) = match self.voices.changes() {
+            Ok(changes) => changes,
+            // The adapters' changes are already taken from their folder: the loop is told of them.
+            Err(error) => {
+                self.shared.send(commands);
+                return Err(error);
+            }
+        };
         for name in gone {
             commands.push(Command::Forget(name.clone()));
             found.removed.push(name);

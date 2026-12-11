@@ -2,6 +2,7 @@
 //! that closed one way, chunks of audio the other.
 
 use std::collections::{HashMap, VecDeque};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -153,6 +154,14 @@ impl Shared {
         Ok(())
     }
 
+    /// Runs the serve loop so that a panic in it stops the model at once, as an error of the
+    /// loop does: its streams end with the failure and are not left to wait for audio.
+    pub fn guard(&self, serve: impl FnOnce()) {
+        if catch_unwind(AssertUnwindSafe(serve)).is_err() {
+            self.fail(&Error::Inference("the serve loop panicked".into()));
+        }
+    }
+
     pub fn fail(&self, error: &Error) {
         self.board().failure = Some(error.to_string());
         self.chunks.notify_all();
@@ -187,15 +196,23 @@ impl Shared {
 }
 
 /// The timings of two chunks in a row as one: the second's start after `samples` of the first.
+/// A chunk without timings, as the one that marks a pause, takes none from the other.
 fn join(first: Option<Alignment>, second: Option<Alignment>, samples: usize) -> Option<Alignment> {
-    let (Some(mut first), Some(second)) = (first, second) else { return None };
     let shift = samples as u64 * 1000 / 24_000;
-    first.items.extend(second.items.into_iter().map(|mut item| {
-        item.start_ms += shift;
-        item.end_ms += shift;
-        item
-    }));
-    Some(first)
+    let second = second.map(|mut second| {
+        for item in &mut second.items {
+            item.start_ms += shift;
+            item.end_ms += shift;
+        }
+        second
+    });
+    match (first, second) {
+        (Some(mut first), Some(second)) => {
+            first.items.extend(second.items);
+            Some(first)
+        }
+        (first, second) => first.or(second),
+    }
 }
 
 #[cfg(test)]
