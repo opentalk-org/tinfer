@@ -22,7 +22,6 @@ build/
 *.wav
 
 artifacts/*
-!artifacts/README.md
 .venv-convert/
 .venv/
 .pytest_cache/
