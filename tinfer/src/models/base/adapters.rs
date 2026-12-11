@@ -91,10 +91,11 @@ impl AdapterFiles {
         Ok((fresh, gone))
     }
 
-    /// Passes over a folder that `changes` returned whose weights are not the model's, until
-    /// they are replaced.
+    /// Passes over a folder whose weights are not the model's, until they are replaced: one
+    /// that `changes` returned, or one that `scan` listed, which it is unlisted as.
     pub fn pass(&self, name: &str) -> Result<()> {
         self.passed.lock().expect("adapter stamps lock poisoned").insert(name.to_owned(), stamp(&self.weights(name))?);
+        self.adapters.write().expect("adapter list lock poisoned").remove(name);
         Ok(())
     }
 

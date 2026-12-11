@@ -10,13 +10,19 @@ use crate::models::codeclm::shared::Command;
 use crate::{Error, Result};
 
 /// Every voice on disk as a command that runs it into the cache, and every adapter as one
-/// that loads it, once its file is found to fit the model.
+/// that loads it. An adapter whose file does not fit the model is passed over, as one found
+/// while the model serves is: a file half copied must not keep the model from loading.
 pub(in crate::models::codeclm) fn preloads(voices: &VoiceFiles, adapters: &AdapterFiles, shapes: &[(usize, usize); MATRICES], rank: usize) -> Result<Vec<Command>> {
     let mut preloads = voices.all().into_iter().map(|(name, path)| Command::Voice(name, path)).collect::<Vec<_>>();
     for adapter in adapters.all() {
         let weights = adapters.weights(&adapter);
-        check(&weights, shapes, rank)?;
-        preloads.push(Command::Adapter(adapter, weights));
+        match check(&weights, shapes, rank) {
+            Ok(_) => preloads.push(Command::Adapter(adapter, weights)),
+            Err(error) => {
+                tracing::warn!(tts.model = "codeclm", tts.adapter = adapter, error.message = %error, "Adapter passed over");
+                adapters.pass(&adapter)?;
+            }
+        }
     }
     Ok(preloads)
 }
