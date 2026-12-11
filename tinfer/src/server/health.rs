@@ -57,6 +57,21 @@ impl HealthState {
         }
     }
 
+    /// Resolves once the server stops taking requests, for a connection that stays open to
+    /// end its work and tell its client.
+    pub(crate) async fn draining(&self) {
+        loop {
+            // Registered before the state is read, so a change in between is not missed.
+            let changed = self.changed.notified();
+            tokio::pin!(changed);
+            changed.as_mut().enable();
+            if !matches!(self.state(), ServingState::Starting | ServingState::Ready) {
+                return;
+            }
+            changed.await;
+        }
+    }
+
     pub(crate) async fn drained(&self) {
         while self.active_admissions() != 0 {
             self.changed.notified().await;

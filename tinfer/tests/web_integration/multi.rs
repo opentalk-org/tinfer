@@ -46,7 +46,26 @@ async fn contexts_are_isolated_and_drained_before_socket_close() {
 }
 
 #[tokio::test]
-async fn unknown_context_transition_is_a_policy_error() {
+async fn a_context_beyond_the_sockets_limit_is_refused_alone() {
+    let server = TestServer::start().await;
+    let (mut socket, _) = tokio_tungstenite::connect_async(
+        server.ws_url("/v1/text-to-speech/default/multi-stream-input?model_id=stub&output_format=pcm_24000"),
+    )
+    .await
+    .unwrap();
+    for context in 0..9 {
+        socket.send(Message::text(json!({"context_id":format!("c{context}"),"text":" "}).to_string())).await.unwrap();
+    }
+    let refused = receive_json(&mut socket).await;
+    assert_eq!(refused["contextId"], "c8");
+    assert!(refused["error"].as_str().unwrap().contains("at most 8"));
+    socket.send(Message::text(r#"{"context_id":"c0","text":"Alpha ","flush":true}"#)).await.unwrap();
+    assert_eq!(receive_json(&mut socket).await["contextId"], "c0");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn closing_a_context_that_is_not_there_leaves_the_others_speaking() {
     let server = TestServer::start().await;
     let (mut socket, _) = tokio_tungstenite::connect_async(
         server.ws_url("/v1/text-to-speech/default/multi-stream-input?model_id=stub&output_format=pcm_24000"),
@@ -55,7 +74,9 @@ async fn unknown_context_transition_is_a_policy_error() {
     .unwrap();
     socket.send(Message::text(r#"{"context_id":"a","text":" "}"#)).await.unwrap();
     socket.send(Message::text(r#"{"context_id":"missing","close_context":true}"#)).await.unwrap();
-    assert!(receive_json(&mut socket).await["error"].as_str().unwrap().contains("unknown context"));
+    socket.send(Message::text(r#"{"context_id":"a","text":"Alpha ","flush":true}"#)).await.unwrap();
+    let event = receive_json(&mut socket).await;
+    assert_eq!((event["contextId"].as_str(), event.get("error")), (Some("a"), None));
     server.stop().await;
 }
 

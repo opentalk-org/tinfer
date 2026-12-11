@@ -2,6 +2,7 @@ mod contexts;
 mod multi;
 mod server;
 mod single;
+mod socket;
 #[cfg(test)]
 mod tests;
 pub(super) mod wire;
@@ -200,5 +201,11 @@ pub(super) async fn resolve_language(engine: &AsyncEngine, model: &str, requeste
         .into_iter()
         .find(|info| info.model_id == model)
         .ok_or_else(|| Error::Catalog(format!("unknown model: {model}")))?;
-    Ok(requested.and_then(|tag| match_language(&info.supported_languages, tag)).unwrap_or(info.default_language))
+    // A language the model does not speak is the client's mistake, not a request for the default one.
+    // A bare language asks for any region of it the model speaks.
+    let region = |tag: &str| info.supported_languages.iter().find(|language| language.split('-').next().is_some_and(|primary| primary.eq_ignore_ascii_case(tag))).cloned();
+    match requested {
+        Some(tag) => match_language(&info.supported_languages, tag).or_else(|| region(tag)).ok_or_else(|| Error::Validation(format!("unsupported language_code: {tag}"))),
+        None => Ok(info.default_language),
+    }
 }

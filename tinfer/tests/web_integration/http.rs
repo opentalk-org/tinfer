@@ -15,6 +15,20 @@ async fn catalog_envelopes_match_python_contract() {
 }
 
 #[tokio::test]
+async fn a_language_the_model_does_not_speak_is_refused() {
+    let server = TestServer::start().await;
+    let response = server
+        .client
+        .post(server.url("/v1/text-to-speech/default?output_format=pcm_24000"))
+        .json(&json!({"text":"AB","model_id":"stub","language_code":"xx"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 422);
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn unary_audio_and_timing_match_contract() {
     let server = TestServer::start().await;
     let audio = server

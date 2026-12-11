@@ -8,6 +8,8 @@ pub(super) struct Context {
     pub id: String,
     pub stream: AsyncStream,
     pub encoder: ChunkEncoder,
+    /// Its audio is not read yet: an earlier stream of its id still sends its own.
+    waiting: bool,
 }
 
 /// Streams of a multi-stream session, keyed by a per-stream token. A context id can be
@@ -30,13 +32,32 @@ impl Contexts {
         self.current.values().map(|token| self.streams[token].stream.clone()).collect()
     }
 
-    /// Replaces any current stream for `id`; the replaced stream keeps its token until its pump ends.
-    pub fn insert(&mut self, id: String, stream: AsyncStream, format: AudioFormat) -> u64 {
+    /// Replaces any current stream for `id`; the replaced stream keeps its token until its pump
+    /// ends. With the token, whether the stream is the only one of its id, whose audio may be
+    /// read at once.
+    pub fn insert(&mut self, id: String, stream: AsyncStream, format: AudioFormat) -> (u64, bool) {
         let token = self.next_token;
         self.next_token += 1;
+        let waiting = self.streams.values().any(|context| context.id == id);
         self.current.insert(id.clone(), token);
-        self.streams.insert(token, Context { id, stream, encoder: ChunkEncoder::new(format) });
-        token
+        self.streams.insert(token, Context { id, stream, encoder: ChunkEncoder::new(format), waiting });
+        (token, !waiting)
+    }
+
+    /// The oldest stream of `id` once none before it is left, to read its audio from here on.
+    pub fn release(&mut self, id: &str) -> Option<(u64, AsyncStream)> {
+        let (token, context) = self.streams.iter_mut().filter(|(_, context)| context.id == id).min_by_key(|(token, _)| **token)?;
+        std::mem::take(&mut context.waiting).then(|| (*token, context.stream.clone()))
+    }
+
+    /// Whether `token`'s stream is still here: its pump may deliver once more after the
+    /// session failed and removed it.
+    pub fn has(&self, token: u64) -> bool {
+        self.streams.contains_key(&token)
+    }
+
+    pub fn len(&self) -> usize {
+        self.streams.len()
     }
 
     pub fn get_mut(&mut self, token: u64) -> &mut Context {

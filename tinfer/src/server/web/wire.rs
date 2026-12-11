@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::time::Duration;
 
 use axum::Json;
 use axum::body::Bytes;
@@ -163,6 +164,10 @@ impl From<Error> for WebError {
         Self::Engine(error)
     }
 }
+
+/// How long a client may take to accept one part of its audio. One that stopped reading while
+/// its connection stays open would hold its stream's place for as long as TCP waits.
+pub(crate) const STALLED: Duration = Duration::from_secs(30);
 
 /// Logs a request once its stream is open, with the fields the gRPC frontend logs: what
 /// kind of request it is and, when it came whole, its text.

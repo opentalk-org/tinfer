@@ -1,4 +1,4 @@
-use futures_util::SinkExt;
+use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tinfer::server::ServingState;
 use tokio_tungstenite::tungstenite::Message;
@@ -19,7 +19,7 @@ async fn health_endpoints_report_serving_state() {
 }
 
 #[tokio::test]
-async fn shutdown_waits_for_websocket_admissions_to_drain() {
+async fn shutdown_ends_an_open_websocket_as_going_away() {
     let server = TestServer::start().await;
     let (mut socket, _) =
         tokio_tungstenite::connect_async(server.ws_url("/v1/text-to-speech/default/stream-input?model_id=stub&output_format=pcm_24000"))
@@ -36,15 +36,16 @@ async fn shutdown_waits_for_websocket_admissions_to_drain() {
 
     let web = server.server.clone();
     let stopping = tokio::spawn(async move { web.stop().await.unwrap() });
-    tokio::time::timeout(std::time::Duration::from_secs(1), async {
-        while server.health.state() != ServingState::Draining {
-            tokio::task::yield_now().await;
+    let closed = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        loop {
+            if let Message::Close(frame) = socket.next().await.unwrap().unwrap() {
+                break frame.unwrap();
+            }
         }
     })
     .await
     .unwrap();
-    assert!(!stopping.is_finished());
-    socket.close(None).await.unwrap();
+    assert_eq!(u16::from(closed.code), 1001);
     tokio::time::timeout(std::time::Duration::from_secs(1), stopping).await.unwrap().unwrap();
     assert_eq!(server.health.state(), ServingState::Stopped);
     server.stop().await;

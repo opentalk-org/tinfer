@@ -11,7 +11,7 @@ use tokio_stream::wrappers::ReceiverStream;
 
 use super::{Transport, parse_query, parse_speech};
 use crate::audio::AudioEncoding;
-use crate::server::web::wire::{ChunkEncoder, TimedAudio, Timing, WebError, received};
+use crate::server::web::wire::{ChunkEncoder, STALLED, TimedAudio, Timing, WebError, received};
 use crate::server::web::{App, resolve_language, resolve_model};
 use crate::markup::Input;
 use crate::{Alignment, AlignmentType};
@@ -58,7 +58,7 @@ async fn stream(
     stream.complete(vec![Input::Text(request.text.clone())]).await?;
     let (sender, receiver) = mpsc::channel::<Result<Bytes, String>>(4);
     tokio::spawn(async move {
-        let _admission = admission;
+        let mut stalled = false;
         let mut encoder = ChunkEncoder::new(parsed.output_format);
         loop {
             let (payload, last) = match stream.recv_marked().await {
@@ -76,8 +76,11 @@ async fn stream(
                 tracing::warn!(error.message = failure, "Response failed");
             }
             let failed = payload.is_err();
-            if sender.send(payload).await.is_err() {
+            // A client that stopped reading while its connection stays open would hold the
+            // stream's place for as long as TCP waits.
+            if !matches!(tokio::time::timeout(STALLED, sender.send(payload)).await, Ok(Ok(()))) {
                 let _ = stream.cancel().await;
+                stalled = true;
                 break;
             }
             if last || failed {
@@ -85,6 +88,11 @@ async fn stream(
             }
         }
         let _ = stream.close().await;
+        drop(admission);
+        // A client that reads again finds its response broken off, not ended as if it were whole.
+        if stalled {
+            let _ = sender.send(Err("the client stopped reading".into())).await;
+        }
     });
     let content_type = if timed { "text/event-stream" } else { mime(parsed.output_format.encoding) };
     Ok(([(header::CONTENT_TYPE, content_type)], Body::from_stream(ReceiverStream::new(receiver))).into_response())
