@@ -278,7 +278,6 @@ mod tests {
         assert_eq!(voices.changes().unwrap(), (Vec::new(), Vec::new()), "one look that misses a file unlists nothing");
         assert_eq!(voices.changes().unwrap(), (Vec::new(), Vec::new()));
         assert_eq!(voices.names(), ["first"], "a model keeps its last voice");
-        assert_eq!(voices.names(), ["first"]);
         fs::remove_dir_all(folder).unwrap();
     }
 }

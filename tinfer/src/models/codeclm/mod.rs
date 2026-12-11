@@ -168,6 +168,7 @@ impl CodecLm {
                 session.flow.resumed_at = Some(now);
             }
             session.flow.begin(until);
+            self.running.fetch_add(usize::from(matches!(next, Next::Start(_))), Ordering::Relaxed); // Beside `begin`, which `close` reads: a step that fails later leaves the two in step.
             commands.push(if matches!(next, Next::Start(_)) { Command::Start(request) } else { Command::Extend(request) });
         }
         Ok(next)
@@ -252,7 +253,6 @@ impl Model for CodecLm {
         let mut commands = Vec::new();
         let nexts = batch.iter().map(|input| self.plan(&mut sessions, input, now, &mut commands)).collect::<Vec<_>>();
         drop(sessions);
-        self.running.fetch_add(commands.iter().filter(|command| matches!(command, Command::Start(_))).count(), Ordering::Relaxed);
         self.shared.send(commands);
         let listens = |next: &Result<Next>| matches!(next, Ok(Next::Start(_) | Next::Extend(_) | Next::Collect));
         let listening = batch.iter().zip(&nexts).filter(|(_, next)| listens(next)).map(|(input, _)| input.stream).collect::<Vec<_>>();
