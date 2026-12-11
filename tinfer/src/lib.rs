@@ -11,10 +11,12 @@ pub mod server;
 mod text;
 mod trace;
 mod types;
+mod watch;
 
 pub use config::{AdminSettings, Config, Device, EngineSettings, GrpcSettings, MetricsSettings, ModelConfig, SynthesisSettings, WebSettings};
 pub use log::{Trace, init as init_log};
 pub use metrics::serve as serve_metrics;
+pub use watch::watch_folders;
 pub use engine::{AsyncEngine, AsyncStream, Engine, InstanceInfo, InstanceState, Stream, StreamEvent};
 pub use models::{Controls, Progress, Recording, Scope, SessionSpec, StepInput, StepOutput, TextInput, Unit};
 pub use types::{Alignment, AlignmentItem, AlignmentType, AudioChunk, Error, ModelInfo, Result, StreamParams};

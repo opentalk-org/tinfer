@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use super::base::{AdapterFiles, Model, Progress, Recording, SessionSpec, StepInput, StepOutput, TextInput, Token, TokenizeInput, VoiceFiles};
+use super::base::{AdapterFiles, Model, Progress, Recording, Rescan, SessionSpec, StepInput, StepOutput, TextInput, Token, TokenizeInput, VoiceFiles};
 use crate::gpu::Context;
 use crate::markup::Feature;
 use crate::{AlignmentType, Device, Error, ModelConfig, ModelInfo, Result};
@@ -172,6 +172,10 @@ impl Model for CodecLm {
 
     fn remove_voice(&self, name: &str) -> Result<()> {
         self.drop_voice(name)
+    }
+
+    fn rescan(&self) -> Result<Rescan> {
+        self.rescan_folder()
     }
 
     fn adapters(&self) -> Vec<(String, Vec<String>)> {

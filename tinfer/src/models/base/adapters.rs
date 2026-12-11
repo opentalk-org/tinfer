@@ -6,9 +6,9 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 
-use super::voices::VoiceFiles;
+use super::voices::{Stamp, VoiceFiles, stamp};
 use crate::{Error, Result};
 
 /// An adapter's weights in its folder.
@@ -19,6 +19,10 @@ const VOICES: &str = "voices";
 pub struct AdapterFiles {
     folder: PathBuf,
     adapters: RwLock<BTreeMap<String, Arc<VoiceFiles>>>,
+    /// The weights of folders that are not listed, as they were at the last look, and of
+    /// those passed over as no adapters of the model.
+    seen: Mutex<BTreeMap<String, Stamp>>,
+    passed: Mutex<BTreeMap<String, Stamp>>,
 }
 
 impl AdapterFiles {
@@ -34,7 +38,7 @@ impl AdapterFiles {
                 }
             }
         }
-        Ok(Self { folder: folder.to_owned(), adapters: RwLock::new(adapters) })
+        Ok(Self { folder: folder.to_owned(), adapters: RwLock::new(adapters), seen: Mutex::default(), passed: Mutex::default() })
     }
 
     fn listed(&self) -> std::sync::RwLockReadGuard<'_, BTreeMap<String, Arc<VoiceFiles>>> {
@@ -81,6 +85,46 @@ impl AdapterFiles {
         Ok(())
     }
 
+    /// What changed in the folder since its adapters were listed. A folder that is new is
+    /// returned once a second look finds its weights as the first did, as a file being
+    /// copied grows between looks; it is not listed until `take` is called, or is passed over
+    /// with `pass` when the weights are not the model's. Adapters whose folders are gone are
+    /// unlisted and returned with their voices.
+    pub fn changes(&self) -> Result<(Vec<String>, Vec<(String, Vec<String>)>)> {
+        let mut now = BTreeMap::new();
+        if self.folder.is_dir() {
+            for entry in fs::read_dir(&self.folder).map_err(|error| Error::Validation(format!("{}: {error}", self.folder.display())))? {
+                let path = entry.map_err(|error| Error::Validation(error.to_string()))?.path();
+                if path.join(WEIGHTS).is_file() {
+                    now.insert(path.file_name().expect("a folder entry has a name").to_string_lossy().into_owned(), stamp(&path.join(WEIGHTS))?);
+                }
+            }
+        }
+        let mut adapters = self.adapters.write().expect("adapter list lock poisoned");
+        let gone = adapters.keys().filter(|name| !now.contains_key(*name)).cloned().collect::<Vec<_>>();
+        let gone = gone.into_iter().map(|name| (name.clone(), adapters.remove(&name).expect("listed above").names())).collect();
+        let mut seen = self.seen.lock().expect("adapter stamps lock poisoned");
+        let passed = self.passed.lock().expect("adapter stamps lock poisoned");
+        let settled = |(name, stamp): (&String, &Stamp)| !adapters.contains_key(name) && seen.get(name) == Some(stamp) && passed.get(name) != Some(stamp);
+        let fresh = now.iter().filter(|entry| settled(*entry)).map(|(name, _)| name.clone()).collect();
+        *seen = now;
+        Ok((fresh, gone))
+    }
+
+    /// Lists an adapter that `changes` returned. Its voices are listed as `changes` of its
+    /// voice files returns them.
+    pub fn take(&self, name: &str) {
+        let voices = Arc::new(VoiceFiles::unlisted(&self.folder.join(name).join(VOICES)));
+        self.adapters.write().expect("adapter list lock poisoned").insert(name.to_owned(), voices);
+    }
+
+    /// Passes over a folder that `changes` returned whose weights are not the model's, until
+    /// they are replaced.
+    pub fn pass(&self, name: &str) -> Result<()> {
+        self.passed.lock().expect("adapter stamps lock poisoned").insert(name.to_owned(), stamp(&self.weights(name))?);
+        Ok(())
+    }
+
     /// Deletes the folder of an adapter that `make` wrote and the model would not take.
     pub fn discard(&self, name: &str) -> Result<()> {
         fs::remove_dir_all(self.folder.join(name)).map_err(|error| Error::Inference(error.to_string()))
@@ -123,6 +167,36 @@ mod tests {
         assert!(!folder.join("warm").exists());
         assert!(adapters.remove("warm").is_err());
         assert!(AdapterFiles::scan(&folder.join("missing")).unwrap().all().is_empty());
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_folder_put_beside_the_adapters_is_found_with_its_voices_and_one_deleted_is_unlisted() {
+        let folder = std::env::temp_dir().join(format!("tinfer-adapters-changes-{}", std::process::id()));
+        fs::create_dir_all(folder.join("warm/voices")).unwrap();
+        fs::write(folder.join("warm/adapter.safetensors"), b"weights").unwrap();
+        let adapters = AdapterFiles::scan(&folder).unwrap();
+
+        fs::create_dir_all(folder.join("cold/voices")).unwrap();
+        fs::write(folder.join("cold/adapter.safetensors"), b"other").unwrap();
+        fs::write(folder.join("cold/voices/anna.tinf"), b"voice").unwrap();
+        assert_eq!(adapters.changes().unwrap().0, Vec::<String>::new(), "its weights may still be growing");
+        assert_eq!(adapters.changes().unwrap().0, ["cold"]);
+        adapters.take("cold");
+        assert_eq!(adapters.changes().unwrap(), (Vec::new(), Vec::new()));
+        let voices = adapters.voices("cold").unwrap();
+        voices.changes().unwrap();
+        assert_eq!(voices.changes().unwrap().0, [("anna".to_owned(), folder.join("cold/voices/anna.tinf"))]);
+
+        fs::create_dir_all(folder.join("odd")).unwrap();
+        fs::write(folder.join("odd/adapter.safetensors"), b"not ours").unwrap();
+        adapters.changes().unwrap();
+        assert_eq!(adapters.changes().unwrap().0, ["odd"]);
+        adapters.pass("odd").unwrap();
+        assert_eq!(adapters.changes().unwrap().0, Vec::<String>::new());
+
+        fs::remove_dir_all(folder.join("warm")).unwrap();
+        assert_eq!(adapters.changes().unwrap().1, [("warm".to_owned(), Vec::new())]);
         fs::remove_dir_all(folder).unwrap();
     }
 }

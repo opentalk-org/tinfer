@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 
 use super::voice::Voice;
-use crate::models::base::{AdapterFiles, Recording, VoiceFiles};
+use crate::models::base::{AdapterFiles, Recording, Rescan, VoiceFiles};
 use crate::models::codeclm::CodecLm;
 use crate::models::codeclm::native::{MATRICES, check};
 use crate::models::codeclm::shared::Command;
@@ -59,8 +59,7 @@ impl CodecLm {
         }
         let adapter = adapter.map(|adapter| (adapter.to_owned(), self.adapters.weights(adapter)));
         self.shared.send(vec![Command::Voice(name.to_owned(), path.clone(), adapter)]);
-        files.list(name, path);
-        Ok(())
+        files.list(name, path)
     }
 
     pub(in crate::models::codeclm) fn drop_voice(&self, name: &str) -> Result<()> {
@@ -88,6 +87,64 @@ impl CodecLm {
         let voices = self.adapters.remove(name)?;
         let forgotten = voices.into_iter().map(Command::Forget).chain([Command::ForgetAdapter(name.to_owned())]);
         self.shared.send(forgotten.collect());
+        Ok(())
+    }
+
+    /// Takes the voices and adapters copied into the model's folder since the last look and
+    /// drops those deleted from it. An adapter's voices follow a look after the adapter.
+    pub(in crate::models::codeclm) fn rescan_folder(&self) -> Result<Rescan> {
+        let (mut found, mut commands) = (Rescan::default(), Vec::new());
+        let (fresh, gone) = self.adapters.changes()?;
+        for (adapter, voices) in gone {
+            commands.extend(voices.iter().cloned().map(Command::Forget));
+            commands.push(Command::ForgetAdapter(adapter.clone()));
+            found.removed.extend(voices);
+            found.removed.push(adapter);
+        }
+        for adapter in fresh {
+            match check(&self.adapters.weights(&adapter), &self.shapes, self.adapter_rank) {
+                Ok(_) => {
+                    self.adapters.take(&adapter);
+                    found.added.push(adapter);
+                }
+                Err(_) => {
+                    self.adapters.pass(&adapter)?;
+                    found.refused.push(adapter);
+                }
+            }
+        }
+        self.rescan_voices(None, &self.voices, &mut found, &mut commands)?;
+        for (adapter, _) in self.adapters.all() {
+            let voices = self.adapters.voices(&adapter)?;
+            self.rescan_voices(Some(&adapter), &voices, &mut found, &mut commands)?;
+        }
+        self.shared.send(commands);
+        Ok(found)
+    }
+
+    fn rescan_voices(&self, adapter: Option<&str>, files: &VoiceFiles, found: &mut Rescan, commands: &mut Vec<Command>) -> Result<()> {
+        let (fresh, gone) = files.changes()?;
+        for name in gone {
+            commands.push(Command::Forget(name.clone()));
+            found.removed.push(name);
+        }
+        for (name, path) in fresh {
+            let replaced = files.path(&name).is_ok();
+            // A name is one voice in the whole model, so a file that repeats one is no voice.
+            let elsewhere = !replaced && self.voice_names().contains(&name);
+            if elsewhere || Voice::read(&path).is_err() {
+                files.pass(&name, &path)?;
+                found.refused.push(name);
+                continue;
+            }
+            if replaced {
+                commands.push(Command::Forget(name.clone()));
+            }
+            let weights = adapter.map(|adapter| (adapter.to_owned(), self.adapters.weights(adapter)));
+            commands.push(Command::Voice(name.clone(), path.clone(), weights));
+            files.list(&name, path)?;
+            found.added.push(name);
+        }
         Ok(())
     }
 }

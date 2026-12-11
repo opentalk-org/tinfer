@@ -159,7 +159,7 @@ impl Engine {
 
     /// The serving instances of a model, for work on their voices and adapters, which is
     /// done on the caller's thread so that it holds up no stream.
-    pub(super) fn serving(&self, model: &str) -> Result<Vec<Arc<dyn Model>>> {
+    pub(crate) fn serving(&self, model: &str) -> Result<Vec<Arc<dyn Model>>> {
         request(&self.tx, |reply| Message::Serving(model.into(), reply))
     }
 

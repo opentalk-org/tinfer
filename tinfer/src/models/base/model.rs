@@ -144,6 +144,15 @@ pub struct StepOutput {
     pub progress: Progress,
 }
 
+/// What a look at a model's folder changed: the voices and adapters it took and dropped, and
+/// the files it passed over because they are not what their place says.
+#[derive(Debug, Default, PartialEq)]
+pub struct Rescan {
+    pub added: Vec<String>,
+    pub removed: Vec<String>,
+    pub refused: Vec<String>,
+}
+
 /// A loaded model. The engine guarantees per stream: `open` precedes every `step`, a stream
 /// is in at most one `step` at a time, and `close` is called exactly once, never during a step.
 pub trait Model: Send + Sync {
@@ -161,6 +170,12 @@ pub trait Model: Send + Sync {
         Vec::new()
     }
     /// Takes an adapter from its file as it was uploaded; it has no voices yet.
+    /// Brings the model's voices and adapters in line with the files of its folder, so that
+    /// one copied there or deleted while the model serves is there, or gone, for the next
+    /// stream. A model whose voices are fixed finds nothing changed.
+    fn rescan(&self) -> Result<Rescan> {
+        Ok(Rescan::default())
+    }
     fn add_adapter(&self, _name: &str, _weights: &[u8]) -> Result<()> {
         Err(Error::Validation("the model takes no adapters".into()))
     }

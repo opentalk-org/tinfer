@@ -39,6 +39,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         tinfer::serve_metrics(config.metrics.address).await?;
         tracing::info!(address = %config.metrics.address, "Started metrics server");
     }
+    tokio::spawn(tinfer::watch_folders(engine.clone()));
     tracing::info!(startup_ms = started.elapsed().as_millis() as u64, "Ready");
     // A container runtime stops a process with SIGTERM, a terminal with SIGINT.
     let mut terminate = signal(SignalKind::terminate())?;

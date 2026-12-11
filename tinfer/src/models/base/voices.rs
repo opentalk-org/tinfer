@@ -5,7 +5,8 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::RwLock;
+use std::sync::{Mutex, RwLock};
+use std::time::SystemTime;
 
 use crate::{Error, Result};
 
@@ -19,9 +20,28 @@ pub struct Recording {
     pub text: Option<String>,
 }
 
+/// A file's size and time of change, which tell a file that is still being copied or was
+/// replaced from one that is as it was.
+pub(super) type Stamp = (u64, SystemTime);
+
+pub(super) fn stamp(path: &Path) -> Result<Stamp> {
+    let data = fs::metadata(path).map_err(|error| Error::Validation(format!("{}: {error}", path.display())))?;
+    Ok((data.len(), data.modified().map_err(|error| Error::Validation(error.to_string()))?))
+}
+
+/// What a folder's files looked like, for telling what changed in it.
+#[derive(Default)]
+struct Stamps {
+    /// Every voice file at the last look.
+    seen: BTreeMap<String, Stamp>,
+    /// The files that were listed, or passed over as no voices, as they were then.
+    taken: BTreeMap<String, Stamp>,
+}
+
 pub struct VoiceFiles {
     folder: PathBuf,
     files: RwLock<BTreeMap<String, PathBuf>>,
+    stamps: Mutex<Stamps>,
     /// The fewest voices it keeps: a model's own are never all removed.
     least: usize,
 }
@@ -29,17 +49,60 @@ pub struct VoiceFiles {
 impl VoiceFiles {
     /// The voices in `folder`; a model without any cannot serve.
     pub fn scan(folder: &Path) -> Result<Self> {
-        let files = Self::read(folder)?;
-        if files.is_empty() {
+        let voices = Self::listed(folder, 1)?;
+        if voices.names().is_empty() {
             return Err(Error::Validation(format!("{} contains no voices", folder.display())));
         }
-        Ok(Self { folder: folder.to_owned(), files: RwLock::new(files), least: 1 })
+        Ok(voices)
     }
 
     /// The voices of an adapter in `folder`, which may have none yet.
     pub fn of_adapter(folder: &Path) -> Result<Self> {
         fs::create_dir_all(folder).map_err(|error| Error::Validation(format!("{}: {error}", folder.display())))?;
-        Ok(Self { folder: folder.to_owned(), files: RwLock::new(Self::read(folder)?), least: 0 })
+        Self::listed(folder, 0)
+    }
+
+    /// The voices of an adapter found in `folder` while the model serves: none is listed
+    /// until `changes` returns it and the model has taken it.
+    pub fn unlisted(folder: &Path) -> Self {
+        Self { folder: folder.to_owned(), files: RwLock::default(), stamps: Mutex::default(), least: 0 }
+    }
+
+    fn listed(folder: &Path, least: usize) -> Result<Self> {
+        let files = Self::read(folder)?;
+        let seen = files.iter().map(|(name, path)| Ok((name.clone(), stamp(path)?))).collect::<Result<BTreeMap<_, _>>>()?;
+        let stamps = Stamps { taken: seen.clone(), seen };
+        Ok(Self { folder: folder.to_owned(), files: RwLock::new(files), stamps: Mutex::new(stamps), least })
+    }
+
+    /// What changed in the folder since its voices were listed. Files that are new or were
+    /// replaced are returned once a second look finds them as the first did, as a file being
+    /// copied grows between looks; one is not listed until `list` is called, or is passed
+    /// over with `pass` when it is no voice. Voices whose files are gone are unlisted and
+    /// their names returned.
+    pub fn changes(&self) -> Result<(Vec<(String, PathBuf)>, Vec<String>)> {
+        let found = if self.folder.is_dir() { Self::read(&self.folder)? } else { BTreeMap::new() };
+        let now = found.iter().map(|(name, path)| Ok((name.clone(), stamp(path)?))).collect::<Result<BTreeMap<_, _>>>()?;
+        let mut stamps = self.stamps.lock().expect("voice stamps lock poisoned");
+        let mut files = self.files.write().expect("voice list lock poisoned");
+        let gone = files.keys().filter(|name| !found.contains_key(*name)).cloned().collect::<Vec<_>>();
+        if files.len() - gone.len() < self.least {
+            return Err(Error::Validation(format!("{} lost its last voice; the model keeps serving it", self.folder.display())));
+        }
+        for name in &gone {
+            files.remove(name);
+            stamps.taken.remove(name);
+        }
+        let settled = |(name, stamp): (&String, &Stamp)| stamps.seen.get(name) == Some(stamp) && stamps.taken.get(name) != Some(stamp);
+        let fresh = now.iter().filter(|entry| settled(*entry)).map(|(name, _)| (name.clone(), found[name].clone())).collect();
+        stamps.seen = now;
+        Ok((fresh, gone))
+    }
+
+    /// Passes over a file that `changes` returned and that is no voice, until it is replaced.
+    pub fn pass(&self, name: &str, path: &Path) -> Result<()> {
+        self.stamps.lock().expect("voice stamps lock poisoned").taken.insert(name.to_owned(), stamp(path)?);
+        Ok(())
     }
 
     fn read(folder: &Path) -> Result<BTreeMap<String, PathBuf>> {
@@ -96,8 +159,10 @@ impl VoiceFiles {
         Ok(output)
     }
 
-    pub fn list(&self, name: &str, path: PathBuf) {
+    pub fn list(&self, name: &str, path: PathBuf) -> Result<()> {
+        self.stamps.lock().expect("voice stamps lock poisoned").taken.insert(name.to_owned(), stamp(&path)?);
         self.files.write().expect("voice list lock poisoned").insert(name.to_owned(), path);
+        Ok(())
     }
 
     /// Unlists a voice and deletes its file. The last voice of a model's own stays: a model
@@ -111,6 +176,7 @@ impl VoiceFiles {
             return Err(Error::Validation("a model keeps at least one voice".into()));
         }
         let path = files.remove(name).expect("checked above");
+        self.stamps.lock().expect("voice stamps lock poisoned").taken.remove(name);
         fs::remove_file(path).map_err(|error| Error::Inference(error.to_string()))
     }
 }
@@ -140,7 +206,7 @@ mod tests {
         let path = voices.make("second", &copy(), &Recording { audio: b"two".to_vec(), text: Some("said".into()) }).unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"two");
         assert_eq!(voices.names(), ["first"]);
-        voices.list("second", path);
+        voices.list("second", path).unwrap();
         assert_eq!(voices.names(), ["first", "second"]);
         assert!(!folder.join(".second.upload").exists(), "the upload is gone once the tool ran");
         fs::remove_dir_all(folder).unwrap();
@@ -167,6 +233,36 @@ mod tests {
         assert!(!folder.join("second.tinf").exists());
         assert!(voices.remove("second").is_err());
         assert!(voices.remove("first").is_err());
+        assert_eq!(voices.names(), ["first"]);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_file_put_in_the_folder_is_found_once_it_stopped_changing_and_one_deleted_is_unlisted() {
+        let folder = folder("changes");
+        let voices = VoiceFiles::scan(&folder).unwrap();
+        assert_eq!(voices.changes().unwrap(), (Vec::new(), Vec::new()));
+
+        let second = folder.join("second.tinf");
+        fs::write(&second, b"tw").unwrap();
+        assert_eq!(voices.changes().unwrap().0, Vec::new(), "it may still be growing");
+        fs::write(&second, b"two, whole").unwrap();
+        assert_eq!(voices.changes().unwrap().0, Vec::new(), "it grew since the look before");
+        assert_eq!(voices.changes().unwrap().0, [("second".to_owned(), second.clone())]);
+        voices.list("second", second.clone()).unwrap();
+        assert_eq!(voices.changes().unwrap(), (Vec::new(), Vec::new()));
+
+        fs::write(&second, b"replaced with another").unwrap();
+        voices.changes().unwrap();
+        assert_eq!(voices.changes().unwrap().0.len(), 1, "a replaced file is found again");
+        voices.pass("second", &second).unwrap();
+        assert_eq!(voices.changes().unwrap().0, Vec::new(), "a file passed over is left alone");
+
+        fs::remove_file(&second).unwrap();
+        assert_eq!(voices.changes().unwrap().1, ["second"]);
+        assert_eq!(voices.names(), ["first"]);
+        fs::remove_file(folder.join("first.tinf")).unwrap();
+        assert!(voices.changes().is_err(), "a model keeps its last voice");
         assert_eq!(voices.names(), ["first"]);
         fs::remove_dir_all(folder).unwrap();
     }

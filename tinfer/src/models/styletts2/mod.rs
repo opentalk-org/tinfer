@@ -113,7 +113,7 @@ impl Model for StyleTts2 {
         let path = self.voices.make(name, &self.voice_tool, recording)?;
         let voice = Voice::read(&path)?;
         self.voice_cache.lock().expect("StyleTTS2 voice cache lock poisoned").insert(name.to_owned(), voice);
-        self.voices.list(name, path);
+        self.voices.list(name, path)?;
         Ok(())
     }
 
