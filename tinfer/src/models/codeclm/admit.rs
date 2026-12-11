@@ -136,6 +136,7 @@ impl Serve {
             schedule: request.schedule.into(),
             until: request.until,
             held: request.timed,
+            limit: cap,
             pause: None,
             resting: false,
             record: None,

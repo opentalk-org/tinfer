@@ -105,6 +105,12 @@ impl Pointer {
         self.tokens[self.tokens.len() - 1] - self.tokens[at]
     }
 
+    /// Text tokens from the start of the word the pointer is at to the end of the last word.
+    pub fn ahead(&self) -> usize {
+        let at = self.said.last().copied().unwrap_or(self.start);
+        self.tokens[self.tokens.len() - 1] - self.tokens[at.saturating_sub(1)]
+    }
+
     /// Rows since the pointer last moved on a word.
     pub fn stood(&self) -> usize {
         self.said.iter().rev().take_while(|said| Some(*said) == self.said.last()).count()

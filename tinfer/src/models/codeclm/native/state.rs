@@ -165,6 +165,12 @@ impl State {
         gpu.upload(&Tensor { ptr, dtype: DType::I32, batch: 1, rows: 1, cols: 1, halo: 0 }, &[i32::from(open)])
     }
 
+    /// Sets the rows a slot may record, from its next row on.
+    pub fn set_cap(&self, gpu: &mut Gpu, index: usize, cap: usize) -> Result<()> {
+        let ptr = self.slots.ptr + (index * size_of::<Slot>() + std::mem::offset_of!(Slot, cap)) as u64;
+        gpu.upload(&Tensor { ptr, dtype: DType::I32, batch: 1, rows: 1, cols: 1, halo: 0 }, &[cap as i32])
+    }
+
     /// Sets how hard a slot's tags steer its sampling from its next row on.
     pub fn set_guidance(&self, gpu: &mut Gpu, index: usize, guidance: f32) -> Result<()> {
         let ptr = self.slots.ptr + (index * size_of::<Slot>() + std::mem::offset_of!(Slot, guidance)) as u64;

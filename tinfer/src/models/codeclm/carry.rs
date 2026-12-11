@@ -31,10 +31,18 @@ pub(super) const CARRY_ROWS: usize = 750;
 /// never reach the last word and the take would run to its row limit.
 const STUCK: usize = 75;
 
-/// Rows a take goes on after its last word before it may end, a fifth of a second. Told to
+/// Rows a take goes on after its last word before it may end, an eighth of a second. Told to
 /// speak fast the model ends the moment it may, and with no row after the word its last
 /// sound is cut off.
-const TAIL: usize = 5;
+const TAIL: usize = 3;
+
+/// Rows a take may still record once its pointer moved on a word: a second, and `TOKEN_ROWS`
+/// for each text token from that word on. A take whose pointer stands for longer says its
+/// text again or sounds that are not its text, and would go on to its row limit. Of nine
+/// thousand words of call texts spoken at 140% of the voice's pace, the slowest take needed 23
+/// rows and 10 a token.
+const SPARE_ROWS: usize = 25;
+const TOKEN_ROWS: usize = 14;
 
 pub(super) struct Carry {
     /// The unit's voice and the styles open where it ended.
@@ -170,6 +178,13 @@ impl Serve {
             for track in take.tracks.iter().filter(|_| free) {
                 self.state.set_open(&mut self.lm, track.slot, false)?;
             }
+            let stop = (after - pointer.stood() + SPARE_ROWS + TOKEN_ROWS * pointer.ahead()).min(take.limit);
+            if take.until.is_none() && stop != take.sampling.cap as usize {
+                take.sampling.cap = stop as i32;
+                for track in &take.tracks {
+                    self.state.set_cap(&mut self.lm, track.slot, stop)?;
+                }
+            }
             let said = pointer.said();
             while let Some((_, guidance)) = take.schedule.pop_front_if(|(words, _)| *words <= said) {
                 self.state.set_guidance(&mut self.lm, slot, guidance)?;
@@ -221,6 +236,9 @@ impl Serve {
         while let Some((_, later)) = schedule.pop_front_if(|(words, _)| *words <= said) {
             guidance = later;
         }
+        // The tagged prompt is the longest, so its limit holds for the plain one as well.
+        take.limit = row_limit(request.ids.len() + FRAME, prompts[0].len() + take.tracks[0].codes.len() - take.tracks[0].own);
+        take.sampling.cap = take.limit as i32;
         for (track, tokens) in take.tracks.iter_mut().zip(prompts) {
             let carried = track.codes.len() - track.own;
             let more = pages(tokens.len(), carried).saturating_sub(track.pages.len());
@@ -236,7 +254,7 @@ impl Serve {
                 countdown: -1,
                 count: rows as i32,
                 fill: track.prompt() as i32,
-                cap: row_limit(request.ids.len() + FRAME, track.tokens.len() + carried) as i32,
+                cap: take.limit as i32,
                 guidance,
                 open: 1,
                 ..take.sampling
