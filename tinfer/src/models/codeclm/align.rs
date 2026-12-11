@@ -129,7 +129,7 @@ impl Pointer {
     /// The words that start in frames `sent` of a take whose text is `text`, timed from the
     /// start of those frames; each word is in one chunk. A word runs from the end of the word
     /// before it to its own end, which may lie past the chunk's audio: the rows are known
-    /// before their audio is. A word still being said ends with the rows so far, and in the
+    /// before their audio is. A word still being said ends with the rows so far and is open, and in the
     /// take's last chunk the words not pointed at yet end with the audio. Characters share
     /// their word's time evenly.
     pub fn alignment(&self, kind: AlignmentType, text: &str, sent: &Range<usize>, last: bool) -> Option<Alignment> {
@@ -143,14 +143,15 @@ impl Pointer {
             let reached = self.reached(count + 1, known);
             let (from, to) = (start.min(known), (reached + 1).min(known));
             // The word after one still being said starts in a later chunk.
-            start = if reached == known && !last { usize::MAX } else { to };
+            let open = reached == known && !last;
+            start = if open { usize::MAX } else { to };
             if from < sent.start || (from >= sent.end && !last) {
                 continue;
             }
             let (from_ms, to_ms) = ((from - sent.start) as u64 * FRAME_MS, (to - sent.start) as u64 * FRAME_MS);
             let word = &text[span.clone()];
             if kind == AlignmentType::Word {
-                items.push(AlignmentItem { item: word.to_owned(), span: span.clone(), start_ms: from_ms, end_ms: to_ms });
+                items.push(AlignmentItem { item: word.to_owned(), span: span.clone(), start_ms: from_ms, end_ms: to_ms, open });
                 continue;
             }
             let count = word.chars().count() as u64;
@@ -162,10 +163,11 @@ impl Pointer {
                     span: at..at + character.len_utf8(),
                     start_ms: from_ms + (to_ms - from_ms) * index / count,
                     end_ms: from_ms + (to_ms - from_ms) * (index + 1) / count,
+                    open,
                 });
             }
         }
-        Some(Alignment { items, kind })
+        Some(Alignment { items, kind, whole: true })
     }
 }
 

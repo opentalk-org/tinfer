@@ -14,7 +14,8 @@ fn full_response_timestamps_follow_the_concatenated_audio() {
             start_us,
             alignment: Some(Alignment {
                 kind: AlignmentType::Char,
-                items: vec![AlignmentItem { item: "a".into(), span: 0..1, start_ms: 0, end_ms: duration as u64 }],
+                items: vec![AlignmentItem { item: "a".into(), span: 0..1, start_ms: 0, end_ms: duration as u64, open: false }],
+                whole: false,
             }),
         })
         .collect();

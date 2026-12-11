@@ -72,5 +72,5 @@ fn slice_alignment(alignment: Alignment, start_ms: u64, end_ms: u64) -> Alignmen
             ..item
         })
         .collect();
-    Alignment { items, kind: alignment.kind }
+    Alignment { items, kind: alignment.kind, whole: alignment.whole }
 }

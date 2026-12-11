@@ -13,7 +13,7 @@ pub(super) fn alignment(kind: AlignmentType, original: &str, text: &PreparedText
         AlignmentType::Word => word_items(original, &text.mapping, &phonemes),
         AlignmentType::None => unreachable!("none alignment returned above"),
     };
-    Some(Alignment { items, kind })
+    Some(Alignment { items, kind, whole: false })
 }
 
 /// Phonemes are not substrings of the input, so each spans the input word it was produced from.
@@ -26,7 +26,7 @@ fn phoneme_items(phonemes: &str, mapping: &[MappedItem], durations: &[i32]) -> V
         .zip(durations.iter().skip(1))
         .map(|((character, span), duration)| {
             let end_ms = start_ms + (*duration).max(0) as u64 * 25;
-            let item = AlignmentItem { item: character.to_string(), span, start_ms, end_ms };
+            let item = AlignmentItem { item: character.to_string(), span, start_ms, end_ms, open: false };
             start_ms = end_ms;
             item
         })
@@ -50,6 +50,7 @@ fn word_items(text: &str, mapping: &[MappedItem], phonemes: &[AlignmentItem]) ->
                 span: mapped.original_start..mapped.original_end,
                 start_ms,
                 end_ms,
+                open: false,
             })
         })
         .collect()
@@ -67,6 +68,7 @@ fn character_items(text: &str, mapping: &[MappedItem], phonemes: &[AlignmentItem
                 span: word.span.start + offset..word.span.start + offset + character.len_utf8(),
                 start_ms: word.start_ms + duration * index as u64 / count,
                 end_ms: word.start_ms + duration * (index as u64 + 1) / count,
+                open: false,
             })
         })
         .collect()

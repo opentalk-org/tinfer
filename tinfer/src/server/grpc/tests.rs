@@ -72,8 +72,9 @@ fn chunk(start_us: u64, items: Vec<(&str, std::ops::Range<usize>, u64, u64)>) ->
             kind: AlignmentType::Word,
             items: items
                 .into_iter()
-                .map(|(item, span, start_ms, end_ms)| AlignmentItem { item: item.into(), span, start_ms, end_ms })
+                .map(|(item, span, start_ms, end_ms)| AlignmentItem { item: item.into(), span, start_ms, end_ms, open: false })
                 .collect(),
+            whole: false,
         }),
     })
 }

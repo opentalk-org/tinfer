@@ -177,7 +177,7 @@ fn merge_timed(chunks: Vec<AudioChunk>) -> Result<AudioChunk, WebError> {
         })
         .collect();
     let mut merged = AudioChunk::merge(chunks)?;
-    merged.alignment = Some(Alignment { items: alignments, kind: AlignmentType::Char });
+    merged.alignment = Some(Alignment { items: alignments, kind: AlignmentType::Char, whole: false });
     Ok(merged)
 }
 

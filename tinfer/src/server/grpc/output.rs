@@ -78,14 +78,18 @@ impl Writer {
         Ok(false)
     }
 
-    /// Final annotations for a chunk. An item cut at a window boundary reappears first in the
-    /// next chunk and is merged. Words and characters are identified by their source bytes;
+    /// Final annotations for a chunk. Unless the model gives every item whole, an item cut at a
+    /// window boundary reappears first in the next chunk and is merged, so a chunk's last item
+    /// waits for the next chunk. An item still being said goes without an end. Words and characters are identified by their source bytes;
     /// a word's phonemes share its sources, so they must also meet within one model frame.
     fn timings(&mut self, timing: Timing, chunk: &AudioChunk) -> Vec<pb::Annotation> {
         let items = chunk.alignment.as_ref().map(|alignment| alignment.items.as_slice()).unwrap_or_default();
         let book = self.book.lock().expect("source book lock poisoned");
         let mut annotations =
             items.iter().filter(|item| spoken(timing.kind, item)).map(|item| timed(item, chunk, &book)).collect::<Vec<_>>();
+        if chunk.alignment.as_ref().is_some_and(|alignment| alignment.whole) {
+            return annotations;
+        }
         let mut ready = Vec::new();
         if let Some(held) = self.held.take() {
             match annotations.first_mut() {
@@ -124,7 +128,7 @@ fn timed(item: &AlignmentItem, chunk: &AudioChunk, book: &Book) -> pb::Annotatio
     pb::Annotation {
         value: item.item.clone(),
         start_us: Some(chunk.start_us + item.start_ms * 1_000),
-        end_us: Some(chunk.start_us + item.end_ms * 1_000),
+        end_us: (!item.open).then_some(chunk.start_us + item.end_ms * 1_000),
         sources: book.ranges(item.span.clone()),
         ..Default::default()
     }

@@ -46,12 +46,16 @@ pub struct AlignmentItem {
     pub span: Range<usize>,
     pub start_ms: u64,
     pub end_ms: u64,
+    /// It was still being said when its chunk left: `end_ms` is how far it had come, not its end.
+    pub open: bool,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Alignment {
     pub items: Vec<AlignmentItem>,
     pub kind: AlignmentType,
+    /// Every item is in one chunk only; otherwise a chunk's last item may go on in the next.
+    pub whole: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]

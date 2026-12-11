@@ -234,7 +234,9 @@ fn alignment(kind: AlignmentType, text: &str, start: usize, end: usize) -> Optio
                 span: offset..offset + character.len_utf8(),
                 start_ms: 0,
                 end_ms: 1,
+                open: false,
             })
             .collect(),
+        whole: false,
     })
 }
