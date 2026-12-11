@@ -30,33 +30,31 @@ voice does not wait for it. Voices are added and removed while the model serves:
   already use it finish with it. A model keeps at least one voice.
 - `GET /v1/voices` on the web address lists them.
 
-## Adapters
+## Variants
 
-An adapter is a file of weights that changes how a model speaks, with voices of its own. A
-stream names a voice as ever: a voice of an adapter is spoken with that adapter, and streams
-of different adapters, and of none, generate together. A voice's name is the only one of its
-kind in the model. Only models that say so take adapters; `codeclm` does.
+A variant is another way a model speaks: weights of the model's own kind that change it. A
+stream asks for one as its model, `model/variant`, and for a voice as ever; every voice of
+the model speaks with every variant, and streams of different variants, and of none,
+generate together. `GET /v1/models` lists each variant after its model. Only models that
+say so have variants; `codeclm` has its adapters as variants.
 
-An adapter is a folder of the model's `adapters` folder, read when the model loads:
+A `codeclm` variant is a folder of the model's `adapters` folder:
 
 ```
 adapters/
   warm/
     adapter.safetensors
-    voices/
-      maria.tinf
 ```
 
-- `GET /admin/models/{id}/adapters` lists the adapters, each with its voices.
-- `POST /admin/models/{id}/adapters/{adapter}` with the adapter's file as the body adds it.
-  It answers `201` once the file is found to fit the model; the adapter has no voices yet.
-- `POST /admin/models/{id}/adapters/{adapter}/voices/{voice}` makes a voice of the adapter
-  from a recording, as a voice of the model's own is made.
-- `DELETE /admin/models/{id}/adapters/{adapter}` removes the adapter with its voices and
-  files. Streams that already speak with it finish with it; a request still waiting for one
-  of its voices ends without audio.
-- A voice of an adapter is removed like any other, with
-  `DELETE /admin/models/{id}/voices/{voice}`.
+A stream that asks for `narrator/warm` speaks with it. A folder copied there, or deleted,
+while the model serves is there, or gone, a few seconds later.
+
+- `GET /admin/models/{id}/variants` lists the variants.
+- `POST /admin/models/{id}/variants/{variant}` with the variant's file as the body adds it.
+  It answers `201` once the file is found to fit the model.
+- `DELETE /admin/models/{id}/variants/{variant}` removes the variant and its file. Streams
+  that already speak with it finish with it; a request still waiting for it ends without
+  audio.
 
 The server makes a voice by running the model's `voice_tool`, a command given as a list in
 the model's configuration. It is run as `voice_tool... --audio FILE --output FILE`, with

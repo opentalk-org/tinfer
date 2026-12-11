@@ -20,6 +20,8 @@ pub enum TextInput {
 /// Everything a model needs to open one stream; settings are parsed once, here.
 pub struct SessionSpec<'a> {
     pub alignment: AlignmentType,
+    /// The variant of the model the stream asked for, one of `Model::variants`.
+    pub variant: Option<&'a str>,
     pub settings: &'a serde_json::Map<String, serde_json::Value>,
 }
 
@@ -144,7 +146,7 @@ pub struct StepOutput {
     pub progress: Progress,
 }
 
-/// What a look at a model's folder changed: the voices and adapters it took and dropped, and
+/// What a look at a model's folder changed: the voices and variants it took and dropped, and
 /// the files it passed over because they are not what their place says.
 #[derive(Debug, Default, PartialEq)]
 pub struct Rescan {
@@ -162,30 +164,25 @@ pub trait Model: Send + Sync {
     fn add_voice(&self, name: &str, recording: &Recording) -> Result<()>;
     /// Stops serving a voice and deletes it; streams that already use it finish with it.
     fn remove_voice(&self, name: &str) -> Result<()>;
-    /// The model's adapters, each with its voices. An adapter is weights of the model's own
-    /// kind that change how it speaks; a stream gets one by naming one of its voices, which
-    /// `voices` lists with the others. Few models take adapters, so one that takes none says
-    /// nothing here.
-    fn adapters(&self) -> Vec<(String, Vec<String>)> {
+    /// The model's variants: ways it speaks besides its own, each with every voice of the
+    /// model, as weights of the model's own kind that change it. A stream asks for one as
+    /// `model/variant`. Few models have variants, so one without says nothing here.
+    fn variants(&self) -> Vec<String> {
         Vec::new()
     }
-    /// Takes an adapter from its file as it was uploaded; it has no voices yet.
-    /// Brings the model's voices and adapters in line with the files of its folder, so that
+    /// Brings the model's voices and variants in line with the files of its folder, so that
     /// one copied there or deleted while the model serves is there, or gone, for the next
     /// stream. A model whose voices are fixed finds nothing changed.
     fn rescan(&self) -> Result<Rescan> {
         Ok(Rescan::default())
     }
-    fn add_adapter(&self, _name: &str, _weights: &[u8]) -> Result<()> {
-        Err(Error::Validation("the model takes no adapters".into()))
+    /// Takes a variant from its file as it was uploaded.
+    fn add_variant(&self, _name: &str, _weights: &[u8]) -> Result<()> {
+        Err(Error::Validation("the model has no variants".into()))
     }
-    /// Stops serving an adapter and deletes it with its voices.
-    fn remove_adapter(&self, _name: &str) -> Result<()> {
-        Err(Error::Validation("the model takes no adapters".into()))
-    }
-    /// `add_voice` for a voice that speaks with the adapter `adapter`.
-    fn add_adapter_voice(&self, _adapter: &str, _name: &str, _recording: &Recording) -> Result<()> {
-        Err(Error::Validation("the model takes no adapters".into()))
+    /// Stops serving a variant and deletes it; streams that already use it finish with it.
+    fn remove_variant(&self, _name: &str) -> Result<()> {
+        Err(Error::Validation("the model has no variants".into()))
     }
     fn sample_rate(&self) -> u32;
     fn text_input(&self) -> TextInput;

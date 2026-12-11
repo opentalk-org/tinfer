@@ -42,37 +42,23 @@ pub struct VoiceFiles {
     folder: PathBuf,
     files: RwLock<BTreeMap<String, PathBuf>>,
     stamps: Mutex<Stamps>,
-    /// The fewest voices it keeps: a model's own are never all removed.
-    least: usize,
 }
 
 impl VoiceFiles {
     /// The voices in `folder`; a model without any cannot serve.
     pub fn scan(folder: &Path) -> Result<Self> {
-        let voices = Self::listed(folder, 1)?;
+        let voices = Self::listed(folder)?;
         if voices.names().is_empty() {
             return Err(Error::Validation(format!("{} contains no voices", folder.display())));
         }
         Ok(voices)
     }
 
-    /// The voices of an adapter in `folder`, which may have none yet.
-    pub fn of_adapter(folder: &Path) -> Result<Self> {
-        fs::create_dir_all(folder).map_err(|error| Error::Validation(format!("{}: {error}", folder.display())))?;
-        Self::listed(folder, 0)
-    }
-
-    /// The voices of an adapter found in `folder` while the model serves: none is listed
-    /// until `changes` returns it and the model has taken it.
-    pub fn unlisted(folder: &Path) -> Self {
-        Self { folder: folder.to_owned(), files: RwLock::default(), stamps: Mutex::default(), least: 0 }
-    }
-
-    fn listed(folder: &Path, least: usize) -> Result<Self> {
+    fn listed(folder: &Path) -> Result<Self> {
         let files = Self::read(folder)?;
         let seen = files.iter().map(|(name, path)| Ok((name.clone(), stamp(path)?))).collect::<Result<BTreeMap<_, _>>>()?;
         let stamps = Stamps { taken: seen.clone(), seen };
-        Ok(Self { folder: folder.to_owned(), files: RwLock::new(files), stamps: Mutex::new(stamps), least })
+        Ok(Self { folder: folder.to_owned(), files: RwLock::new(files), stamps: Mutex::new(stamps) })
     }
 
     /// What changed in the folder since its voices were listed. Files that are new or were
@@ -86,7 +72,7 @@ impl VoiceFiles {
         let mut stamps = self.stamps.lock().expect("voice stamps lock poisoned");
         let mut files = self.files.write().expect("voice list lock poisoned");
         let gone = files.keys().filter(|name| !found.contains_key(*name)).cloned().collect::<Vec<_>>();
-        if files.len() - gone.len() < self.least {
+        if files.len() == gone.len() {
             return Err(Error::Validation(format!("{} lost its last voice; the model keeps serving it", self.folder.display())));
         }
         for name in &gone {
@@ -172,7 +158,7 @@ impl VoiceFiles {
         if !files.contains_key(name) {
             return Err(Error::Catalog(format!("voice not found: {name}")));
         }
-        if files.len() == self.least {
+        if files.len() == 1 {
             return Err(Error::Validation("a model keeps at least one voice".into()));
         }
         let path = files.remove(name).expect("checked above");

@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 use tinfer::server::{AdminServer, GrpcServer, HealthState, WebConfig, WebServer};
@@ -12,7 +13,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!(service.name = "tinfer", service.version = env!("CARGO_PKG_VERSION"), config = %path.to_string_lossy(), "Starting");
     let config: Config = serde_yaml::from_str(&std::fs::read_to_string(path)?)?;
     let engine = Engine::new(config.clone())?;
-    for model in engine.get_model_ids()? {
+    for model in engine.instances()?.into_iter().map(|instance| instance.config.id).collect::<BTreeSet<_>>() {
         let voices = engine.get_voice_ids(&model)?;
         tracing::info!(tts.model = model, tts.voices = voices.join(","), tts.voice_count = voices.len(), "Model loaded");
     }

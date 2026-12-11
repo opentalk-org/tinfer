@@ -189,7 +189,7 @@ impl CodecLm {
     }
 
     /// The draft as a request for the loop, to say `until` words of it.
-    pub(super) fn request(&self, stream: u64, draft: &Draft, params: &Params, alignment: AlignmentType, seed: u64, until: Option<usize>) -> Result<Request> {
+    pub(super) fn request(&self, stream: u64, draft: &Draft, params: &Params, adapter: Option<&str>, alignment: AlignmentType, seed: u64, until: Option<usize>) -> Result<Request> {
         let unit = &draft.unit;
         let ids = unit.tokens.iter().map(|token| token.id).collect::<Vec<_>>();
         let ends = unit.cues.iter().rev().find_map(|cue| match &cue.mark {
@@ -207,14 +207,13 @@ impl CodecLm {
         let timed = timed && draft.words.is_some();
         let steering = self.vocabulary.steering(unit, params.tag_guidance, draft.words.as_deref().filter(|_| timed));
         let guided = steering.guided() && ids.iter().any(|id| self.vocabulary.is_tag(*id));
-        let (voice_path, adapter) = self.locate(&unit.scope.voice)?;
         Ok(Request {
             stream,
             unit: unit.id,
             text: unit.text.clone(),
             voice: unit.scope.voice.clone(),
-            voice_path,
-            adapter,
+            voice_path: self.voices.path(&unit.scope.voice)?,
+            adapter: adapter.map(|adapter| (adapter.to_owned(), self.adapters.weights(adapter))),
             opens: delivery(&unit.styles),
             closes: delivery(ends),
             ids: ids.iter().map(|id| *id as i32).collect(),

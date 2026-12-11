@@ -257,6 +257,8 @@ export interface Bridge {
   unloadModel(endpoints: Endpoints, id: string, drainMs: number): Promise<AdminResult<null>>;
   addVoice(endpoints: Endpoints, model: string, voice: string, text: string, audio: Uint8Array): Promise<AdminResult<null>>;
   removeVoice(endpoints: Endpoints, model: string, voice: string): Promise<AdminResult<null>>;
+  addVariant(endpoints: Endpoints, model: string, variant: string, weights: Uint8Array): Promise<AdminResult<null>>;
+  removeVariant(endpoints: Endpoints, model: string, variant: string): Promise<AdminResult<null>>;
   startRun(spec: RunSpec): Promise<number>;
   cancelRun(runId: number): Promise<void>;
   onRunEvent(listener: (message: RunMessage) => void): () => void;

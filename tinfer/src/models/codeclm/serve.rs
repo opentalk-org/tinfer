@@ -6,7 +6,6 @@
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::mem::offset_of;
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -17,7 +16,7 @@ use super::native::{Adapters, FillRow, Network, POINTER, PointerHead, Pool, ROW_
 use super::shared::{Chunk, Request, Shared, Stage};
 use super::take::{MAX_ROWS, Take};
 use super::tokens::Frame;
-use super::voices::{VOICE_ROWS, Voices};
+use super::voices::{Preload, VOICE_ROWS, Voices};
 use crate::Result;
 use crate::gpu::{Context, Event, Gpu, Pinned};
 use crate::trace::{Pulse, Spent};
@@ -51,8 +50,8 @@ pub(super) struct Serve {
     pub(super) waiting: VecDeque<Request>,
     /// Longer texts for takes that rest, waiting for pages.
     pub(super) extensions: VecDeque<Request>,
-    /// Voices to run into the cache before the next requests, each with its adapter.
-    pub(super) preloads: VecDeque<(String, PathBuf, Option<(String, PathBuf)>)>,
+    /// Voices to run into the cache and adapters to load before the next requests.
+    pub(super) preloads: VecDeque<Preload>,
     pub(super) takes: Vec<Take>,
     pub(super) free_slots: BTreeSet<usize>,
     /// The last unit each stream finished, for its next one to continue.

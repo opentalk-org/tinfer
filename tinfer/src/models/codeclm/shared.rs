@@ -17,7 +17,7 @@ pub(super) struct Request {
     pub text: String,
     pub voice: String,
     pub voice_path: PathBuf,
-    /// The adapter the voice belongs to, by name, and its file.
+    /// The adapter its stream asked for, by name, and its file.
     pub adapter: Option<(String, PathBuf)>,
     /// The styles open where the unit starts and where it ends, by name.
     pub opens: Vec<String>,
@@ -43,12 +43,14 @@ pub(super) enum Command {
     /// The text of its stream's paused take with the words that came since.
     Extend(Box<Request>),
     Close(u64),
-    /// Runs a voice's prefix into the cache now, with its adapter when it has one, so its
-    /// first stream does not wait for it.
-    Voice(String, PathBuf, Option<(String, PathBuf)>),
+    /// Runs a voice's prefix into the cache now, so its first stream does not wait for it.
+    Voice(String, PathBuf),
+    /// Loads an adapter now, so its first stream does not wait for it.
+    Adapter(String, PathBuf),
     /// Drops a removed voice from the cache.
     Forget(String),
-    /// Drops a removed adapter from the device once no take runs with it.
+    /// Drops a removed adapter from the device once no take runs with it, and the voices
+    /// cached with it.
     ForgetAdapter(String),
 }
 
@@ -104,7 +106,7 @@ impl Shared {
             match command {
                 Command::Start(request) => drop(board.chunks.entry(request.stream).or_default()),
                 Command::Close(stream) => drop(board.chunks.remove(stream)),
-                Command::Extend(_) | Command::Voice(..) | Command::Forget(_) | Command::ForgetAdapter(_) => {}
+                Command::Extend(_) | Command::Voice(..) | Command::Adapter(..) | Command::Forget(_) | Command::ForgetAdapter(_) => {}
             }
         }
         board.commands.extend(commands);

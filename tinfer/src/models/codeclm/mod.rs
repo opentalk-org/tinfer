@@ -54,6 +54,8 @@ const LEAD_FLOOR: Duration = Duration::from_millis(150);
 
 struct Session {
     params: Params,
+    /// The adapter the stream asked for as the model's variant.
+    adapter: Option<String>,
     alignment: AlignmentType,
     seed: u64,
     flow: Flow,
@@ -160,7 +162,7 @@ impl Model for CodecLm {
     }
 
     fn voices(&self) -> Vec<String> {
-        self.voice_names()
+        self.voices.names()
     }
 
     fn health(&self) -> Result<()> {
@@ -168,7 +170,7 @@ impl Model for CodecLm {
     }
 
     fn add_voice(&self, name: &str, recording: &Recording) -> Result<()> {
-        self.put_voice(None, name, recording)
+        self.put_voice(name, recording)
     }
 
     fn remove_voice(&self, name: &str) -> Result<()> {
@@ -179,20 +181,16 @@ impl Model for CodecLm {
         self.rescan_folder()
     }
 
-    fn adapters(&self) -> Vec<(String, Vec<String>)> {
+    fn variants(&self) -> Vec<String> {
         self.adapters.all()
     }
 
-    fn add_adapter(&self, name: &str, weights: &[u8]) -> Result<()> {
+    fn add_variant(&self, name: &str, weights: &[u8]) -> Result<()> {
         self.put_adapter(name, weights)
     }
 
-    fn remove_adapter(&self, name: &str) -> Result<()> {
+    fn remove_variant(&self, name: &str) -> Result<()> {
         self.drop_adapter(name)
-    }
-
-    fn add_adapter_voice(&self, adapter: &str, name: &str, recording: &Recording) -> Result<()> {
-        self.put_voice(Some(adapter), name, recording)
     }
 
     fn sample_rate(&self) -> u32 {
@@ -210,7 +208,7 @@ impl Model for CodecLm {
     fn open(&self, stream: u64, spec: &SessionSpec) -> Result<()> {
         let params = parse_settings(spec.settings)?;
         let seed = params.seed.unwrap_or_else(|| RandomState::new().hash_one(stream));
-        self.sessions().insert(stream, Session { params, alignment: spec.alignment, seed, flow: Flow::default() });
+        self.sessions().insert(stream, Session { params, adapter: spec.variant.map(str::to_owned), alignment: spec.alignment, seed, flow: Flow::default() });
         Ok(())
     }
 
@@ -242,7 +240,7 @@ impl Model for CodecLm {
             }
             if let Next::Start(until) | Next::Extend(until) = next {
                 let draft = session.flow.draft.as_ref().expect("the loop is handed a draft");
-                let request = Box::new(self.request(input.stream, draft, &session.params, session.alignment, session.seed, until)?);
+                let request = Box::new(self.request(input.stream, draft, &session.params, session.adapter.as_deref(), session.alignment, session.seed, until)?);
                 session.flow.begin(until);
                 commands.push(if matches!(next, Next::Start(_)) { Command::Start(request) } else { Command::Extend(request) });
             }

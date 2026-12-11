@@ -1,9 +1,17 @@
-//! What a request speaks with: its voice's prefix in the cache, and the adapter the voice
-//! belongs to on the device. Either is read from its file when it is not there yet.
+//! What a request speaks with: the adapter it asked for on the device, and its voice's
+//! prefix with that adapter in the cache. Either is read from its file when it is not there yet.
+
+use std::path::PathBuf;
 
 use crate::models::codeclm::native::Adapters;
 use crate::models::codeclm::serve::Serve;
 use crate::{Error, Result};
+
+/// What was added to the model and is made ready before the next requests.
+pub(in crate::models::codeclm) enum Preload {
+    Voice(String, PathBuf),
+    Adapter(String, PathBuf),
+}
 
 pub(in crate::models::codeclm) enum Found {
     /// The voice's place in the cache and its adapter's on the device.
@@ -35,25 +43,23 @@ impl Serve {
             None => None,
         };
         let with: Option<(&Adapters, usize)> = adapter.map(|adapter| (&self.adapters, adapter));
-        match self.voices.get(&mut self.lm, &self.network, &mut self.pool, with, &request.voice, &request.voice_path, room) {
+        let name = (request.voice.as_str(), request.adapter.as_ref().map(|(adapter, _)| adapter.as_str()));
+        match self.voices.get(&mut self.lm, &self.network, &mut self.pool, with, name, &request.voice_path, room) {
             Ok(Some(voice)) => Ok(Found::Ready(voice, adapter)),
             Ok(None) => Ok(Found::Full),
             Err(error) => missing(error, &request.voice),
         }
     }
 
-    /// Runs the voices that were added into the cache, each with its adapter. One there is
-    /// no room for now is run when a stream first asks for it.
+    /// Runs the voices that were added into the cache, as the model's own speaks them, and
+    /// loads the adapters that were. One there is no room for now, and a voice with an
+    /// adapter, is there when a stream first asks for it.
     pub(in crate::models::codeclm) fn preload(&mut self) -> Result<()> {
-        while let Some((name, path, adapter)) = self.preloads.pop_front() {
-            let adapter = match &adapter {
-                Some((adapter, file)) => match self.adapters.get(&mut self.lm, &self.network, adapter, file)? {
-                    Some(adapter) => Some((&self.adapters, adapter)),
-                    None => continue,
-                },
-                None => None,
-            };
-            self.voices.get(&mut self.lm, &self.network, &mut self.pool, adapter, &name, &path, 0)?;
+        while let Some(preload) = self.preloads.pop_front() {
+            match preload {
+                Preload::Voice(name, path) => self.voices.get(&mut self.lm, &self.network, &mut self.pool, None, (&name, None), &path, 0).map(drop)?,
+                Preload::Adapter(name, file) => self.adapters.get(&mut self.lm, &self.network, &name, &file).map(drop)?,
+            }
         }
         Ok(())
     }

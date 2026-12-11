@@ -8,7 +8,7 @@ use super::room::expected_rows;
 use super::serve::Serve;
 use super::shared::{Chunk, Command, Request, Stage};
 use super::take::{Heard, Take, Track, row_limit};
-use super::voices::Found;
+use super::voices::{Found, Preload};
 use crate::Result;
 
 /// Text rows one step takes along at most.
@@ -34,9 +34,13 @@ impl Serve {
                     self.extensions.retain(|request| request.stream != stream);
                     self.takes.iter_mut().filter(|take| take.stream == stream).for_each(|take| take.cancelled = true);
                 }
-                Command::Voice(name, path, adapter) => self.preloads.push_back((name, path, adapter)),
+                Command::Voice(name, path) => self.preloads.push_back(Preload::Voice(name, path)),
+                Command::Adapter(name, file) => self.preloads.push_back(Preload::Adapter(name, file)),
                 Command::Forget(name) => self.voices.forget(&name),
-                Command::ForgetAdapter(name) => self.adapters.forget(&name),
+                Command::ForgetAdapter(name) => {
+                    self.adapters.forget(&name);
+                    self.voices.forget_adapter(&name);
+                }
             }
         }
     }

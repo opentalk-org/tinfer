@@ -113,6 +113,15 @@ export function addVoice(endpoints: Endpoints, model: string, voice: string, tex
   return admin(endpoints, `/admin/models/${encodeURIComponent(model)}/voices/${encodeURIComponent(voice)}${query}`, "POST", audio);
 }
 
+/** Uploads a variant of a model: a file of weights of the model's own kind. */
+export function addVariant(endpoints: Endpoints, model: string, variant: string, weights: Uint8Array): Promise<AdminResult<null>> {
+  return admin(endpoints, `/admin/models/${encodeURIComponent(model)}/variants/${encodeURIComponent(variant)}`, "POST", weights);
+}
+
+export function removeVariant(endpoints: Endpoints, model: string, variant: string): Promise<AdminResult<null>> {
+  return admin(endpoints, `/admin/models/${encodeURIComponent(model)}/variants/${encodeURIComponent(variant)}`, "DELETE");
+}
+
 export function removeVoice(endpoints: Endpoints, model: string, voice: string): Promise<AdminResult<null>> {
   return admin(endpoints, `/admin/models/${encodeURIComponent(model)}/voices/${encodeURIComponent(voice)}`, "DELETE");
 }

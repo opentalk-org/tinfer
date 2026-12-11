@@ -5,7 +5,7 @@ use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, unbounded};
 use super::caller::Workers;
 use super::engine::{Delivery, Instance, InstanceInfo, InstanceState, Message};
 use super::lifecycle::{self, Drain};
-use super::registry::{EntryId, Registry};
+use super::registry::{EntryId, Registry, variant_of};
 use super::request::Request;
 use super::scheduler::{close_session, dispatch, find_request, next_wait};
 use super::timeline::Barrier;
@@ -192,7 +192,11 @@ fn create(
     params: StreamParams,
 ) -> Result<(Request, crossbeam_channel::Receiver<Delivery>)> {
     let streams = |entry| requests.iter().filter(|request| request.entry == entry).count();
-    let entry = registry.assign(model, streams)?;
+    let (base, variant) = variant_of(model);
+    let entry = registry.assign(base, streams)?;
+    if variant.is_some_and(|variant| !entry.model.variants().iter().any(|known| known == variant)) {
+        return Err(Error::Catalog(format!("model not found: {model}")));
+    }
     if streams(entry.id) >= entry.config.max_streams {
         return Err(Error::Busy(format!("model {model} serves its limit of {} streams", entry.config.max_streams)));
     }
@@ -214,7 +218,7 @@ fn create(
         return Err(Error::Catalog(format!("voice not found: {voice}")));
     }
     let scope = Scope { voice: voice.to_owned(), language, controls: Controls::NEUTRAL, gain: 1.0 };
-    entry.model.open(id, &SessionSpec { alignment: params.alignment_type, settings: &settings })?;
+    entry.model.open(id, &SessionSpec { alignment: params.alignment_type, variant, settings: &settings })?;
     // A stalled consumer must not block control messages for every stream.
     let (tx, rx) = unbounded();
     let trace = &params.trace;

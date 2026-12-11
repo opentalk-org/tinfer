@@ -8,7 +8,7 @@ mod find;
 mod voice;
 
 pub(super) use catalog::preloads;
-pub(super) use find::Found;
+pub(super) use find::{Found, Preload};
 
 use super::native::{Adapters, CODEBOOKS, Network, PAGE, Pool, RowInput, forward};
 use voice::Voice;
@@ -20,6 +20,8 @@ pub(super) const VOICE_ROWS: usize = 128;
 
 struct Cached {
     name: String,
+    /// The adapter its prefix was run with: a voice is cached once for each it speaks with.
+    adapter: Option<String>,
     pages: Vec<u32>,
     length: usize,
     /// Takes reading it now; it stays while there are any.
@@ -56,8 +58,8 @@ impl Voices {
         self.cached[voice].as_mut().expect("a voice in use is cached").users -= 1;
     }
 
-    /// Makes a removed voice's cached prefix unfindable: takes that read it finish with it,
-    /// then it is the first to make room.
+    /// Makes a removed voice's cached prefixes unfindable: takes that read one finish with
+    /// it, then it is the first to make room.
     pub fn forget(&mut self, name: &str) {
         for voice in self.cached.iter_mut().flatten().filter(|voice| voice.name == name) {
             voice.name.clear();
@@ -73,12 +75,20 @@ impl Voices {
         true
     }
 
-    /// The cached voice `name`, running its prefix first when it is not cached, with the
-    /// adapter it belongs to, and leaving `spare` pages free; none when the pool has no room
-    /// for it until takes finish.
-    pub fn get(&mut self, gpu: &mut Gpu, network: &Network, pool: &mut Pool, adapter: Option<(&Adapters, usize)>, name: &str, path: &Path, spare: usize) -> Result<Option<usize>> {
+    /// Makes what is cached with a removed adapter unfindable, as `forget` does for a voice.
+    pub fn forget_adapter(&mut self, name: &str) {
+        for voice in self.cached.iter_mut().flatten().filter(|voice| voice.adapter.as_deref() == Some(name)) {
+            voice.name.clear();
+            voice.used = 0;
+        }
+    }
+
+    /// The cached voice `name` with the adapter named beside it, running its prefix first
+    /// with `adapter` when it is not cached, and leaving `spare` pages free; none when the
+    /// pool has no room for it until takes finish.
+    pub fn get(&mut self, gpu: &mut Gpu, network: &Network, pool: &mut Pool, adapter: Option<(&Adapters, usize)>, (name, with): (&str, Option<&str>), path: &Path, spare: usize) -> Result<Option<usize>> {
         self.clock += 1;
-        if let Some(index) = self.cached.iter().position(|voice| voice.as_ref().is_some_and(|voice| voice.name == name)) {
+        if let Some(index) = self.cached.iter().position(|voice| voice.as_ref().is_some_and(|voice| voice.name == name && voice.adapter.as_deref() == with)) {
             self.cached[index].as_mut().expect("found above").used = self.clock;
             return Ok(Some(index));
         }
@@ -104,7 +114,7 @@ impl Voices {
             let adapters = adapter.map(|(adapters, adapter)| (adapters, vec![adapter as i32; rows.len()]));
             forward(gpu, network, pool, rows, 0, false, adapters.as_ref().map(|(adapters, of_rows)| (*adapters, of_rows.as_slice())))?;
         }
-        self.cached[index] = Some(Cached { name: name.to_owned(), pages, length: voice.length(), users: 0, used: self.clock });
+        self.cached[index] = Some(Cached { name: name.to_owned(), adapter: with.map(str::to_owned), pages, length: voice.length(), users: 0, used: self.clock });
         Ok(Some(index))
     }
 }

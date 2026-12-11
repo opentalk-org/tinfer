@@ -14,6 +14,7 @@ import { CapabilityMatrix } from "./CapabilityMatrix";
 import { InstanceList } from "./InstanceList";
 import { Limits } from "./Limits";
 import { ModelEditor } from "./ModelEditor";
+import { Variants } from "./Variants";
 import { Voices } from "./Voices";
 
 const Page = styled.div`
@@ -59,7 +60,7 @@ export function ModelsView() {
   const endpoints = useConnection((state) => state.endpoints);
   const [selected, setSelected] = useState<string | null>(null);
   const [draft, setDraft] = useState<ModelConfig | null>(null);
-  const [tab, setTab] = useState<"features" | "limits" | "voices">("features");
+  const [tab, setTab] = useState<"features" | "limits" | "voices" | "variants">("features");
   const instance = instances.find((candidate) => candidate.config.id === selected) ?? (draft ? null : (instances[0] ?? null));
 
   useEffect(() => {
@@ -100,11 +101,12 @@ export function ModelsView() {
         )}
       </Pane>
       <Pane>
-        <Tabs value={tab} onChange={setTab} tabs={[{ value: "features", label: "Features" }, { value: "limits", label: "Limits" }, { value: "voices", label: "Voices" }]} />
+        <Tabs value={tab} onChange={setTab} tabs={[{ value: "features", label: "Features" }, { value: "limits", label: "Limits" }, { value: "voices", label: "Voices" }, { value: "variants", label: "Variants" }]} />
         <div style={{ flex: 1, minHeight: 0 }}>
           {tab === "features" && <CapabilityMatrix />}
           {tab === "limits" && <Limits />}
           {tab === "voices" && instance && <Voices model={instance.config.id} />}
+          {tab === "variants" && instance && <Variants model={instance.config.id} />}
         </div>
       </Pane>
     </Page>

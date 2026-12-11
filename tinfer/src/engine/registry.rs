@@ -23,6 +23,11 @@ pub(crate) struct Loaded {
     pub draining: bool,
 }
 
+/// A name a stream asks for as its model and the variant of it: `model` or `model/variant`.
+pub(crate) fn variant_of(name: &str) -> (&str, Option<&str>) {
+    name.split_once('/').map_or((name, None), |(model, variant)| (model, Some(variant)))
+}
+
 pub(crate) struct Registry {
     pub entries: Vec<Loaded>,
     next_id: u64,
@@ -103,12 +108,15 @@ impl Registry {
         }
     }
 
+    /// Every name a stream may ask for: each model, and each of its variants after it.
     pub fn infos(&self) -> Vec<ModelInfo> {
         let mut seen = HashSet::new();
         self.active()
-            .filter_map(|entry| {
+            .filter(|entry| seen.insert(entry.model.info().model_id.clone()))
+            .flat_map(|entry| {
                 let info = entry.model.info();
-                seen.insert(info.model_id.clone()).then(|| info.clone())
+                let variants = entry.model.variants().into_iter().map(|variant| ModelInfo { model_id: format!("{}/{variant}", info.model_id), ..info.clone() });
+                std::iter::once(info.clone()).chain(variants).collect::<Vec<_>>()
             })
             .collect()
     }
@@ -126,7 +134,9 @@ impl Registry {
         self.entries.iter().try_for_each(|entry| entry.model.health())
     }
 
+    /// The voices of `model`, which its variants share.
     pub fn voices(&self, model: &str) -> Result<Vec<String>> {
+        let (model, _) = variant_of(model);
         self.active()
             .find(|entry| entry.model.info().model_id == model)
             .map(|entry| entry.model.voices())

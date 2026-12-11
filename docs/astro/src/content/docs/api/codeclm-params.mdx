@@ -110,14 +110,15 @@ WebSocket endpoints, which take no markup, reach them; they set guidance per req
 
 A voice is a reference recording's transcript and codec codes. Its attention keys and
 values are computed when the model loads, or when the voice is added, and stay on the
-device, so requests with the voice start from the end of the reference. The 16 most
-recently used voices stay cached; one that lost its place is computed again on its next
+device, so requests with the voice start from the end of the reference. The `cached_voices`
+most recently used stay cached; one that lost its place is computed again on its next
 request.
 
 ## Adapters
 
 An adapter adds a low-rank product to each of the four matrices of every layer, for the
-streams whose voice belongs to it. It is stored like the weights themselves, as 8-bit
+streams that ask for it: it is a variant of the model, `model/adapter`, and speaks with
+every voice of the model. It is stored like the weights themselves, as 8-bit
 integers with a scale per output, and takes about 1.8 MB of device memory for each unit of
 rank. Streams of one adapter read one copy of it, so what an adapter costs a step depends on
 how many different adapters the step's streams have, not on how many streams there are.
@@ -125,10 +126,11 @@ how many different adapters the step's streams have, not on how many streams the
 With `adapter_rank` above 0 the model keeps room for adapters of up to that rank in every
 step and prepares each step twice, with and without adapters, which doubles the time it
 takes to load. A step none of whose streams has an adapter runs as it does without them.
-Adapters are loaded when a voice of theirs is first cached, up to `adapter_gb`; the one
-unused longest makes room for the next.
+Adapters are loaded when the model loads or takes them, up to `adapter_gb`; the one unused
+longest makes room for the next and is loaded again when a stream asks for it.
 
-A voice of an adapter is cached with the adapter applied, like any voice.
+A voice is cached once for each adapter it has spoken with, and once without: its keys and
+values are computed with the adapter applied when a stream first asks for the two together.
 
 ## Export
 

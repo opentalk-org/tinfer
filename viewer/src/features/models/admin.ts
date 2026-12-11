@@ -17,6 +17,8 @@ interface AdminState {
   unload: (id: string, drainMs: number) => Promise<boolean>;
   addVoice: (model: string, voice: string, text: string, audio: Uint8Array) => Promise<boolean>;
   removeVoice: (model: string, voice: string) => Promise<boolean>;
+  addVariant: (model: string, variant: string, weights: Uint8Array) => Promise<boolean>;
+  removeVariant: (model: string, variant: string) => Promise<boolean>;
 }
 
 /** Runs one lifecycle call, reports its outcome and refreshes everything that depends on the model list. */
@@ -43,6 +45,8 @@ export const useAdmin = create<AdminState>((set) => ({
   unload: (id, drainMs) => act(`Unload ${id}`, () => bridge.unloadModel(useConnection.getState().endpoints, id, drainMs)),
   addVoice: (model, voice, text, audio) => act(`Add voice ${voice}`, () => bridge.addVoice(useConnection.getState().endpoints, model, voice, text, audio)),
   removeVoice: (model, voice) => act(`Remove voice ${voice}`, () => bridge.removeVoice(useConnection.getState().endpoints, model, voice)),
+  addVariant: (model, variant, weights) => act(`Add variant ${variant}`, () => bridge.addVariant(useConnection.getState().endpoints, model, variant, weights)),
+  removeVariant: (model, variant) => act(`Remove variant ${variant}`, () => bridge.removeVariant(useConnection.getState().endpoints, model, variant)),
 }));
 
 export const BLANK: ModelConfig = { id: "", model: "styletts2", path: "", device: "cuda:0", max_batch: 16, max_streams: 256, settings: {}, voice_tool: [] };
