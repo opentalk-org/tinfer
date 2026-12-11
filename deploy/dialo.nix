@@ -38,11 +38,8 @@ in {
     replicas = 2;
     minReadySeconds = 10;
     revisionHistoryLimit = 2;
-    # A pod of the next version serves before one of this version drains.
-    strategy.rollingUpdate = {
-      maxSurge = 1;
-      maxUnavailable = 0;
-    };
+    # The pod of this version stops, draining its streams, before one of the next starts.
+    strategy.type = "Recreate";
     selector.matchLabels = labels;
     template.metadata.labels = labels;
     template.metadata.annotations."nvidia.com/use-gputype" = "5090";
