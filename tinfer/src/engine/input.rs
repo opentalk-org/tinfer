@@ -54,6 +54,18 @@ impl Request {
                 Input::Text(_) | Input::Event(_) => {}
             }
         }
+        let waiting = self.events.iter().map(|(_, barrier)| match barrier {
+            Barrier::Break(duration) => *duration,
+            Barrier::Mark(_) | Barrier::Flush(_) | Barrier::Scope(..) => Duration::ZERO,
+        });
+        let coming = inputs.iter().map(|input| match input {
+            Input::Event(Event::Break { time }) => time.unwrap_or(SENTENCE_BREAK),
+            Input::Event(Event::Pause { max, .. }) => *max,
+            _ => Duration::ZERO,
+        });
+        if waiting.chain(coming).sum::<Duration>() > MAX_SILENCE {
+            return Err(Error::Validation(format!("breaks waiting to be rendered are limited to {}s", MAX_SILENCE.as_secs())));
+        }
         for input in inputs {
             self.apply(input)?;
         }
@@ -170,3 +182,7 @@ fn prosody_scope(scope: &Scope, prosody: &Prosody) -> Scope {
 
 /// The silence of a break that names no time: what a speaker leaves between sentences.
 const SENTENCE_BREAK: Duration = Duration::from_millis(700);
+
+/// The silence one stream may have waiting. Breaks in a row are rendered at once and whole,
+/// so without a limit a text of nothing but breaks takes memory without end.
+const MAX_SILENCE: Duration = Duration::from_secs(300);

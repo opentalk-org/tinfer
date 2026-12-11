@@ -60,6 +60,19 @@ fn breaks_insert_silence_on_the_utterance_clock() {
 }
 
 #[test]
+fn breaks_waiting_behind_a_text_are_limited() {
+    let engine = engine();
+    let stream = engine.create_stream("stub", "default", engine.stream_params()).unwrap();
+    stream.add_text("ab").unwrap();
+    let breaks = |count: usize| vec![Input::Event(Event::Break { time: Some(Duration::from_secs(30)) }); count];
+    stream.push(breaks(10)).unwrap();
+    let refused = stream.push(breaks(1)).unwrap_err();
+    assert!(matches!(&refused, tinfer::Error::Validation(reason) if reason.contains("300s")), "{refused:?}");
+    stream.close().unwrap();
+    engine.stop().unwrap();
+}
+
+#[test]
 fn marks_report_the_clock_after_the_audio_before_them() {
     let engine = engine();
     let stream = engine.create_stream("stub", "default", engine.stream_params()).unwrap();

@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::Path;
 
-use crate::models::codeclm::native::{CODEBOOK_SIZE, CODEBOOKS};
+use crate::models::codeclm::native::{CODEBOOK_SIZE, CODEBOOKS, PAGE, TABLE_PAGES};
 use crate::models::tinf::{integers, tensors};
 use crate::{Error, Result};
 
@@ -28,7 +28,11 @@ impl Voice {
         if codes.is_empty() || codes.len() % CODEBOOKS != 0 || codes.iter().any(|code| !(0..CODEBOOK_SIZE as i32).contains(code)) {
             return Err(invalid("codes must be rows of eight codes"));
         }
-        let codes = codes.chunks_exact(CODEBOOKS).map(|row| row.try_into().expect("eight codes a row")).collect();
+        let codes = codes.chunks_exact(CODEBOOKS).map(|row| row.try_into().expect("eight codes a row")).collect::<Vec<_>>();
+        // A table lists no more pages, and a prefix must be listed whole.
+        if tokens.len() + codes.len() > TABLE_PAGES * PAGE {
+            return Err(invalid(&format!("a voice is at most {} tokens and rows", TABLE_PAGES * PAGE)));
+        }
         Ok(Self { tokens, codes })
     }
 
