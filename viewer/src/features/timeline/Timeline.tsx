@@ -8,7 +8,7 @@ import { useDocument } from "../../state/document";
 import type { Run } from "../../state/run-model";
 import { paint } from "./paint";
 import { Readout } from "./Readout";
-import { durationOf, fit, hit, lanesOf, toSeconds, type Lane, type Target, type View } from "./scene";
+import { durationOf, endOf, fit, hit, lanesOf, toSeconds, type Lane, type Target, type View } from "./scene";
 
 const GUTTER = 84;
 
@@ -70,7 +70,7 @@ interface Props {
 function speaking(lanes: Lane[], time: number) {
   for (const kind of ["word", "character", "phoneme"]) {
     const lane = lanes.find((candidate) => candidate.kind === kind);
-    const active = lane?.items.find((item) => time * 1e6 >= (item.startUs ?? 0) && time * 1e6 < (item.endUs ?? 0));
+    const active = lane?.items.find((item) => time * 1e6 >= (item.startUs ?? 0) && time * 1e6 < endOf(lane, item));
     if (lane) return active ?? null;
   }
   return null;

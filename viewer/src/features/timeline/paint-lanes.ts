@@ -1,5 +1,5 @@
 import type { Annotation } from "../../../shared/protocol";
-import { toX, type Lane, type LaneKind, type Scene } from "./scene";
+import { endOf, toX, type Lane, type LaneKind, type Scene } from "./scene";
 
 /** Shortens text to fit a width, ending in an ellipsis. */
 function fitText(context: CanvasRenderingContext2D, text: string, width: number): string {
@@ -14,9 +14,9 @@ export function laneColour(scene: Pick<Scene, "theme">, kind: LaneKind): string 
   return { word, phoneme, character, events: mark, ruler: "", audio: "", chunks: "" }[kind];
 }
 
-function spanOf(scene: Scene, item: Annotation): [number, number] {
+function spanOf(scene: Scene, lane: Lane, item: Annotation): [number, number] {
   const start = toX(scene.view, (item.startUs ?? 0) / 1e6);
-  const end = toX(scene.view, (item.endUs ?? item.startUs ?? 0) / 1e6);
+  const end = toX(scene.view, endOf(lane, item) / 1e6);
   return [start, Math.max(2, end - start - 1)];
 }
 
@@ -30,9 +30,9 @@ export function paintUnits(scene: Scene, lane: Lane): void {
   context.textBaseline = "middle";
   context.textAlign = "center";
   for (const item of lane.items) {
-    const [x, span] = spanOf(scene, item);
+    const [x, span] = spanOf(scene, lane, item);
     if (x > width || x + span < 0) continue;
-    const active = time * 1e6 >= (item.startUs ?? 0) && time * 1e6 < (item.endUs ?? 0);
+    const active = time * 1e6 >= (item.startUs ?? 0) && time * 1e6 < endOf(lane, item);
     const hovered = hover !== null && "annotation" in hover && hover.annotation === item;
     context.beginPath();
     context.roundRect(x, top, span, height, 3);
@@ -71,7 +71,7 @@ export function paintEvents(scene: Scene, lane: Lane): void {
   context.textBaseline = "middle";
   context.textAlign = "left";
   for (const item of lane.items) {
-    const [x, span] = spanOf(scene, item);
+    const [x, span] = spanOf(scene, lane, item);
     if (x > width || x + Math.max(span, 80) < 0) continue;
     const hovered = hover !== null && "annotation" in hover && hover.annotation === item;
     if (item.kind === "break") {

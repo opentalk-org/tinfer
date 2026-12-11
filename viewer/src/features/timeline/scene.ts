@@ -41,6 +41,12 @@ export interface Scene {
 const HEIGHTS: Record<LaneKind, number> = { ruler: 22, audio: 76, chunks: 24, word: 26, character: 22, phoneme: 22, events: 24 };
 const LABELS: Record<LaneKind, string> = { ruler: "", audio: "Audio", chunks: "Chunks", word: "Words", character: "Characters", phoneme: "Phonemes", events: "Events" };
 
+/** Where an item of `lane` ends, in µs. A word sent while still being said has no end and runs to the next word; an event without an end is a point. */
+export function endOf(lane: Lane, item: Annotation): number {
+  const next = lane.kind === "events" ? undefined : lane.items[lane.items.indexOf(item) + 1];
+  return item.endUs ?? next?.startUs ?? item.startUs ?? 0;
+}
+
 /** The lanes a run needs: audio and chunks always, one per annotation kind that arrived. */
 export function lanesOf(run: Run): Lane[] {
   const of = (kinds: string[]) => run.annotations.filter((annotation) => kinds.includes(annotation.kind));
@@ -92,7 +98,7 @@ export function hit(scene: Pick<Scene, "lanes" | "view" | "run" | "store">, x: n
   }
   const annotation = lane.items.find((item) => {
     const start = (item.startUs ?? 0) / 1e6;
-    const end = (item.endUs ?? item.startUs ?? 0) / 1e6;
+    const end = endOf(lane, item) / 1e6;
     return seconds >= start - slack && seconds < Math.max(end, start + slack * 2);
   });
   return annotation ? { lane: lane.kind, annotation } : null;
