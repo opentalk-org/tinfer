@@ -122,14 +122,15 @@ impl pb::speech_service_server::SpeechService for Speech {
         let trace = caller(request.metadata());
         let mut inbound = request.into_inner();
         let idle = Duration::from_millis(self.settings.idle_timeout_ms);
+        let refuse = refused("SynthesizeIncremental", &trace);
         let first = tokio::time::timeout(idle, inbound.message())
             .await
-            .map_err(|_| Status::deadline_exceeded("no config before the idle timeout"))??;
+            .map_err(|_| refuse(Status::deadline_exceeded("no config before the idle timeout")))?
+            .map_err(&refuse)?;
         let config = match first {
             Some(pb::InputEvent { sequence: 1, event: Some(Input::Config(config)) }) => config,
-            _ => return Err(Status::invalid_argument("the first input event must be config with sequence 1")),
+            _ => return Err(refuse(Status::invalid_argument("the first input event must be config with sequence 1"))),
         };
-        let refuse = refused("SynthesizeIncremental", &trace);
         let Utterance { stream, feeder, writer, ready, admission, span } = self.open(config, "SynthesizeIncremental", trace, None).await.map_err(&refuse)?;
         let (output, events) = output(self.settings.max_output_bytes, span.clone());
         let _ = output.send(Event::Ready(ready));

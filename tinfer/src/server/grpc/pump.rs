@@ -90,6 +90,7 @@ impl Output {
     }
 
     pub fn fail(&self, status: Status) {
+        tracing::warn!(parent: &self.span, rpc.grpc.status_code = status.code() as i32, error.message = status.message(), "Response failed");
         let _ = self.tx.send((Err(status), None));
     }
 }
