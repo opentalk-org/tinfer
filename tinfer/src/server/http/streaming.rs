@@ -11,7 +11,7 @@ use tokio_stream::wrappers::ReceiverStream;
 
 use super::{Transport, parse_query, parse_speech};
 use crate::audio::AudioEncoding;
-use crate::server::web::wire::{ChunkEncoder, TimedAudio, Timing, WebError};
+use crate::server::web::wire::{ChunkEncoder, TimedAudio, Timing, WebError, received};
 use crate::server::web::{App, resolve_language, resolve_model};
 use crate::markup::Input;
 use crate::{Alignment, AlignmentType};
@@ -54,6 +54,7 @@ async fn stream(
     request.language_code = Some(resolve_language(&app.engine, &model, request.language_code.as_deref()).await?);
     let params = request.stream_params(app.engine.stream_params(), if timed { AlignmentType::Char } else { AlignmentType::None });
     let stream = app.engine.create_stream(&model, &voice, params).await?;
+    received(stream.id(), "http", if timed { "TextToSpeechStreamTimed" } else { "TextToSpeechStream" }, Some(&request.text));
     stream.complete(vec![Input::Text(request.text.clone())]).await?;
     let (sender, receiver) = mpsc::channel::<Result<Bytes, String>>(4);
     tokio::spawn(async move {

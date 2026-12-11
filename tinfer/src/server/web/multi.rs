@@ -9,7 +9,7 @@ use serde_json::{Map, Value};
 use tokio::sync::mpsc;
 
 use super::contexts::{Context, Contexts};
-use super::wire::{WebError, WsAudio};
+use super::wire::{WebError, WsAudio, received};
 use super::{App, resolve_language, resolve_model};
 use crate::server::http::{SpeechQuery, Transport, parse_query, parse_speech};
 use crate::{AlignmentType, AsyncStream, Error};
@@ -204,6 +204,7 @@ async fn create_context(
         .create_stream(model, voice, query.stream_params(&speech, app.engine.stream_params(), alignment))
         .await
         .map_err(|error| error.to_string())?;
+    received(stream.id(), "websocket", "MultiStreamInput", None);
     let token = contexts.insert(id.to_owned(), stream.clone(), query.output_format);
     pump(token, stream.clone(), output.clone());
     if !matches!(speech.text.as_str(), "" | " ") {
@@ -266,6 +267,7 @@ async fn fail(socket: &mut WebSocket, context: Context, error: String) {
 }
 
 async fn policy_close(socket: &mut WebSocket, error: &str) {
+    tracing::warn!(rpc.system = "websocket", error.message = error, "Connection closed");
     let _ = send_value(socket, serde_json::json!({"error":error})).await;
     let _ = socket.send(Message::Close(Some(CloseFrame { code: 1008, reason: error.into() }))).await;
 }

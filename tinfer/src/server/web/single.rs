@@ -7,7 +7,7 @@ use futures_util::StreamExt;
 use serde_json::{Map, Value, json};
 use tokio::sync::mpsc;
 
-use super::wire::{ChunkEncoder, WebError, WsAudio};
+use super::wire::{ChunkEncoder, WebError, WsAudio, received};
 use super::{App, resolve_language, resolve_model};
 use crate::server::http::{Speech, SpeechQuery, Transport, parse_query, parse_speech};
 use crate::{AlignmentType, AsyncStream, Error};
@@ -135,6 +135,7 @@ async fn initialize(
         .create_stream(model, voice, query.stream_params(&speech, app.engine.stream_params(), alignment))
         .await
         .map_err(|error| error.to_string())?;
+    received(stream.id(), "websocket", "StreamInput", None);
     let audio_stream = stream.clone();
     let output = output.clone();
     let pump = tokio::spawn(async move {
@@ -215,6 +216,7 @@ async fn failure_close(socket: &mut WebSocket, error: String) {
 }
 
 async fn policy_close(socket: &mut WebSocket, error: &str) {
+    tracing::warn!(rpc.system = "websocket", error.message = error, "Connection closed");
     let _ = send_value(socket, json!({"error":error})).await;
     let _ = socket.send(Message::Close(Some(CloseFrame { code: 1008, reason: error.into() }))).await;
 }

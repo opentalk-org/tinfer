@@ -141,6 +141,8 @@ async fn generate(engine: &AsyncEngine, voice: String, mut request: Speech) -> R
     let model = resolve_model(engine, request.model_id.clone()).await?;
     request.language_code = Some(resolve_language(engine, &model, request.language_code.as_deref()).await?);
     let params = request.stream_params(engine.stream_params(), AlignmentType::None);
+    // The engine opens this request's stream itself, so the line names what a stream's would.
+    tracing::info!(rpc.system = "http", rpc.method = "TextToSpeech", tts.model = model, tts.voice = voice, tts.text = request.text, "Request received");
     Ok(engine.generate_full(&model, &voice, &request.text, params).await?)
 }
 
@@ -152,6 +154,7 @@ async fn generate_timed(engine: &AsyncEngine, voice: String, mut request: Speech
     request.language_code = Some(resolve_language(engine, &model, request.language_code.as_deref()).await?);
     let params = request.stream_params(engine.stream_params(), AlignmentType::Char);
     let stream = engine.create_stream(&model, &voice, params).await?;
+    wire::received(stream.id(), "http", "TextToSpeechTimed", Some(&request.text));
     stream.add_text(&request.text).await?;
     stream.force_generate().await?;
     let mut chunks = Vec::new();

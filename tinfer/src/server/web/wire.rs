@@ -164,11 +164,19 @@ impl From<Error> for WebError {
     }
 }
 
+/// Logs a request once its stream is open, with the fields the gRPC frontend logs: what
+/// kind of request it is and, when it came whole, its text.
+pub(crate) fn received(stream: u64, system: &'static str, method: &'static str, text: Option<&str>) {
+    crate::log::of(stream).in_scope(|| tracing::info!(rpc.system = system, rpc.method = method, tts.text = text, "Request received"));
+}
+
 impl IntoResponse for WebError {
     fn into_response(self) -> Response {
+        let refused = |status: StatusCode, message: &str| tracing::warn!(rpc.system = "http", http.response.status_code = status.as_u16(), error.message = message, "Request refused");
         let (status, message) = match self {
             Self::Validation(message) => (StatusCode::UNPROCESSABLE_ENTITY, message),
             Self::Issue { location, message, kind } => {
+                refused(StatusCode::UNPROCESSABLE_ENTITY, &message);
                 return (
                     StatusCode::UNPROCESSABLE_ENTITY,
                     Json(serde_json::json!({
@@ -179,10 +187,14 @@ impl IntoResponse for WebError {
             }
             Self::Engine(Error::Catalog(message)) => (StatusCode::NOT_FOUND, message),
             Self::Engine(Error::Busy(message)) => (StatusCode::SERVICE_UNAVAILABLE, message),
+            // The client's own mistake is told apart from a failure here, which it may retry.
+            Self::Engine(error @ (Error::Validation(_) | Error::Unsupported { .. })) => (StatusCode::UNPROCESSABLE_ENTITY, error.to_string()),
+            Self::Engine(error @ Error::Shutdown) => (StatusCode::SERVICE_UNAVAILABLE, error.to_string()),
             Self::Engine(error) => (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
             Self::Audio(error) => (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
             Self::Unavailable => (StatusCode::SERVICE_UNAVAILABLE, "server is not accepting synthesis requests".into()),
         };
+        refused(status, &message);
         let body = ErrorBody { detail: ErrorDetail { status: status.as_u16(), message } };
         (status, Json(body)).into_response()
     }

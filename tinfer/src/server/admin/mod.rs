@@ -59,6 +59,7 @@ impl From<Error> for AdminError {
 
 impl IntoResponse for AdminError {
     fn into_response(self) -> Response {
+        tracing::warn!(rpc.system = "admin", http.response.status_code = self.0.as_u16(), error.message = self.1, "Request refused");
         (self.0, Json(serde_json::json!({"detail": {"status": self.0.as_u16(), "message": self.1}}))).into_response()
     }
 }
