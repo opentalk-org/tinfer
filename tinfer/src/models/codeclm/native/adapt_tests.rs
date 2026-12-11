@@ -1,7 +1,7 @@
 //! The adapter kernels against the same sums made on the host; they need a CUDA GPU but no
 //! model.
 
-use super::adapt::{Adapted, Adapting, Entry, adapt, group, positions};
+use super::adapt::{Adapted, Adapting, Entry, adapted, group, positions};
 use crate::gpu::{Context, DType, Gpu, Tensor};
 
 const ROWS: usize = 40;
@@ -77,19 +77,20 @@ fn rows_get_what_their_own_adapter_adds_and_rows_without_one_stay_as_they_are() 
     let adapting = Adapting {
         order: held(&mut gpu, DType::I32, 1, &order).ptr,
         slots: held(&mut gpu, DType::I32, 1, &slots).ptr,
+        rows: held(&mut gpu, DType::I32, 1, &adapters).ptr,
         table: held(&mut gpu, DType::U64, 4, &entries).ptr,
         ranks: held(&mut gpu, DType::I32, 1, &RANKS.map(|rank| rank as i32)).ptr,
         rank: LARGEST as i32,
         matrices: 1,
     };
     let x = held(&mut gpu, DType::BF16, INPUTS, &input.iter().map(|value| (value.to_bits() >> 16) as u16).collect::<Vec<_>>());
-    let adapted = Adapted::new(&mut gpu, adapting, positions(ROWS), INPUTS);
+    let scratch = Adapted::new(&mut gpu, adapting, positions(ROWS), ROWS, INPUTS, OUTPUTS);
 
     let mut runs = Vec::new();
     for _ in 0..2 {
-        let y = held(&mut gpu, DType::F32, OUTPUTS, &before);
-        adapt(&mut gpu, Some(&adapted), 0, &x, &y).unwrap();
-        runs.push(gpu.download::<f32>(&y).unwrap());
+        gpu.upload(&scratch.delta, &before).unwrap();
+        adapted(&mut gpu, Some(&scratch), 0, &x, OUTPUTS, |_| Ok(())).unwrap();
+        runs.push(gpu.download::<f32>(&scratch.delta).unwrap());
     }
     assert!(runs[0].iter().zip(&runs[1]).all(|(first, second)| first.to_bits() == second.to_bits()), "two runs differ");
 
@@ -101,10 +102,9 @@ fn rows_get_what_their_own_adapter_adds_and_rows_without_one_stay_as_they_are() 
         }
         let adapter = *adapter as usize;
         let wanted = expected(&matrices[adapter], RANKS[adapter], &input[row * INPUTS..][..INPUTS]);
-        let added = after.iter().zip(before).map(|(after, before)| f64::from(*after) - f64::from(*before));
-        let error = added.zip(&wanted).map(|(added, wanted)| (added - wanted).powi(2)).sum::<f64>().sqrt();
+        let error = after.iter().map(|added| f64::from(*added)).zip(&wanted).map(|(added, wanted)| (added - wanted).powi(2)).sum::<f64>().sqrt();
         let size = wanted.iter().map(|wanted| wanted * wanted).sum::<f64>().sqrt();
-        // The low-rank product is kept as fp16, and the sum is rounded into what was there.
+        // The low-rank product is kept as fp16.
         assert!(error < 3e-3 * size, "row {row} of adapter {adapter} is off by {:.2e} of {size:.2e}", error);
     }
 }

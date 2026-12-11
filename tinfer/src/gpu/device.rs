@@ -3,6 +3,7 @@ use cudarc::driver::{result, sys};
 
 use super::blas::{Blas, Product};
 use super::driver;
+use super::graph::Side;
 use super::kernels::Kernels;
 use super::memory::{Arena, DType, Mark, Tensor};
 use super::profile::Profile;
@@ -41,7 +42,8 @@ pub struct Gpu {
     pub context: Context,
     /// Streaming multiprocessors, for kernels that size their tiles to fill the device.
     pub multiprocessors: usize,
-    stream: sys::CUstream,
+    pub(super) stream: sys::CUstream,
+    pub(super) side: Side,
     kernels: Kernels,
     blas: Blas,
     arena: Arena,
@@ -78,6 +80,7 @@ impl Gpu {
             context,
             multiprocessors,
             stream,
+            side: Side::new()?,
             kernels: Kernels::load()?,
             blas: Blas::new(context)?,
             arena: Arena::planning(),
@@ -204,6 +207,7 @@ impl Gpu {
 impl Drop for Gpu {
     fn drop(&mut self) {
         self.context.bind().expect("bind CUDA context");
+        self.side.destroy();
         unsafe { result::stream::destroy(self.stream) }.expect("destroy CUDA stream");
     }
 }

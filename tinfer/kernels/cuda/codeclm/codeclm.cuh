@@ -22,6 +22,20 @@ struct RowIndex {
   int rows;
 };
 
+// What adapters add to the output of a product, for the kernel that reads the output: fp32
+// `[rows, outputs]`, written only for the rows that have an adapter, and each row's adapter,
+// negative for none. `delta` is 0 in a pass without adapters.
+struct Added {
+  unsigned long long delta;
+  unsigned long long adapters;
+};
+
+// What `row` is to add to its product of `width` outputs, or null.
+__device__ __forceinline__ const float* added_to(const Added& added, int row, int width) {
+  if (added.delta == 0 || reinterpret_cast<const int*>(added.adapters)[row] < 0) return nullptr;
+  return reinterpret_cast<const float*>(added.delta) + (long long)row * width;
+}
+
 // One layer's keys and values, bf16 `[pages, 8, 64, 128]`, and the int32 page tables,
 // `table_pages` page numbers a table.
 struct Cache {

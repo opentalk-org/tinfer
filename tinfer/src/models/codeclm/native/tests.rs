@@ -231,7 +231,7 @@ fn adapted_pass_timing() {
     let row = |stream: usize| RowInput { token: -1, codes: [5; CODEBOOKS], prefix_table: STREAMS as i32, prefix_length: 250, own_table: stream as i32, position: 100 };
     for batch in [1, 8, 32, 128] {
         let rows = (0..batch).map(row).collect::<Vec<_>>();
-        for different in [0, 1, 8, LOADED] {
+        for different in [0, 1, 4, 8, LOADED] {
             let of_rows = (0..batch).map(|row| if different == 0 { -1 } else { (row % different) as i32 }).collect::<Vec<_>>();
             let with = (different > 0).then_some((&adapters, of_rows.as_slice()));
             forward(&mut gpu, &network, &pool, &rows, batch, false, with).unwrap();

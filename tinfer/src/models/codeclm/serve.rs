@@ -87,7 +87,7 @@ impl Serve {
         let adapters = Adapters::new(context, adapter_rank, adapter_bytes)?;
         lm.reserve_for(|gpu| {
             // The most positions a step lists is the most memory it takes.
-            let widest = adapters.enabled().then(|| (adapters.adapting(0, 0), positions(slots + FILL_ROWS)));
+            let widest = adapters.enabled().then(|| (adapters.adapting(0, 0, 0), positions(slots + FILL_ROWS)));
             state.pass(gpu, &network, head.as_ref(), &pool, slots, FILL_ROWS, widest)?;
             forward(gpu, &network, &pool, &[voice; VOICE_ROWS], 0, false, adapters.enabled().then_some((&adapters, [0; VOICE_ROWS].as_slice()))).map(drop)
         })?;

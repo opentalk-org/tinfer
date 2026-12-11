@@ -7,9 +7,9 @@ use crate::Result;
 use crate::gpu::ops::axpby;
 use crate::gpu::{DType, Gpu, Tensor};
 
-use super::adapt::{Adapted, Adapting, MATRICES, adapt, group, listed};
+use super::adapt::{Adapted, Adapting, MATRICES, adapted, group, positions};
 use super::adapters::Adapters;
-use super::ops::{Rotation, RowIndex, Text, attend, embed, fold, gate, linear, norm, project};
+use super::ops::{Added, Rotation, RowIndex, Text, attend, embed, fold, gate, linear, meeting, norm, project};
 use super::w8::{W8_SHARES, quantized, quantized_parts};
 use super::{CODEBOOK_SIZE, CODEBOOKS, HEAD_DIM, HIDDEN, Network, Pool, QUERY_HEADS};
 
@@ -69,41 +69,38 @@ pub fn layers(gpu: &mut Gpu, network: &Network, pool: &Pool, rows: &Rows, adapti
     let kept = gpu.alloc(DType::F32, 1, count, HIDDEN, 0);
     // What a product adds to the hidden state arrives as parts, which the next norm adds.
     let parts = gpu.alloc(DType::F32, 1, W8_SHARES * count, HIDDEN, 0);
-    // An adapter adds to the first part, after the matrix wrote it.
-    let first = Tensor { rows: count, ..parts };
-    let adapted = adapting.map(|(adapting, positions)| Adapted::new(gpu, adapting, positions, HIDDEN.max(attended.cols).max(gated.cols)));
-    let adapted = adapted.as_ref();
+    let scratch = adapting.map(|(adapting, positions)| Adapted::new(gpu, adapting, positions, count, attended.cols.max(gated.cols), projection.cols.max(wide.cols)));
+    let scratch = scratch.as_ref();
+    let added = scratch.map_or(Added::default(), Adapted::added);
+    let meet = meeting(gpu, count)?;
     let mut owed = false;
     for (number, layer) in network.layers.iter().enumerate() {
         let cache = pool.layer(number);
-        norm(gpu, &hidden, &layer.input_scale, &normed, owed.then_some(&parts))?;
-        quantized(gpu, &layer.projection, &normed, &projection)?;
-        adapt(gpu, adapted, number * MATRICES, &normed, &projection)?;
+        norm(gpu, &hidden, &layer.input_scale, &normed, owed.then_some((&parts, added)), &meet)?;
+        adapted(gpu, scratch, number * MATRICES, &normed, projection.cols, |gpu| quantized(gpu, &layer.projection, &normed, &projection))?;
         let rotation = Rotation { query_scale: &layer.query_scale, key_scale: &layer.key_scale, frequencies: network.frequencies.ptr };
-        project(gpu, &projection, &queries, index, cache, rotation)?;
+        project(gpu, &projection, &queries, index, cache, rotation, added)?;
         attend(gpu, &queries, index, cache, &attended)?;
-        quantized_parts(gpu, &layer.output, &attended, &parts)?;
-        adapt(gpu, adapted, number * MATRICES + 1, &attended, &first)?;
-        norm(gpu, &hidden, &layer.mlp_scale, &normed, Some(&parts))?;
-        quantized(gpu, &layer.wide, &normed, &wide)?;
-        adapt(gpu, adapted, number * MATRICES + 2, &normed, &wide)?;
-        gate(gpu, &wide, &gated)?;
-        quantized_parts(gpu, &layer.down, &gated, &parts)?;
-        adapt(gpu, adapted, number * MATRICES + 3, &gated, &first)?;
+        adapted(gpu, scratch, number * MATRICES + 1, &attended, HIDDEN, |gpu| quantized_parts(gpu, &layer.output, &attended, &parts))?;
+        norm(gpu, &hidden, &layer.mlp_scale, &normed, Some((&parts, added)), &meet)?;
+        adapted(gpu, scratch, number * MATRICES + 2, &normed, wide.cols, |gpu| quantized(gpu, &layer.wide, &normed, &wide))?;
+        gate(gpu, &wide, &gated, added)?;
+        adapted(gpu, scratch, number * MATRICES + 3, &gated, HIDDEN, |gpu| quantized_parts(gpu, &layer.down, &gated, &parts))?;
         owed = number + 1 != MIDDLE;
         if number + 1 == MIDDLE {
-            fold(gpu, &hidden, &parts)?;
+            fold(gpu, &hidden, &parts, added)?;
             axpby(gpu, 1.0, &hidden, 0.0, &hidden, &kept)?;
         }
     }
-    fold(gpu, &hidden, &parts)?;
+    fold(gpu, &hidden, &parts, added)?;
     Ok((hidden, kept))
 }
 
 /// The logits of the row each hidden state predicts, fp32 `[rows, 8 × 1026]`.
 pub fn logits(gpu: &mut Gpu, network: &Network, hidden: &Tensor) -> Result<Tensor> {
     let last = gpu.alloc(DType::F32, 1, hidden.rows, HIDDEN, 0);
-    norm(gpu, hidden, &network.scale, &last, None)?;
+    let meet = meeting(gpu, hidden.rows)?;
+    norm(gpu, hidden, &network.scale, &last, None, &meet)?;
     let logits = gpu.alloc(DType::F32, 1, hidden.rows, network.head.rows, 0);
     linear(gpu, &network.head, &last, &logits, false, None)?;
     Ok(logits)
@@ -133,9 +130,9 @@ pub fn forward(gpu: &mut Gpu, network: &Network, pool: &Pool, rows: &[RowInput],
     let adapting = match adapters {
         Some((adapters, of_rows)) => {
             assert_eq!(of_rows.len(), rows.len(), "an adapter or none for every row");
-            let (order, slots) = group(&of_rows.iter().copied().chain(std::iter::repeat_n(-1, count - rows.len())).collect::<Vec<_>>());
-            let positions = listed(&order, count);
-            Some((adapters.adapting(index_tensor(gpu, order, 1)?.ptr, index_tensor(gpu, slots, 1)?.ptr), positions))
+            let of_rows = of_rows.iter().copied().chain(std::iter::repeat_n(-1, count - rows.len())).collect::<Vec<_>>();
+            let (order, slots) = group(&of_rows);
+            Some((adapters.adapting(index_tensor(gpu, order, 1)?.ptr, index_tensor(gpu, slots, 1)?.ptr, index_tensor(gpu, of_rows, 1)?.ptr), positions(count)))
         }
         None => None,
     };

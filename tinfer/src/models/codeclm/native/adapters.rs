@@ -54,8 +54,8 @@ impl Adapters {
     }
 
     /// What the kernels of a pass read, with the pass's own lists of rows and their adapters.
-    pub fn adapting(&self, order: u64, slots: u64) -> Adapting {
-        Adapting { order, slots, table: self.table.ptr, ranks: self.ranks.ptr, rank: self.rank as i32, matrices: (LAYERS * MATRICES) as i32 }
+    pub fn adapting(&self, order: u64, slots: u64, rows: u64) -> Adapting {
+        Adapting { order, slots, rows, table: self.table.ptr, ranks: self.ranks.ptr, rank: self.rank as i32, matrices: (LAYERS * MATRICES) as i32 }
     }
 
     /// Whether the model takes adapters at all.
