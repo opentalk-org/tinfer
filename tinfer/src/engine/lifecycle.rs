@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::Sender;
@@ -6,7 +7,37 @@ use super::engine::Delivery;
 use super::registry::{EntryId, Registry};
 use super::request::Request;
 use super::scheduler::close_session;
-use crate::{Error, Result};
+use crate::models::Model;
+use crate::{Error, ModelConfig, Result};
+
+/// A model loaded outside the coordinator, so loading never stalls running streams.
+pub(crate) struct Instance {
+    pub model: Arc<dyn Model>,
+    pub config: ModelConfig,
+}
+
+impl Instance {
+    pub fn load(config: ModelConfig) -> Result<Self> {
+        config.validate()?;
+        let model = crate::models::load(&config)?;
+        Ok(Self { model, config })
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum InstanceState {
+    Ready,
+    /// Takes no new streams and is removed once its streams end or its drain timeout passes.
+    Draining,
+}
+
+#[derive(Clone, Debug)]
+pub struct InstanceInfo {
+    pub instance: u64,
+    pub state: InstanceState,
+    pub streams: usize,
+    pub config: ModelConfig,
+}
 
 /// Instances waiting for their streams to end before removal; `reply` answers the unload or reload.
 pub(crate) struct Drain {

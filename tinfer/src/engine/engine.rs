@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -5,8 +6,10 @@ use std::time::Duration;
 use crossbeam_channel::{Receiver, Sender, bounded};
 
 use super::caller::{Call, Tokenized};
+use super::lifecycle::{Instance, InstanceInfo};
 use crate::markup::Input;
 use crate::models::Model;
+use crate::models::StepOutput;
 use crate::{AudioChunk, Config, Error, ModelConfig, ModelInfo, Result, StreamParams};
 
 pub(crate) enum Delivery {
@@ -60,7 +63,7 @@ pub(crate) enum Message {
     Last(u64, Vec<Input>, Sender<Result<()>>),
     Cancel(u64, Sender<Result<()>>),
     Close(u64, Sender<Result<()>>),
-    Complete(Call, Result<Vec<crate::models::StepOutput>>),
+    Complete(Call, Result<Vec<Result<StepOutput>>>),
     Tokens(Vec<Tokenized>),
     Stop(Sender<Result<()>>),
 }
@@ -76,35 +79,7 @@ pub struct Stream {
     id: u64,
     tx: Sender<Message>,
     rx: Receiver<Delivery>,
-}
-
-/// A model loaded outside the coordinator, so loading never stalls running streams.
-pub(crate) struct Instance {
-    pub model: Arc<dyn Model>,
-    pub config: ModelConfig,
-}
-
-impl Instance {
-    fn load(config: ModelConfig) -> Result<Self> {
-        config.validate()?;
-        let model = crate::models::load(&config)?;
-        Ok(Self { model, config })
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum InstanceState {
-    Ready,
-    /// Takes no new streams and is removed once its streams end or its drain timeout passes.
-    Draining,
-}
-
-#[derive(Clone, Debug)]
-pub struct InstanceInfo {
-    pub instance: u64,
-    pub state: InstanceState,
-    pub streams: usize,
-    pub config: ModelConfig,
+    closed: AtomicBool,
 }
 
 impl Engine {
@@ -170,12 +145,12 @@ impl Engine {
 
     pub fn create_stream(&self, model: &str, voice: &str, params: StreamParams) -> Result<Stream> {
         let (id, rx) = request(&self.tx, |reply| Message::Create(model.into(), voice.into(), params, None, reply))?;
-        Ok(Stream { id, tx: self.tx.clone(), rx })
+        Ok(Stream { id, tx: self.tx.clone(), rx, closed: AtomicBool::new(false) })
     }
 
     pub fn start_stream(&self, model: &str, voice: &str, text: &str, params: StreamParams) -> Result<Stream> {
         let (id, rx) = request(&self.tx, |reply| Message::Create(model.into(), voice.into(), params, Some(text.into()), reply))?;
-        Ok(Stream { id, tx: self.tx.clone(), rx })
+        Ok(Stream { id, tx: self.tx.clone(), rx, closed: AtomicBool::new(false) })
     }
 
     pub fn generate_full(&self, model: &str, voice: &str, text: &str, params: StreamParams) -> Result<AudioChunk> {
@@ -284,7 +259,19 @@ impl Stream {
 
     pub fn close(&self) -> Result<()> {
         self.rx.try_iter().for_each(drop);
+        self.closed.store(true, Ordering::Relaxed);
         request(&self.tx, |reply| Message::Close(self.id, reply))
+    }
+}
+
+impl Drop for Stream {
+    /// A stream let go of without `close`, as when the request it serves is abandoned or
+    /// fails, would otherwise keep its place in the model for good.
+    fn drop(&mut self) {
+        if !self.closed.load(Ordering::Relaxed) {
+            let (reply, _) = bounded(1);
+            let _ = self.tx.send(Message::Close(self.id, reply));
+        }
     }
 }
 

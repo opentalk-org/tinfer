@@ -146,6 +146,18 @@ pub(crate) enum WebError {
     Unavailable,
 }
 
+impl std::fmt::Display for WebError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Validation(message) => formatter.write_str(message),
+            Self::Issue { message, .. } => formatter.write_str(message),
+            Self::Engine(error) => error.fmt(formatter),
+            Self::Audio(error) => error.fmt(formatter),
+            Self::Unavailable => formatter.write_str("server is not accepting requests"),
+        }
+    }
+}
+
 impl From<Error> for WebError {
     fn from(error: Error) -> Self {
         Self::Engine(error)

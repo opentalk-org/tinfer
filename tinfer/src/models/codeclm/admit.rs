@@ -71,7 +71,7 @@ impl Serve {
                 Found::Full => break,
                 Found::Gone => {
                     let request = self.waiting.remove(position).expect("found above");
-                    self.shared.deliver(request.stream, Chunk { unit: request.unit, audio: Vec::new(), alignment: None, stage: Stage::Ended });
+                    self.shared.deliver(request.stream, Chunk { unit: request.unit, audio: Vec::new(), alignment: None, stage: Stage::Gone });
                     continue;
                 }
             };

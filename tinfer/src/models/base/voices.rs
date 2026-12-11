@@ -85,9 +85,11 @@ impl VoiceFiles {
         Ok((fresh, gone))
     }
 
-    /// Passes over a file that `changes` returned and that is no voice, until it is replaced.
+    /// Passes over a file that is no voice, until it is replaced: one that `changes` returned,
+    /// or one that is listed, which it is unlisted as.
     pub fn pass(&self, name: &str, path: &Path) -> Result<()> {
         self.stamps.lock().expect("voice stamps lock poisoned").taken.insert(name.to_owned(), stamp(path)?);
+        self.files.write().expect("voice list lock poisoned").remove(name);
         Ok(())
     }
 
@@ -243,10 +245,10 @@ mod tests {
         assert_eq!(voices.changes().unwrap().0.len(), 1, "a replaced file is found again");
         voices.pass("second", &second).unwrap();
         assert_eq!(voices.changes().unwrap().0, Vec::new(), "a file passed over is left alone");
+        assert_eq!(voices.names(), ["first"], "and is no voice of the model");
 
         fs::remove_file(&second).unwrap();
-        assert_eq!(voices.changes().unwrap().1, ["second"]);
-        assert_eq!(voices.names(), ["first"]);
+        assert_eq!(voices.changes().unwrap(), (Vec::new(), Vec::new()));
         fs::remove_file(folder.join("first.tinf")).unwrap();
         assert!(voices.changes().is_err(), "a model keeps its last voice");
         assert_eq!(voices.names(), ["first"]);

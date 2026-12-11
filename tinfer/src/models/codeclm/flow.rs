@@ -11,7 +11,7 @@ use super::CodecLm;
 use crate::models::{Cue, Mark, Progress, Styling, Unit};
 use super::settings::Params;
 use super::shared::{Request, Stage};
-use crate::{AlignmentType, Result};
+use crate::{AlignmentType, Error, Result};
 
 /// Words a passage needs before the loop starts on it.
 const START: usize = 3;
@@ -149,12 +149,13 @@ impl Flow {
     }
 
     /// Notes a chunk of `samples` samples at `rate` that left the loop at `stage`.
-    pub fn collected(&mut self, stage: Stage, samples: usize, rate: u32, now: Instant) -> Progress {
+    pub fn collected(&mut self, stage: Stage, samples: usize, rate: u32, now: Instant) -> Result<Progress> {
         if samples > 0 {
             let from = self.silent_at.filter(|silent_at| *silent_at > now).unwrap_or(now);
             self.silent_at = Some(from + Duration::from_secs_f64(samples as f64 / f64::from(rate)));
         }
-        match stage {
+        Ok(match stage {
+            Stage::Gone => return Err(Error::Catalog("the stream's voice or variant was removed".into())),
             Stage::Running => Progress::Rendering,
             Stage::Paused => {
                 self.passage.as_mut().expect("a passage pauses in the loop").paused = true;
@@ -166,7 +167,7 @@ impl Flow {
                 self.draft = None;
                 Progress::Finished
             }
-        }
+        })
     }
 
     pub fn finish(&mut self) {
@@ -273,8 +274,8 @@ mod tests {
         let (mut flow, now) = (Flow::default(), Instant::now());
         receive(&mut flow, &[unit(0, "Ala ma kota ", false)], false);
         flow.begin(Some(1));
-        assert_eq!(flow.collected(Stage::Running, 24_000, 24_000, now), Progress::Rendering);
-        assert_eq!(flow.collected(Stage::Paused, 0, 24_000, now), Progress::Rendering);
+        assert_eq!(flow.collected(Stage::Running, 24_000, 24_000, now).unwrap(), Progress::Rendering);
+        assert_eq!(flow.collected(Stage::Paused, 0, 24_000, now).unwrap(), Progress::Rendering);
         assert_eq!(flow.next(now, LEAD), Next::Wait);
         receive(&mut flow, &[unit(1, "i psa ", true)], false);
         assert_eq!(flow.next(now, LEAD), Next::Idle);
@@ -289,7 +290,7 @@ mod tests {
         receive(&mut flow, &[unit(0, "Ala. ", false), unit(1, "Ma ", true), unit(2, "Kot. ", false)], false);
         assert_eq!(flow.next(now, LEAD), Next::Start(None));
         flow.begin(None);
-        assert_eq!(flow.collected(Stage::Ended, 480, 24_000, now), Progress::Finished);
+        assert_eq!(flow.collected(Stage::Ended, 480, 24_000, now).unwrap(), Progress::Finished);
         assert_eq!(flow.next(now, LEAD), Next::Finish(1));
         flow.finish();
         receive(&mut flow, &[], false);

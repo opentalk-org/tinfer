@@ -3,7 +3,8 @@ use std::time::{Duration, Instant};
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, unbounded};
 
 use super::caller::Workers;
-use super::engine::{Delivery, Instance, InstanceInfo, InstanceState, Message};
+use super::engine::{Delivery, Message};
+use super::lifecycle::{Instance, InstanceInfo, InstanceState};
 use super::lifecycle::{self, Drain};
 use super::registry::{EntryId, Registry, variant_of};
 use super::request::Request;

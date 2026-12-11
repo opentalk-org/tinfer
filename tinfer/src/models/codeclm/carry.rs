@@ -162,6 +162,8 @@ impl Serve {
                 pointer.advance(pointed(step, slot));
                 if take.until.is_some_and(|until| pointer.said() >= until) {
                     take.pause = Some(before + step + 1);
+                    // A take held for a page stops waiting for it here: its longer text brings its own.
+                    take.heard.wait.total += take.heard.wait.since.take().map(|since| since.elapsed()).unwrap_or_default();
                     break;
                 }
             }

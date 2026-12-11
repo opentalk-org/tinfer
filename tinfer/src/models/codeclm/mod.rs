@@ -151,6 +151,27 @@ impl CodecLm {
         });
     }
 
+    /// What a stream does in this step, with the command that starts it. A stream that cannot
+    /// start, as one whose voice was removed, fails alone and with nothing of it begun.
+    fn plan(&self, sessions: &mut HashMap<u64, Session>, input: &StepInput, now: Instant, commands: &mut Vec<Command>) -> Result<Next> {
+        let session = sessions.get_mut(&input.stream).ok_or_else(|| Error::Inference(format!("codeclm stream {} is not open", input.stream)))?;
+        session.flow.receive(&input.units, input.end_of_input);
+        if session.flow.draft.is_none() {
+            session.flow.draft = self.draft(&session.flow)?;
+        }
+        let next = session.flow.next(now, Duration::from_micros(self.lead.load(Ordering::Relaxed)));
+        if let Next::Start(until) | Next::Extend(until) = next {
+            let draft = session.flow.draft.as_ref().expect("the loop is handed a draft");
+            let request = Box::new(self.request(input.stream, draft, &session.params, session.adapter.as_deref(), session.alignment, session.seed, until)?);
+            if matches!(next, Next::Extend(_)) {
+                session.flow.resumed_at = Some(now);
+            }
+            session.flow.begin(until);
+            commands.push(if matches!(next, Next::Start(_)) { Command::Start(request) } else { Command::Extend(request) });
+        }
+        Ok(next)
+    }
+
     fn sessions(&self) -> std::sync::MutexGuard<'_, HashMap<u64, Session>> {
         self.sessions.lock().expect("codeclm session lock poisoned")
     }
@@ -224,41 +245,25 @@ impl Model for CodecLm {
         self.max_batch.saturating_sub(self.running.load(Ordering::Relaxed))
     }
 
-    fn step(&self, batch: &[StepInput]) -> Result<Vec<StepOutput>> {
+    fn step(&self, batch: &[StepInput]) -> Result<Vec<Result<StepOutput>>> {
         let now = Instant::now();
         let mut sessions = self.sessions();
-        let (mut commands, mut nexts) = (Vec::new(), Vec::with_capacity(batch.len()));
-        for input in batch {
-            let session = sessions.get_mut(&input.stream).ok_or_else(|| Error::Inference(format!("codeclm stream {} is not open", input.stream)))?;
-            session.flow.receive(&input.units, input.end_of_input);
-            if session.flow.draft.is_none() {
-                session.flow.draft = self.draft(&session.flow)?;
-            }
-            let next = session.flow.next(now, Duration::from_micros(self.lead.load(Ordering::Relaxed)));
-            if matches!(next, Next::Extend(_)) {
-                session.flow.resumed_at = Some(now);
-            }
-            if let Next::Start(until) | Next::Extend(until) = next {
-                let draft = session.flow.draft.as_ref().expect("the loop is handed a draft");
-                let request = Box::new(self.request(input.stream, draft, &session.params, session.adapter.as_deref(), session.alignment, session.seed, until)?);
-                session.flow.begin(until);
-                commands.push(if matches!(next, Next::Start(_)) { Command::Start(request) } else { Command::Extend(request) });
-            }
-            nexts.push(next);
-        }
+        let mut commands = Vec::new();
+        let nexts = batch.iter().map(|input| self.plan(&mut sessions, input, now, &mut commands)).collect::<Vec<_>>();
         drop(sessions);
         self.running.fetch_add(commands.iter().filter(|command| matches!(command, Command::Start(_))).count(), Ordering::Relaxed);
         self.shared.send(commands);
-        let listens = |next: &Next| matches!(next, Next::Start(_) | Next::Extend(_) | Next::Collect);
+        let listens = |next: &Result<Next>| matches!(next, Ok(Next::Start(_) | Next::Extend(_) | Next::Collect));
         let listening = batch.iter().zip(&nexts).filter(|(_, next)| listens(next)).map(|(input, _)| input.stream).collect::<Vec<_>>();
         // A unit to report finished is reported at once: its stream starts nothing before.
-        let patience = if nexts.iter().any(|next| matches!(next, Next::Finish(_))) { Duration::ZERO } else { PATIENCE };
+        let patience = if nexts.iter().any(|next| matches!(next, Ok(Next::Finish(_)))) { Duration::ZERO } else { PATIENCE };
         let mut chunks = self.shared.collect(&listening, patience)?.into_iter();
         let mut sessions = self.sessions();
         let outputs = batch.iter().zip(nexts).map(|(input, next)| {
+            let next = next?;
             let flow = &mut sessions.get_mut(&input.stream).expect("presence was checked above").flow;
             let silent = |unit: u64, progress: Progress| StepOutput { audio: Vec::new(), alignment: None, unit, progress };
-            match next {
+            Ok(match next {
                 Next::Finish(unit) => {
                     flow.finish();
                     silent(unit, Progress::Finished)
@@ -267,18 +272,18 @@ impl Model for CodecLm {
                 Next::Idle => silent(flow.unit(), Progress::Rendering),
                 Next::Start(_) | Next::Extend(_) | Next::Collect => {
                     let Some(chunk) = chunks.next().expect("a listening stream has an answer") else {
-                        return silent(flow.unit(), Progress::Rendering);
+                        return Ok(silent(flow.unit(), Progress::Rendering));
                     };
                     if let Some(resumed_at) = flow.resumed_at.take_if(|_| !chunk.audio.is_empty()) {
                         self.took(resumed_at.elapsed());
                     }
-                    let progress = flow.collected(chunk.stage, chunk.audio.len(), self.manifest.sample_rate, now);
+                    let progress = flow.collected(chunk.stage, chunk.audio.len(), self.manifest.sample_rate, now)?;
                     if progress == Progress::Finished {
                         self.running.fetch_sub(1, Ordering::Relaxed);
                     }
                     StepOutput { audio: chunk.audio, alignment: chunk.alignment, unit: chunk.unit, progress }
                 }
-            }
+            })
         });
         Ok(outputs.collect())
     }

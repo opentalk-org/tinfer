@@ -75,7 +75,7 @@ impl pb::speech_service_server::SpeechService for Speech {
         let result = collect(&mut utterance, items).await;
         let _ = utterance.stream.cancel().await;
         let _ = utterance.stream.close().await;
-        let events = result?;
+        let events = result.inspect_err(|status| utterance.span.in_scope(|| tracing::warn!(rpc.grpc.status_code = status.code() as i32, error.message = status.message(), "Response failed")))?;
         let mut response = pb::Result { ready: Some(utterance.ready), audio_output: None, annotations: Vec::new(), end: None };
         let mut audio = Vec::new();
         for event in events {
@@ -104,10 +104,11 @@ impl pb::speech_service_server::SpeechService for Speech {
         let refuse = refused("SynthesizeStream", &trace);
         let (config, items) = self.complete(request).map_err(&refuse)?;
         let Utterance { stream, mut feeder, writer, ready, admission, span } = self.open(config, "SynthesizeStream", trace, Some(&text)).await.map_err(&refuse)?;
-        if let Err(error) = feeder.document(items).await {
+        if let Err(status) = feeder.document(items).await {
+            span.in_scope(|| tracing::warn!(rpc.grpc.status_code = status.code() as i32, error.message = status.message(), "Response failed"));
             let _ = stream.cancel().await;
             let _ = stream.close().await;
-            return Err(error);
+            return Err(status);
         }
         let (output, events) = output(self.settings.max_output_bytes, span);
         let _ = output.send(Event::Ready(ready));
@@ -142,7 +143,8 @@ impl pb::speech_service_server::SpeechService for Speech {
     }
 
     async fn get_capabilities(&self, request: Request<pb::Config>) -> Result<Response<pb::Capabilities>, Status> {
-        let setup = setup::resolve(&self.engine, request.into_inner(), false).await?;
+        let refuse = refused("GetCapabilities", &caller(request.metadata()));
+        let setup = setup::resolve(&self.engine, request.into_inner(), false).await.map_err(refuse)?;
         Ok(Response::new(capabilities::capabilities(&setup, &self.settings)))
     }
 }

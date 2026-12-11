@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::convert::Infallible;
 
 use axum::Json;
 use axum::body::{Body, Bytes};
@@ -56,31 +55,33 @@ async fn stream(
     let params = request.stream_params(app.engine.stream_params(), if timed { AlignmentType::Char } else { AlignmentType::None });
     let stream = app.engine.create_stream(&model, &voice, params).await?;
     stream.complete(vec![Input::Text(request.text.clone())]).await?;
-    let (sender, receiver) = mpsc::channel::<Result<Bytes, Infallible>>(4);
+    let (sender, receiver) = mpsc::channel::<Result<Bytes, String>>(4);
     tokio::spawn(async move {
         let _admission = admission;
         let mut encoder = ChunkEncoder::new(parsed.output_format);
-        let mut ended = false;
         loop {
-            let chunk = match stream.recv_marked().await {
-                Ok((Some(chunk), _)) => chunk,
-                Ok((None, _)) => {
-                    ended = true;
-                    break;
-                }
-                Err(_) => break,
+            let (payload, last) = match stream.recv_marked().await {
+                Ok((Some(chunk), _)) => (encoder.push(&chunk).map(|bytes| record(bytes, chunk.alignment.unwrap_or_default(), timed)), false),
+                Ok((None, _)) => match encoder.finish() {
+                    Ok(tail) if tail.is_empty() => break,
+                    tail => (tail.map(|tail| record(tail, Alignment::default(), timed)), true),
+                },
+                Err(error) => (Err(WebError::Engine(error)), true),
             };
-            let Ok(payload) = encoder.push(&chunk).map(|bytes| record(bytes, chunk.alignment.unwrap_or_default(), timed)) else { break };
-            if sender.send(Ok(payload)).await.is_err() {
+            // An error sent as the body's next part breaks the response off, where a body
+            // that just ended would read as all of the audio.
+            let payload = payload.map_err(|error| error.to_string());
+            if let Err(failure) = &payload {
+                tracing::warn!(error.message = failure, "Response failed");
+            }
+            let failed = payload.is_err();
+            if sender.send(payload).await.is_err() {
                 let _ = stream.cancel().await;
                 break;
             }
-        }
-        if ended
-            && let Ok(tail) = encoder.finish()
-            && !tail.is_empty()
-        {
-            let _ = sender.send(Ok(record(tail, Alignment::default(), timed))).await;
+            if last || failed {
+                break;
+            }
         }
         let _ = stream.close().await;
     });

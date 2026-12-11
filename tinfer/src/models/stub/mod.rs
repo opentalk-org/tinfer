@@ -161,7 +161,7 @@ impl Model for Stub {
         usize::MAX
     }
 
-    fn step(&self, batch: &[StepInput]) -> Result<Vec<StepOutput>> {
+    fn step(&self, batch: &[StepInput]) -> Result<Vec<Result<StepOutput>>> {
         let mut sessions = self.sessions.lock().expect("stub session lock poisoned");
         let mut audio = Vec::with_capacity(batch.len());
         let mut ranges = Vec::with_capacity(batch.len());
@@ -177,7 +177,7 @@ impl Model for Stub {
             audio.push(render(&characters));
             ranges.push((front.rendered, end, reads_ahead));
         }
-        batch
+        Ok(batch
             .iter()
             .zip(ranges)
             .zip(audio)
@@ -204,7 +204,7 @@ impl Model for Stub {
                 }
                 Ok(output)
             })
-            .collect()
+            .collect())
     }
 
     fn close(&self, stream: u64) -> Result<()> {

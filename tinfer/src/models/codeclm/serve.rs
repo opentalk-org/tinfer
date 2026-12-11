@@ -168,6 +168,7 @@ impl Serve {
         let started = Instant::now();
         self.drop_cancelled()?;
         self.admit()?;
+        let room = (self.pool.free_pages(), self.free_slots.len());
         let last_slot = self.takes.iter().flat_map(|take| &take.tracks).map(|track| track.slot + 1).max();
         let slots = last_slot.map_or(0, |last| last.next_multiple_of(ROW_STEP));
         let (rows, keys, going_live) = self.fill(slots);
@@ -206,7 +207,8 @@ impl Serve {
         // With nothing queued the loop would spin on the codec's events; it waits for them.
         let resting = self.previous.is_none();
         self.hand_over(resting, resting)?;
-        let working = self.takes.iter().any(|take| !take.resting) || !self.waiting.is_empty() || !self.extensions.is_empty();
+        // What found no room finds none until some comes back: with none back the loop rests.
+        let working = self.takes.iter().any(|take| !take.resting) || (room != (self.pool.free_pages(), self.free_slots.len()) && self.waiting.len() + self.extensions.len() > 0);
         // The next turn queues its step once this one's is done, not behind it: a request
         // that comes while a step runs is in the next step, where one queued ahead would
         // keep it waiting a whole step more. The device idles for as long as queueing takes.

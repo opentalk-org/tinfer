@@ -158,12 +158,12 @@ impl Model for StyleTts2 {
         self.features.capacity(MAX_UNIT_TOKENS + 1, self.max_batch)
     }
 
-    fn step(&self, batch: &[StepInput]) -> Result<Vec<StepOutput>> {
+    fn step(&self, batch: &[StepInput]) -> Result<Vec<Result<StepOutput>>> {
         let mut sessions = self.take(batch)?;
         let result = self.render(&mut sessions);
         let mut shared = self.sessions.lock().expect("StyleTTS2 session lock poisoned");
         shared.extend(batch.iter().map(|input| input.stream).zip(sessions));
-        result
+        result.map(|outputs| outputs.into_iter().map(Ok).collect())
     }
 
     fn close(&self, stream: u64) -> Result<()> {

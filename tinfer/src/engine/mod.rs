@@ -17,4 +17,5 @@ mod units;
 
 pub use async_engine::{AsyncEngine, AsyncStream};
 pub(crate) use engine::Delivery;
-pub use engine::{Engine, InstanceInfo, InstanceState, Stream, StreamEvent};
+pub use engine::{Engine, Stream, StreamEvent};
+pub use lifecycle::{InstanceInfo, InstanceState};

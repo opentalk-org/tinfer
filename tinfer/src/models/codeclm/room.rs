@@ -55,7 +55,8 @@ impl Serve {
     /// take the pool has no pages for is held where it is until there are some: its listener
     /// hears a gap, and the take goes on from the same row.
     pub(super) fn grow(&mut self) -> Result<()> {
-        for take in self.takes.iter_mut().filter(|take| take.ready.is_some() && !take.ended && !take.cancelled && !take.heard.wait.cut) {
+        // A take that paused for a longer text records nothing until that comes.
+        for take in self.takes.iter_mut().filter(|take| take.ready.is_some() && !take.ended && !take.cancelled && !take.heard.wait.cut && take.pause.is_none()) {
             let short = |take: &Take| take.tracks.iter().map(|track| track.pages_for(take.rows + AHEAD).saturating_sub(track.pages.len())).collect::<Vec<_>>();
             let wanted = short(take);
             let pages = wanted.iter().sum::<usize>();
@@ -89,7 +90,7 @@ impl Serve {
     /// Ends the youngest held take when every take is held or rests. Pages come back when a
     /// take ends or its stream closes, so with none going on the held ones would wait for good.
     fn cut(&mut self) -> Result<()> {
-        let held = |take: &Take| take.heard.wait.since.is_some() && !take.ended && !take.cancelled;
+        let held = |take: &Take| take.heard.wait.since.is_some() && !take.ended && !take.cancelled && take.pause.is_none();
         if self.takes.iter().any(|take| !held(take) && !take.resting) {
             return Ok(());
         }

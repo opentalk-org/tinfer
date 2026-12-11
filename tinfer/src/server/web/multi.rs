@@ -8,7 +8,7 @@ use futures_util::StreamExt;
 use serde_json::{Map, Value};
 use tokio::sync::mpsc;
 
-use super::contexts::Contexts;
+use super::contexts::{Context, Contexts};
 use super::wire::{WebError, WsAudio};
 use super::{App, resolve_language, resolve_model};
 use crate::server::http::{SpeechQuery, Transport, parse_query, parse_speech};
@@ -66,22 +66,23 @@ async fn session(
                 Some((token, Ok((Some(chunk), _)))) => {
                     let context = contexts.get_mut(token);
                     let alignment = if query.sync_alignment { chunk.alignment.clone() } else { None };
-                    let Ok(bytes) = context.encoder.push(&chunk) else { break };
-                    if send_audio(&mut socket, bytes, alignment, &context.id).await.is_err() { break }
+                    match context.encoder.push(&chunk) {
+                        Ok(bytes) => if send_audio(&mut socket, bytes, alignment, &context.id).await.is_err() { break },
+                        Err(error) => fail(&mut socket, contexts.remove(token).0, error.to_string()).await,
+                    }
                 }
                 Some((token, Ok((None, true)))) => {
                     let (mut context, current) = contexts.remove(token);
                     let _ = context.stream.close().await;
-                    let Ok(tail) = context.encoder.finish() else { break };
+                    let tail = match context.encoder.finish() {
+                        Ok(tail) => tail,
+                        Err(error) => { fail(&mut socket, context, error.to_string()).await; continue }
+                    };
                     if !tail.is_empty() && send_audio(&mut socket, tail, None, &context.id).await.is_err() { break }
                     // A replaced stream's end is not the end of the context the client now holds.
                     if current && send_value(&mut socket, serde_json::json!({"contextId":context.id,"isFinal":true})).await.is_err() { break }
                 }
-                Some((token, Err(_))) => {
-                    let (context, _) = contexts.remove(token);
-                    let _ = context.stream.close().await;
-                    let _ = send_value(&mut socket, serde_json::json!({"contextId":context.id,"error":"audio pump failed"})).await;
-                }
+                Some((token, Err(error))) => fail(&mut socket, contexts.remove(token).0, error.to_string()).await,
                 Some((_token, Ok((None, false)))) => {}
                 None => break,
             },
@@ -252,6 +253,14 @@ async fn send_audio(
 
 async fn send_value(socket: &mut WebSocket, value: Value) -> Result<(), axum::Error> {
     socket.send(Message::Text(value.to_string().into())).await
+}
+
+/// Ends a context the server failed and tells the client why: its other contexts go on.
+async fn fail(socket: &mut WebSocket, context: Context, error: String) {
+    tracing::warn!(error.message = error, "Response failed");
+    let _ = context.stream.cancel().await;
+    let _ = context.stream.close().await;
+    let _ = send_value(socket, serde_json::json!({"contextId":context.id,"error":error})).await;
 }
 
 async fn policy_close(socket: &mut WebSocket, error: &str) {

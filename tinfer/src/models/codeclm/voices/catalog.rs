@@ -10,10 +10,23 @@ use crate::models::codeclm::shared::Command;
 use crate::{Error, Result};
 
 /// Every voice on disk as a command that runs it into the cache, and every adapter as one
-/// that loads it. An adapter whose file does not fit the model is passed over, as one found
-/// while the model serves is: a file half copied must not keep the model from loading.
+/// that loads it. A file that is no voice, or an adapter's that does not fit the model, is
+/// passed over, as one found while the model serves is: a file half copied must not keep
+/// the model from loading, and a stream must not be given a voice that cannot speak.
 pub(in crate::models::codeclm) fn preloads(voices: &VoiceFiles, adapters: &AdapterFiles, shapes: &[(usize, usize); MATRICES], rank: usize) -> Result<Vec<Command>> {
-    let mut preloads = voices.all().into_iter().map(|(name, path)| Command::Voice(name, path)).collect::<Vec<_>>();
+    let mut preloads = Vec::new();
+    for (name, path) in voices.all() {
+        match Voice::read(&path) {
+            Ok(_) => preloads.push(Command::Voice(name, path)),
+            Err(error) => {
+                tracing::warn!(tts.model = "codeclm", tts.voice = name, error.message = %error, "Voice passed over");
+                voices.pass(&name, &path)?;
+            }
+        }
+    }
+    if preloads.is_empty() {
+        return Err(Error::Validation("codeclm has no voice file that reads as one".into()));
+    }
     for adapter in adapters.all() {
         let weights = adapters.weights(&adapter);
         match check(&weights, shapes, rank) {
@@ -98,6 +111,10 @@ impl CodecLm {
         }
         for (name, path) in fresh {
             if Voice::read(&path).is_err() {
+                // A voice whose file was replaced by one that is none is gone.
+                if self.voices.path(&name).is_ok() {
+                    commands.push(Command::Forget(name.clone()));
+                }
                 self.voices.pass(&name, &path)?;
                 found.refused.push(name);
                 continue;

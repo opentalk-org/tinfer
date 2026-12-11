@@ -74,17 +74,24 @@ async fn session(
             delivery = audio_rx.recv(), if stream.is_some() => match delivery {
                 Some(Ok((Some(chunk), _))) => {
                     let alignment = if query.sync_alignment { chunk.alignment.clone() } else { None };
-                    let Ok(bytes) = encoder.push(&chunk) else { break };
+                    let bytes = match encoder.push(&chunk) {
+                        Ok(bytes) => bytes,
+                        Err(error) => { failure_close(&mut socket, error.to_string()).await; break }
+                    };
                     if send_value(&mut socket, serde_json::to_value(WsAudio::audio(bytes, alignment)).expect("serializable response")).await.is_err() { break }
                 }
                 Some(Ok((None, true))) => {
-                    let Ok(tail) = encoder.finish() else { break };
+                    let tail = match encoder.finish() {
+                        Ok(tail) => tail,
+                        Err(error) => { failure_close(&mut socket, error.to_string()).await; break }
+                    };
                     if !tail.is_empty() && send_value(&mut socket, serde_json::to_value(WsAudio::audio(tail, None)).expect("serializable response")).await.is_err() { break }
                     let _ = send_value(&mut socket, serde_json::to_value(WsAudio::final_message()).expect("serializable response")).await;
                     let _ = socket.send(Message::Close(Some(CloseFrame { code: 1000, reason: "complete".into() }))).await;
                     break;
                 }
-                Some(Err(_)) | None => break,
+                Some(Err(error)) => { failure_close(&mut socket, error.to_string()).await; break }
+                None => break,
                 Some(Ok((None, false))) => {}
             },
             () = &mut deadline, if !finalized => {
@@ -195,6 +202,14 @@ fn validation_message(error: WebError) -> String {
 
 async fn send_value(socket: &mut WebSocket, value: Value) -> Result<(), axum::Error> {
     socket.send(Message::Text(value.to_string().into())).await
+}
+
+/// Ends a stream the server failed: the client is told, where a bare close would leave its
+/// audio looking whole.
+async fn failure_close(socket: &mut WebSocket, error: String) {
+    tracing::warn!(error.message = error, "Response failed");
+    let _ = send_value(socket, json!({"error": error})).await;
+    let _ = socket.send(Message::Close(Some(CloseFrame { code: 1011, reason: "stream failed".into() }))).await;
 }
 
 async fn policy_close(socket: &mut WebSocket, error: &str) {

@@ -34,6 +34,17 @@ fn a_stream_past_the_limit_is_refused_as_busy_until_one_closes() {
 }
 
 #[test]
+fn a_stream_dropped_without_a_close_gives_its_place_back() {
+    let engine = Engine::new(common::config(vec![ModelConfig { max_streams: 1, ..common::stub_model() }])).unwrap();
+    let abandoned = engine.create_stream("stub", "default", engine.stream_params()).unwrap();
+    abandoned.add_text("never read ").unwrap();
+    drop(abandoned);
+    let next = engine.create_stream("stub", "default", engine.stream_params()).unwrap();
+    next.close().unwrap();
+    engine.stop().unwrap();
+}
+
+#[test]
 fn text_longer_than_the_model_takes_is_cut_into_units_that_cover_it_in_order() {
     let engine = Engine::new(common::config(vec![stub_with_max_tokens(12)])).unwrap();
     let stream = engine.create_stream("stub", "default", engine.stream_params()).unwrap();

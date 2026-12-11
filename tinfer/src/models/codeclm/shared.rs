@@ -61,6 +61,8 @@ pub(super) enum Stage {
     /// It said the words it was to say and waits for a longer text.
     Paused,
     Ended,
+    /// Its voice or adapter was removed before it could start.
+    Gone,
 }
 
 pub(super) struct Chunk {

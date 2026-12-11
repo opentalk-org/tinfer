@@ -200,8 +200,9 @@ pub trait Model: Send + Sync {
     fn capacity(&self) -> usize;
     /// Renders the next part of each stream. Every stream in `batch` has a unit that is
     /// unfinished, either received earlier or in this input. With `end_of_input` set, a
-    /// model must not answer `NeedsInput`.
-    fn step(&self, batch: &[StepInput]) -> Result<Vec<StepOutput>>;
+    /// model must not answer `NeedsInput`. A stream that cannot go on while the others can
+    /// has an error for its output, and ends alone; an error for the step ends them all.
+    fn step(&self, batch: &[StepInput]) -> Result<Vec<Result<StepOutput>>>;
     fn close(&self, stream: u64) -> Result<()>;
     /// What keeps the model from rendering, when something does: the server then reports
     /// itself unhealthy, to be taken out of service and restarted. A model that renders

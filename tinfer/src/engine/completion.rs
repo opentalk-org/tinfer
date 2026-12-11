@@ -6,7 +6,7 @@ use super::scheduler::close_session;
 use crate::models::{Progress, StepOutput};
 use crate::{Error, Result};
 
-pub(crate) fn complete(registry: &mut Registry, requests: &mut [Request], call: Call, result: Result<Vec<StepOutput>>) {
+pub(crate) fn complete(registry: &mut Registry, requests: &mut [Request], call: Call, result: Result<Vec<Result<StepOutput>>>) {
     registry.release(call.entry);
     let outputs = match result {
         Ok(outputs) if outputs.len() == call.inputs.len() => outputs,
@@ -15,7 +15,7 @@ pub(crate) fn complete(registry: &mut Registry, requests: &mut [Request], call: 
     };
     for (input, output) in call.inputs.iter().zip(outputs) {
         let Some(request) = settle(requests, &call, input.stream) else { continue };
-        if let Err(error) = apply(request, output) {
+        if let Err(error) = output.and_then(|output| apply(request, output)) {
             request.cancelled = true;
             close_session(request, call.model.as_ref());
             let _ = request.output.send(Delivery::Error(error));
