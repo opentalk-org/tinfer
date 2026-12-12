@@ -76,6 +76,32 @@ fn a_slot_stops_at_its_cap() {
 }
 
 #[test]
+fn equal_logits_keep_the_lowest_codes_and_their_seeded_noise() {
+    let (mut gpu, state, logits) = setup();
+    let mut values = vec![f32::NEG_INFINITY; SLOTS * CODEBOOKS * CODEBOOK_SIZE];
+    for (index, book) in values.chunks_exact_mut(CODEBOOK_SIZE).enumerate() {
+        book[5] = -0.0;
+        book[257] = 0.0;
+        book[END_CODE as usize] = 100.0;
+        if index < CODEBOOKS {
+            book[3] = f32::NAN;
+            book[258..=1024].fill(0.0);
+        }
+    }
+    gpu.upload(&logits, &values).unwrap();
+    // Slot 1 has the same two choices without a cutoff. Open text masks the end code.
+    for (index, top_k) in [2, CODEBOOK_SIZE as i32].into_iter().enumerate() {
+        state.write(&mut gpu, index, Slot { delay: CODEBOOKS as i32, open: 1, top_k, ..slot(index) }).unwrap();
+    }
+    for _ in 0..32 {
+        state.draw(&mut gpu, &logits, SLOTS).unwrap();
+    }
+    let ranked = state.recorded(&mut gpu, 0, 32).unwrap();
+    assert_eq!(ranked, state.recorded(&mut gpu, 1, 32).unwrap());
+    assert!(ranked.contains(&5) && ranked.contains(&257));
+}
+
+#[test]
 fn sampling_stays_within_the_top_codes_and_repeats_with_its_seed() {
     let (mut gpu, state, logits) = setup();
     // Codes rise in likelihood, gently, up to code 102; the end code is never among the top.

@@ -9,7 +9,7 @@ use crate::gpu::{DType, Gpu, Tensor};
 
 use super::adapt::{Adapted, Adapting, MATRICES, adapted, group, positions};
 use super::adapters::Adapters;
-use super::ops::{Added, Rotation, RowIndex, Text, attend, embed, fold, gate, linear, meeting, norm, project};
+use super::ops::{Added, Rotation, RowIndex, Text, attend, embed, fold, gate, linear, norm, project};
 use super::w8::{W8_SHARES, quantized, quantized_parts};
 use super::{CODEBOOK_SIZE, CODEBOOKS, HEAD_DIM, HIDDEN, Network, Pool, QUERY_HEADS};
 
@@ -60,29 +60,28 @@ pub fn layers(gpu: &mut Gpu, network: &Network, pool: &Pool, rows: &Rows, adapti
     assert_eq!(count % ROW_STEP, 0, "rows of a pass come in steps of {ROW_STEP}");
     let hidden = gpu.alloc(DType::F32, 1, count, HIDDEN, 0);
     embed(gpu, Some(Text { tokens: rows.tokens, embedding: &network.text }), rows.codes, &network.audio, CODEBOOK_SIZE, &hidden)?;
-    let normed = gpu.alloc(DType::BF16, 1, count, HIDDEN, 0);
+    let normed = gpu.alloc(DType::F16, 1, count, HIDDEN, 0);
     let projection = gpu.alloc(DType::F32, 1, count, network.layers[0].projection.weight.cols, 0);
     let queries = gpu.alloc(DType::F32, 1, count, QUERY_HEADS * HEAD_DIM, 0);
-    let attended = gpu.alloc(DType::BF16, 1, count, QUERY_HEADS * HEAD_DIM, 0);
+    let attended = gpu.alloc(DType::F16, 1, count, QUERY_HEADS * HEAD_DIM, 0);
     let wide = gpu.alloc(DType::F32, 1, count, network.layers[0].wide.weight.cols, 0);
-    let gated = gpu.alloc(DType::BF16, 1, count, network.layers[0].wide.weight.cols / 2, 0);
+    let gated = gpu.alloc(DType::F16, 1, count, network.layers[0].wide.weight.cols / 2, 0);
     let kept = gpu.alloc(DType::F32, 1, count, HIDDEN, 0);
     // What a product adds to the hidden state arrives as parts, which the next norm adds.
     let parts = gpu.alloc(DType::F32, 1, W8_SHARES * count, HIDDEN, 0);
     let scratch = adapting.map(|(adapting, positions)| Adapted::new(gpu, adapting, positions, count, attended.cols.max(gated.cols), projection.cols.max(wide.cols)));
     let scratch = scratch.as_ref();
     let added = scratch.map_or(Added::default(), Adapted::added);
-    let meet = meeting(gpu, count)?;
     let mut owed = false;
     for (number, layer) in network.layers.iter().enumerate() {
         let cache = pool.layer(number);
-        norm(gpu, &hidden, &layer.input_scale, &normed, owed.then_some((&parts, added)), &meet)?;
+        norm(gpu, &hidden, &layer.input_scale, &normed, owed.then_some((&parts, added)))?;
         adapted(gpu, scratch, number * MATRICES, &normed, projection.cols, |gpu| quantized(gpu, &layer.projection, &normed, &projection))?;
         let rotation = Rotation { query_scale: &layer.query_scale, key_scale: &layer.key_scale, frequencies: network.frequencies.ptr };
         project(gpu, &projection, &queries, index, cache, rotation, added)?;
         attend(gpu, &queries, index, cache, &attended)?;
         adapted(gpu, scratch, number * MATRICES + 1, &attended, HIDDEN, |gpu| quantized_parts(gpu, &layer.output, &attended, &parts))?;
-        norm(gpu, &hidden, &layer.mlp_scale, &normed, Some((&parts, added)), &meet)?;
+        norm(gpu, &hidden, &layer.mlp_scale, &normed, Some((&parts, added)))?;
         adapted(gpu, scratch, number * MATRICES + 2, &normed, wide.cols, |gpu| quantized(gpu, &layer.wide, &normed, &wide))?;
         gate(gpu, &wide, &gated, added)?;
         adapted(gpu, scratch, number * MATRICES + 3, &gated, HIDDEN, |gpu| quantized_parts(gpu, &layer.down, &gated, &parts))?;
@@ -99,8 +98,7 @@ pub fn layers(gpu: &mut Gpu, network: &Network, pool: &Pool, rows: &Rows, adapti
 /// The logits of the row each hidden state predicts, fp32 `[rows, 8 × 1026]`.
 pub fn logits(gpu: &mut Gpu, network: &Network, hidden: &Tensor) -> Result<Tensor> {
     let last = gpu.alloc(DType::F32, 1, hidden.rows, HIDDEN, 0);
-    let meet = meeting(gpu, hidden.rows)?;
-    norm(gpu, hidden, &network.scale, &last, None, &meet)?;
+    norm(gpu, hidden, &network.scale, &last, None)?;
     let logits = gpu.alloc(DType::F32, 1, hidden.rows, network.head.rows, 0);
     linear(gpu, &network.head, &last, &logits, false, None)?;
     Ok(logits)

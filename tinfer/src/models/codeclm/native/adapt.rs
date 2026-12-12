@@ -136,13 +136,13 @@ pub fn group(adapters: &[i32]) -> (Vec<i32>, Vec<i32>) {
     (order, slots)
 }
 
-/// Queues `product`, a matrix product from `input`, bf16 `[rows, in]`, of `outputs` outputs,
+/// Queues `product`, a matrix product from `input`, fp16 `[rows, in]`, of `outputs` outputs,
 /// and what the adapters of matrix `matrix` make of `input`, which the kernel that reads the
 /// product adds to it. The adapters only read `input`, so their kernels are queued beside
 /// the matrix's own, and a step waits for none of their launches.
 pub fn adapted(gpu: &mut Gpu, adapted: Option<&Adapted>, matrix: usize, input: &Tensor, outputs: usize, product: impl FnOnce(&mut Gpu) -> Result<()>) -> Result<()> {
     let Some(adapted) = adapted else { return product(gpu) };
-    assert_eq!(input.dtype, DType::BF16, "adapted product operand");
+    assert_eq!(input.dtype, DType::F16, "adapted product operand");
     let (shares, rank) = (input.cols / ADAPT_SHARE, adapted.adapting.rank as usize);
     assert!(input.cols % ADAPT_SHARE == 0 && outputs % ADAPT_OUTPUTS == 0, "a {} by {outputs} product does not tile", input.cols);
     assert!(shares * adapted.positions <= adapted.parts.rows, "the parts hold fewer than {} inputs", input.cols);

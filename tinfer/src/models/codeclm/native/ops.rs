@@ -5,7 +5,7 @@ use crate::Result;
 use crate::gpu::ops::blocks;
 use crate::gpu::{DType, Gpu, Operand, Product, Tensor};
 
-use super::{HEAD_DIM, KEY_HEADS, QUERY_HEADS};
+use super::{HEAD_DIM, HIDDEN, KEY_HEADS, QUERY_HEADS};
 
 /// Per-row int32 arrays naming what each row of a pass reads and where it writes.
 #[repr(C)]
@@ -76,11 +76,10 @@ struct NormParams {
     scale: u64,
     output: u64,
     parts: u64,
-    meet: u64,
     added: Added,
     rows: i32,
     width: i32,
-    output_bf16: i32,
+    output_f16: i32,
 }
 
 /// What adapters add to the output of a product, for the kernel that reads the output:
@@ -93,62 +92,40 @@ pub struct Added {
     pub adapters: u64,
 }
 
-/// Values of a row the norm kernel takes at most.
-const NORM_WIDTH: usize = 4096;
-/// Blocks the norm kernel starts for a row, the threads of each, and the rows past which it
-/// starts half as many: with few rows the blocks spread a row over the device, with many
-/// the device is busy anyway and all of them must fit on it at once.
-const NORM_BLOCKS: u32 = 8;
-const NORM_THREADS: u32 = 128;
-const NORM_MANY: usize = 128;
-/// int32 values of a row's meeting: where the blocks of a row leave their sums for each other.
-const MEETING: usize = 16;
+const NORM_THREADS: u32 = (HIDDEN / 4) as u32;
 
-/// Where the blocks of each of `rows` rows meet in `norm`. The kernel leaves it zeroed.
-pub fn meeting(gpu: &mut Gpu, rows: usize) -> Result<Tensor> {
-    let meet = gpu.alloc(DType::I32, 1, rows, MEETING, 0);
-    gpu.zero(&meet)?;
-    Ok(meet)
-}
-
-/// RMS norm of fp32 rows, scaled per column, into a bf16 operand or fp32. With `parts`, the
-/// parts of a product `quantized_parts` left are added to the rows first, and stay added,
-/// with what adapters add to that product. `meet` is the rows' `meeting`.
-pub fn norm(gpu: &mut Gpu, input: &Tensor, scale: &Tensor, output: &Tensor, parts: Option<(&Tensor, Added)>, meet: &Tensor) -> Result<()> {
+/// Apply the residual and RMS norm together to keep each row in one block.
+pub fn norm(gpu: &mut Gpu, input: &Tensor, scale: &Tensor, output: &Tensor, parts: Option<(&Tensor, Added)>) -> Result<()> {
     assert_eq!((input.dtype, input.cols, scale.cols), (DType::F32, output.cols, output.cols), "norm operands");
-    assert!(input.cols <= NORM_WIDTH, "a row of {} values is wider than the norm takes", input.cols);
-    assert_eq!((meet.rows, meet.cols), (input.rows, MEETING), "a meeting for every row");
+    assert_eq!(input.cols, HIDDEN, "norm operates on one hidden row");
     let params = NormParams {
         input: input.ptr,
         scale: scale.ptr,
         output: output.ptr,
         parts: parts.map_or(0, |(parts, _)| parts.ptr),
-        meet: meet.ptr,
         added: parts.map_or(Added::default(), |(_, added)| added),
         rows: input.rows as i32,
         width: input.cols as i32,
-        output_bf16: i32::from(output.dtype == DType::BF16),
+        output_f16: i32::from(output.dtype == DType::F16),
     };
-    let blocks = if input.rows > NORM_MANY { NORM_BLOCKS / 2 } else { NORM_BLOCKS };
-    gpu.launch_resident("codeclm_norm", [blocks, input.rows as u32, 1], NORM_THREADS, params)
+    gpu.launch("codeclm_norm", [input.rows as u32, 1, 1], NORM_THREADS, params)
 }
 
 /// Adds the parts of a product `quantized_parts` left to the rows they are owed, with what
 /// adapters add to that product.
 pub fn fold(gpu: &mut Gpu, rows: &Tensor, parts: &Tensor, added: Added) -> Result<()> {
-    assert!(rows.cols <= NORM_WIDTH, "a row of {} values is wider than the norm takes", rows.cols);
+    assert_eq!(rows.cols, HIDDEN, "fold operates on one hidden row");
     let params = NormParams {
         input: rows.ptr,
         scale: 0,
         output: 0,
         parts: parts.ptr,
-        meet: 0,
         added,
         rows: rows.rows as i32,
         width: rows.cols as i32,
-        output_bf16: 0,
+        output_f16: 0,
     };
-    gpu.launch("codeclm_norm", [NORM_BLOCKS, rows.rows as u32, 1], NORM_THREADS, params)
+    gpu.launch("codeclm_norm", [rows.rows as u32, 1, 1], NORM_THREADS, params)
 }
 
 #[repr(C)]
@@ -199,9 +176,9 @@ struct AttendParams {
     scale: f32,
 }
 
-/// Each row's attention over its prefix and its own positions, into bf16 `[rows, 32 * 128]`.
+/// Each row's attention over its prefix and its own positions, into fp16 `[rows, 32 * 128]`.
 pub fn attend(gpu: &mut Gpu, queries: &Tensor, index: RowIndex, cache: Cache, output: &Tensor) -> Result<()> {
-    assert_eq!((output.dtype, output.cols), (DType::BF16, QUERY_HEADS * HEAD_DIM), "attention output");
+    assert_eq!((output.dtype, output.cols), (DType::F16, QUERY_HEADS * HEAD_DIM), "attention output");
     let params = AttendParams { queries: queries.ptr, index, cache, output: output.ptr, scale: (HEAD_DIM as f32).sqrt().recip() };
     gpu.launch("codeclm_attend", [KEY_HEADS as u32, index.rows as u32, 1], 128, params)
 }
@@ -217,9 +194,9 @@ struct GateParams {
 }
 
 /// `silu(gate) * up` over fp32 rows of `[gate, up]` halves, with what adapters add to them,
-/// into a bf16 operand.
+/// into an fp16 operand.
 pub fn gate(gpu: &mut Gpu, input: &Tensor, output: &Tensor, added: Added) -> Result<()> {
-    assert_eq!((input.cols, output.dtype), (2 * output.cols, DType::BF16), "gate operands");
+    assert_eq!((input.cols, output.dtype), (2 * output.cols, DType::F16), "gate operands");
     let params = GateParams { input: input.ptr, output: output.ptr, added, rows: output.rows as i32, width: output.cols as i32 };
     gpu.launch("codeclm_gate", blocks(output.elements()), 256, params)
 }

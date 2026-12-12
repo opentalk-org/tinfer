@@ -2,6 +2,7 @@
 // slot's state lives on the device, a step samples each slot's next row from the hidden state
 // the step before left, fits it to the delay pattern, records it and feeds it back.
 #include "common.cuh"
+#include "top_k.cuh"
 
 constexpr int kCodebooks = 8;
 constexpr int kCodebookSize = 1026;
@@ -113,19 +114,24 @@ extern "C" __global__ void codeclm_sample(SampleParams p) {
   if (slot.open != 0 && threadIdx.x == 0) values[kEndCode] = -INFINITY;
   __syncthreads();
   const bool greedy = slot.temperature <= 1e-5f;
+  constexpr int kItems = (kCodebookSize + kSampleThreads - 1) / kSampleThreads;
+  int indices[kItems];
+  const bool rank = !greedy && slot.top_k < kCodebookSize;
+  if (rank) rank_codes<kSampleThreads>(values, indices);
   float score = -INFINITY;
   int code = 0;
-  for (int i = threadIdx.x; i < kCodebookSize; i += blockDim.x) {
+#pragma unroll
+  for (int j = 0; j < kItems; ++j) {
+    const int position = threadIdx.x + j * kSampleThreads;
+    if (position >= (rank ? slot.top_k : kCodebookSize)) break;
+    const int i = rank ? indices[j] : position;
     const float value = values[i];
     float candidate = value;
     if (!greedy) {
-      int above = 0;
-      for (int j = 0; j < kCodebookSize; ++j) above += values[j] > value || (values[j] == value && j < i);
-      if (above >= slot.top_k) continue;
       const float u = uniform(slot.seed, slot.count, codebook * kCodebookSize + i);
       candidate = value / slot.temperature - logf(-logf(u));
     }
-    if (candidate > score) {
+    if (candidate > score || (candidate == score && i < code)) {
       score = candidate;
       code = i;
     }

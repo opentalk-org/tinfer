@@ -6,8 +6,8 @@ use crate::Result;
 /// `k * dilation - padding`, which the input's zero halo makes a pointer offset, and strides by
 /// setting the operand's leading dimension to `stride` rows.
 pub struct Conv {
-    pub(super) weight: Tensor,
-    pub(super) bias: Option<Tensor>,
+    pub(crate) weight: Tensor,
+    pub(crate) bias: Option<Tensor>,
     pub dilation: usize,
     pub stride: usize,
     pub padding: usize,
@@ -71,10 +71,10 @@ impl Conv {
 /// does not tile: tap `k` adds input row `t` into output row `t * stride + k - padding`, which
 /// a product does by striding its output's leading dimension.
 pub struct TapTransposedConv {
-    weight: Tensor,
-    bias: Tensor,
-    stride: usize,
-    padding: usize,
+    pub(crate) weight: Tensor,
+    pub(crate) bias: Tensor,
+    pub(crate) stride: usize,
+    pub(crate) padding: usize,
 }
 
 impl TapTransposedConv {

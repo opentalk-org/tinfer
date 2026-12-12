@@ -17,8 +17,7 @@
 //          every part again;
 //   `up`   multiplies that by B. Every row is at one position, so no two blocks write to
 //          one place.
-#include "mma.cuh"
-#include <cuda_bf16.h>
+#include "weights.cuh"
 
 constexpr int kChunk = 64;
 constexpr int kTile = 16;
@@ -46,7 +45,7 @@ struct Adapting {
 };
 
 struct AdaptParams {
-  unsigned long long x;      // bf16 [rows, inputs]
+  unsigned long long x;      // fp16 [rows, inputs]
   unsigned long long added;  // f32 [rows, outputs]: written for the rows that have an adapter
   unsigned long long parts;  // f32 [shares, positions, rank]
   unsigned long long low;    // fp16 [positions, rank]: the parts summed
@@ -78,13 +77,9 @@ __device__ __forceinline__ uint4 load_weights(const signed char* w, int stride, 
 }
 
 __device__ __forceinline__ void stage_weights(const uint4& raw, __half (*weights)[kOutputs + 8]) {
-  const signed char* bytes = reinterpret_cast<const signed char*>(&raw);
-  __align__(16) __half values[16];
-#pragma unroll
-  for (int index = 0; index < 16; ++index) values[index] = __int2half_rn(bytes[index]);
   __half* staged = &weights[threadIdx.x / 4][(threadIdx.x % 4) * 16];
-  *reinterpret_cast<uint4*>(staged) = *reinterpret_cast<const uint4*>(values);
-  *reinterpret_cast<uint4*>(staged + 8) = *reinterpret_cast<const uint4*>(values + 8);
+  *reinterpret_cast<uint4*>(staged) = expand_weights(raw.x, raw.y);
+  *reinterpret_cast<uint4*>(staged + 8) = expand_weights(raw.z, raw.w);
 }
 
 // sums += rows · weights over one staged chunk: a warp holds 8 of the 64 outputs for all 16 rows.
@@ -95,10 +90,8 @@ __device__ __forceinline__ void multiply(float (&sums)[4], const __half (*rows)[
   for (int k = 0; k < kChunk; k += 16) {
     unsigned a[4];
     load_matrices(a, &rows[lane % 16][k + (lane / 16) * 8]);
-    // Only the first two pieces are this warp's outputs; the others are its neighbour's, or
-    // the row's padding.
-    unsigned b[4];
-    load_matrices_transposed(b, &weights[k + lane % 8 + ((lane / 8) % 2) * 8][warp * 8 + (lane / 16) * 8]);
+    unsigned b[2];
+    load_weight_pair(b, &weights[k + lane % 16][warp * 8]);
     multiply_f32(sums, a, b[0], b[1]);
   }
 }
@@ -113,7 +106,7 @@ extern "C" __global__ void __launch_bounds__(kThreads) codeclm_adapt_down(AdaptP
   const int warp = threadIdx.x / 32;
   const int row = threadIdx.x / 16;
   const int at = (threadIdx.x % 16) * 4;
-  const __nv_bfloat16* x = reinterpret_cast<const __nv_bfloat16*>(p.x);
+  const __half* x = reinterpret_cast<const __half*>(p.x);
 
   for (int n0 = blockIdx.z * kTile; n0 < p.positions && reinterpret_cast<const int*>(p.adapting.slots)[n0] >= 0; n0 += gridDim.z * kTile) {
     const int* order = reinterpret_cast<const int*>(p.adapting.order) + n0;
@@ -139,9 +132,7 @@ extern "C" __global__ void __launch_bounds__(kThreads) codeclm_adapt_down(AdaptP
 #pragma unroll
         for (int chunk = 0; chunk < kShare; ++chunk) {
           stage_weights(raw_weights[chunk], weights);
-          const __nv_bfloat16* wide = reinterpret_cast<const __nv_bfloat16*>(&raw_rows[chunk]);
-#pragma unroll
-          for (int index = 0; index < 4; ++index) rows[row][at + index] = __float2half(__bfloat162float(wide[index]));
+          *reinterpret_cast<unsigned long long*>(&rows[row][at]) = raw_rows[chunk];
           __syncthreads();
           multiply(sums, rows, weights);
           __syncthreads();

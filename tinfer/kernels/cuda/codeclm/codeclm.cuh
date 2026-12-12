@@ -11,6 +11,12 @@ constexpr int kKeyHeads = 8;
 constexpr int kGroup = kQueryHeads / kKeyHeads;
 constexpr int kPage = 64;
 
+// Each product consumes its input rounded to bf16 and then converted to fp16.
+// Perform both roundings once per element, before all the output tiles read it.
+__device__ __forceinline__ __half product_input(float value) {
+  return __float2half(__bfloat162float(__float2bfloat16(value)));
+}
+
 // Per-row int32 arrays: the table and length of the prefix a row reads, its own table, its
 // position in it, and the position its rotary embedding takes.
 struct RowIndex {

@@ -44,137 +44,80 @@ extern "C" __global__ void codeclm_embed(EmbedParams p) {
 // without `output`, that is all. What an adapter adds to the product goes into its first
 // part before that.
 //
-// A step of a few rows runs this 75 times, and one block a row kept one multiprocessor a
-// row busy while the rest stood idle, for as long as a small product takes. So a row is
-// eight blocks, or four when the rows are many. The squares are summed as one block of 256
-// threads would: thread `t` over its columns `t + 256 i` in order, a warp over its threads,
-// then the warps in order. A block stands for one or two of those warps, warp `w` being the
-// columns `c` with `c % 256 / 32 == w`, and the blocks of a row meet to add their sums, so
-// they must all be resident.
-//
-// A thread reads everything it adds before it stores anything, so no load waits for a store.
+// A block reads the whole hidden row in aligned groups of four, so the
+// reduction needs no inter-block synchronization or global scratch space.
+constexpr int kNormThreads = 640;
 constexpr int kNormShares = 8;
-constexpr int kNormWarps = 8;
-// Warps a block takes at most.
-constexpr int kNormTurns = 2;
-constexpr int kNormLanes = 32;
-constexpr int kNormThreads = 128;
-constexpr int kNormGroups = kNormThreads / kNormLanes;
-constexpr int kNormStride = kNormWarps * kNormLanes;
-// Columns of a lane: rows of up to 4096 values. The threads of a lane take them in turn.
-constexpr int kNormColumns = 16;
-constexpr int kNormTakes = kNormColumns / kNormGroups;
-
-// Where the blocks of a row meet. All zero between launches.
-struct Meeting {
-  int arrived;
-  int left;
-  float squares[kNormWarps];
-  int unused[6];
-};
 
 struct NormParams {
   unsigned long long input;
   unsigned long long scale;
   unsigned long long output;
   unsigned long long parts;  // f32 [kNormShares, rows, width] or 0
-  unsigned long long meet;   // Meeting [rows], or 0 without `output`
   Added added;
   int rows;
   int width;
-  int output_bf16;
+  int output_f16;
 };
 
-// Counts this block in at its row's meeting once its sums of squares are left there, waits
-// for the others, and gives the sum of all in the order of the warps. The last to leave
-// clears the meeting.
-__device__ __forceinline__ float met(Meeting* meeting) {
-  __threadfence();
-  atomicAdd(&meeting->arrived, 1);
-  while (*reinterpret_cast<volatile int*>(&meeting->arrived) < (int)gridDim.x) {
-  }
-  __threadfence();
-  float sum = 0.0f;
-  for (int warp = 0; warp < kNormWarps; ++warp) sum += meeting->squares[warp];
-  if (atomicAdd(&meeting->left, 1) == (int)gridDim.x - 1) {
-    meeting->arrived = 0;
-    meeting->left = 0;
-  }
-  return sum;
+__device__ __forceinline__ void add_values(float4& a, float4 b) {
+  a.x += b.x;
+  a.y += b.y;
+  a.z += b.z;
+  a.w += b.w;
 }
 
-// Grid (8 or 4, rows): with 4, a block takes two of the warps, one after the other.
 extern "C" __global__ void __launch_bounds__(kNormThreads) codeclm_norm(NormParams p) {
-  __shared__ float staged[kNormColumns][kNormLanes];
-  __shared__ float shared_factor;
-  const int row = blockIdx.y;
-  const int lane = threadIdx.x % kNormLanes;
-  const int group = threadIdx.x / kNormLanes;
-  const int turns = kNormWarps / gridDim.x;
-  float* input = reinterpret_cast<float*>(p.input) + (long long)row * p.width;
-  const float* parts = reinterpret_cast<const float*>(p.parts);
-  const float* added = parts == nullptr ? nullptr : added_to(p.added, row, p.width);
-  Meeting* meeting = reinterpret_cast<Meeting*>(p.meet) + row;
-  float values[kNormTurns][kNormTakes];
+  constexpr int width = 4 * kNormThreads;
+  const int row = blockIdx.x;
+  const int tid = threadIdx.x;
+  const int at = row * kNormThreads + tid;
+  auto* input = reinterpret_cast<float4*>(p.input);
+  const auto* parts = reinterpret_cast<const float4*>(p.parts);
+  const auto* scale = reinterpret_cast<const float4*>(p.scale);
+  float4 value = input[at];
+  if (parts) {
+    const auto* delta = reinterpret_cast<const float4*>(added_to(p.added, row, width));
+    float4 owed[kNormShares];
 #pragma unroll
-  for (int turn = 0; turn < kNormTurns; ++turn) {
-    if (turn >= turns) break;
-    const int warp = blockIdx.x + turn * gridDim.x;
-    const int first = warp * kNormLanes + lane;
+    for (int j = 0; j < kNormShares; ++j) owed[j] = parts[j * p.rows * kNormThreads + at];
+    if (delta) add_values(owed[0], delta[tid]);
 #pragma unroll
-    for (int take = 0; take < kNormTakes; ++take) {
-      const int col = first + (group + take * kNormGroups) * kNormStride;
-      values[turn][take] = col < p.width ? input[col] : 0.0f;
-    }
-    if (parts != nullptr) {
-#pragma unroll
-      for (int take = 0; take < kNormTakes; ++take) {
-        const int col = first + (group + take * kNormGroups) * kNormStride;
-        if (col >= p.width) continue;
-        float owed[kNormShares];
-#pragma unroll
-        for (int share = 0; share < kNormShares; ++share) owed[share] = parts[((long long)share * p.rows + row) * p.width + col];
-        if (added != nullptr) owed[0] += added[col];
-#pragma unroll
-        for (int share = 0; share < kNormShares; ++share) values[turn][take] += owed[share];
-      }
-#pragma unroll
-      for (int take = 0; take < kNormTakes; ++take) {
-        const int col = first + (group + take * kNormGroups) * kNormStride;
-        if (col < p.width) input[col] = values[turn][take];
-      }
-    }
-    if (p.output == 0) continue;
-#pragma unroll
-    for (int take = 0; take < kNormTakes; ++take) staged[group + take * kNormGroups][lane] = values[turn][take];
-    __syncthreads();
-    if (group == 0) {
-      float squares = 0.0f;
-#pragma unroll
-      for (int index = 0; index < kNormColumns; ++index) squares += staged[index][lane] * staged[index][lane];
-      for (int offset = 16; offset > 0; offset /= 2) squares += __shfl_xor_sync(0xffffffffu, squares, offset);
-      if (lane == 0) meeting->squares[warp] = squares;
-    }
-    __syncthreads();
+    for (int j = 0; j < kNormShares; ++j) add_values(value, owed[j]);
+    input[at] = value;
   }
-  if (p.output == 0) return;
-  if (threadIdx.x == 0) shared_factor = rsqrtf(met(meeting) / p.width + 1e-6f);
+  if (!p.output) return;
+  const float4 scales = scale[tid];
+  // The RMS sum's rounding depends on the column sequence for each of the
+  // 256 lanes, the warp tree, and the order of the eight warp sums.
+  __shared__ __align__(16) float staged[width];
+  __shared__ float squares[8];
+  reinterpret_cast<float4*>(staged)[tid] = value;
   __syncthreads();
-  const float factor = shared_factor;
-  const float* scale = reinterpret_cast<const float*>(p.scale);
+  if (tid < 256) {
+    float sum = 0;
 #pragma unroll
-  for (int turn = 0; turn < kNormTurns; ++turn) {
-    if (turn >= turns) break;
-    const int first = (blockIdx.x + turn * gridDim.x) * kNormLanes + lane;
+    for (int col = tid; col < width; col += 256) sum += staged[col] * staged[col];
+    for (int shift = 16; shift > 0; shift /= 2) sum += __shfl_xor_sync(0xffffffffu, sum, shift);
+    if (tid % 32 == 0) squares[tid / 32] = sum;
+  }
+  __syncthreads();
+  // Broadcast the eight sums instead of synchronizing the block again.
+  float sum = 0;
 #pragma unroll
-    for (int take = 0; take < kNormTakes; ++take) {
-      const int col = first + (group + take * kNormGroups) * kNormStride;
-      if (col >= p.width) continue;
-      const float value = values[turn][take] * factor * scale[col];
-      const long long at = (long long)row * p.width + col;
-      if (p.output_bf16) reinterpret_cast<__nv_bfloat16*>(p.output)[at] = __float2bfloat16(value);
-      else reinterpret_cast<float*>(p.output)[at] = value;
-    }
+  for (int i = 0; i < 8; ++i) sum += squares[i];
+  const float factor = rsqrtf(sum / p.width + 1e-6f);
+  value.x *= factor;
+  value.y *= factor;
+  value.z *= factor;
+  value.w *= factor;
+  const float4 out = make_float4(value.x * scales.x, value.y * scales.y, value.z * scales.z, value.w * scales.w);
+  if (p.output_f16) {
+    auto* pairs = reinterpret_cast<__half2*>(p.output) + at * 2;
+    pairs[0] = __halves2half2(product_input(out.x), product_input(out.y));
+    pairs[1] = __halves2half2(product_input(out.z), product_input(out.w));
+  } else {
+    reinterpret_cast<float4*>(p.output)[at] = out;
   }
 }
 
@@ -254,5 +197,5 @@ extern "C" __global__ void codeclm_gate(GateParams p) {
     gate += added[col];
     up += added[p.width + col];
   }
-  reinterpret_cast<__nv_bfloat16*>(p.output)[index] = __float2bfloat16(gate / (1.0f + __expf(-gate)) * up);
+  reinterpret_cast<__half*>(p.output)[index] = product_input(gate / (1.0f + __expf(-gate)) * up);
 }

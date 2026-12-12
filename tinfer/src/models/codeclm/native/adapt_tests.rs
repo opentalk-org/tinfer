@@ -1,6 +1,8 @@
 //! The adapter kernels against the same sums made on the host; they need a CUDA GPU but no
 //! model.
 
+use half::f16;
+
 use super::adapt::{Adapted, Adapting, Entry, adapted, group, positions};
 use crate::gpu::{Context, DType, Gpu, Tensor};
 
@@ -57,7 +59,7 @@ fn rows_get_what_their_own_adapter_adds_and_rows_without_one_stay_as_they_are() 
         b: (0..rank * OUTPUTS).map(|_| random.next(127) as i8).collect(),
         b_scale: (0..OUTPUTS).map(|_| (random.next(40) + 60) as f32 * 1e-4).collect(),
     });
-    // Sixteenths up to four are bf16 values, so the host and the device read the same input.
+    // Sixteenths up to four are exact in both bf16 and fp16, so the host and the device read the same input.
     let input = (0..ROWS * INPUTS).map(|_| random.next(64) as f32 / 16.0).collect::<Vec<_>>();
     let before = (0..ROWS * OUTPUTS).map(|_| random.next(1000) as f32 / 8.0).collect::<Vec<_>>();
     // Adapters out of order, one over more than a tile of rows, and rows without any.
@@ -83,7 +85,7 @@ fn rows_get_what_their_own_adapter_adds_and_rows_without_one_stay_as_they_are() 
         rank: LARGEST as i32,
         matrices: 1,
     };
-    let x = held(&mut gpu, DType::BF16, INPUTS, &input.iter().map(|value| (value.to_bits() >> 16) as u16).collect::<Vec<_>>());
+    let x = held(&mut gpu, DType::F16, INPUTS, &input.iter().map(|value| f16::from_f32(*value)).collect::<Vec<_>>());
     let scratch = Adapted::new(&mut gpu, adapting, positions(ROWS), ROWS, INPUTS, OUTPUTS);
 
     let mut runs = Vec::new();

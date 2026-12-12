@@ -3,7 +3,7 @@
 
 use super::align::Pointer;
 use super::carry::Carry;
-use super::native::{CODEBOOKS, FILL_BUCKETS, FillRow, PAGE, Slot, TABLE_PAGES, W8_TILE};
+use super::native::{CODEBOOKS, FILL_BUCKETS, FillRow, PAGE, Slot, TABLE_PAGES};
 use super::room::expected_rows;
 use super::serve::Serve;
 use super::shared::{Chunk, Command, Request, Stage};
@@ -19,7 +19,7 @@ pub(super) const FILL_ROWS: usize = FILL_BUCKETS[FILL_BUCKETS.len() - 1];
 pub(super) const AHEAD: usize = 4;
 /// The text and audio tokens around a prompt's text.
 pub(super) const FRAME: usize = 2;
-/// Turns text rows wait for a tile of their own before they take one as they are.
+/// Limit the wait for more prompts to share a step.
 const HELD_TURNS: usize = 2;
 
 impl Serve {
@@ -175,15 +175,13 @@ impl Serve {
         Ok(())
     }
 
-    /// Text rows this turn's first step may take beside `slots` rows of codes. Rows past a
-    /// whole tile of the weight products cost a step nearly as much as a full tile of them,
-    /// so text that does not fit the tile the codes leave open waits, a few turns at most,
-    /// until it fills most of a tile of its own.
+    /// Keep a small overflow of prompt rows for a later turn so it can share
+    /// a larger batch. Bound the wait when no more requests arrive.
     fn fill_limit(&mut self, slots: usize) -> usize {
         let wanted = |take: &Take| take.tracks.iter().map(|track| track.prompt() - track.filled).sum::<usize>();
         let wanted = self.takes.iter().filter(|take| take.ready.is_none() && !take.cancelled).map(wanted).sum::<usize>();
-        let open = slots.next_multiple_of(W8_TILE) - slots;
-        if wanted <= open || wanted - open >= W8_TILE / 2 || self.held == HELD_TURNS {
+        let open = slots.next_multiple_of(FILL_ROWS) - slots;
+        if wanted <= open || wanted - open >= FILL_ROWS / 2 || self.held == HELD_TURNS {
             self.held = 0;
             return FILL_ROWS;
         }
