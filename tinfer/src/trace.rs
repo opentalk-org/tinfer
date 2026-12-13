@@ -7,7 +7,7 @@ use crossbeam_channel::{SendError, Sender};
 use tracing::Span;
 
 use crate::Error;
-use crate::engine::Delivery;
+use crate::engine::{Capture, Delivery};
 use crate::log::leave;
 use crate::metrics::METRICS;
 
@@ -42,6 +42,10 @@ pub(crate) struct Outlet {
     chunks: usize,
     audio: Duration,
     ended: Option<(Instant, String)>,
+    /// Keeps what passes for the cache, until the stream ends short of its audio.
+    pub capture: Option<Capture>,
+    /// The stream's audio came from the cache, not from a model.
+    pub cached: bool,
 }
 
 impl Outlet {
@@ -62,6 +66,8 @@ impl Outlet {
             chunks: 0,
             audio: Duration::ZERO,
             ended: None,
+            capture: None,
+            cached: false,
         }
     }
 
@@ -73,6 +79,9 @@ impl Outlet {
 
     pub fn send(&mut self, delivery: Delivery) -> Result<(), SendError<Delivery>> {
         let now = Instant::now();
+        if self.capture.as_mut().is_some_and(|capture| !capture.note(&delivery)) {
+            self.capture = None;
+        }
         match &delivery {
             Delivery::Chunk(chunk) => {
                 let length = Duration::from_secs_f64(chunk.audio.len() as f64 / f64::from(self.sample_rate));
@@ -109,7 +118,12 @@ impl Drop for Outlet {
         METRICS.audio_ms.inc_by(self.audio.as_millis() as u64);
         METRICS.stalled.observe(self.stalled.as_secs_f64());
         if let Some(first) = self.first_audio {
-            METRICS.first_audio.observe(first.duration_since(heard).as_secs_f64());
+            let waited = first.duration_since(heard).as_secs_f64();
+            let source = if self.cached { "cached" } else { "generated" };
+            METRICS.first_audio.with_label_values(&[source]).observe(waited);
+            if !self.cached {
+                METRICS.first_audio_peak.note(waited);
+            }
         }
         if failed {
             tracing::error!(error.message = outcome, tts.audio_s = rounded(self.audio.as_secs_f64(), 2), "Stream failed");

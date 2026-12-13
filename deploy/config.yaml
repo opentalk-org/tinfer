@@ -39,6 +39,11 @@ metrics:
   enabled: true
   address: 0.0.0.0:9184
 
+# Audio of whole requests asked for more than once, kept in host memory.
+cache:
+  enabled: true
+  max_bytes: 6442450944
+
 models:
   - id: codeclm
     model: codeclm

@@ -30,6 +30,11 @@ fn look(engine: &Engine) -> Result<()> {
                     continue;
                 }
             };
+            // A name that came or went is a voice or a variant; what was rendered with one
+            // of that name before is not what it renders now.
+            for name in found.added.iter().chain(&found.removed) {
+                engine.uncache(&id, name)?;
+            }
             if !found.added.is_empty() || !found.removed.is_empty() {
                 tracing::info!(tts.model = id, tts.added = found.added.join(","), tts.removed = found.removed.join(","), "Voices changed");
             }

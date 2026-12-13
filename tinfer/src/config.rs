@@ -153,6 +153,16 @@ pub struct MetricsSettings {
     pub address: SocketAddr,
 }
 
+/// The audio of whole requests, kept in memory for when they are asked for again. This is
+/// not a model's own cache, which its settings size.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CacheSettings {
+    pub enabled: bool,
+    /// The memory the kept audio may take; the least recently used goes first beyond it.
+    pub max_bytes: usize,
+}
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
@@ -162,6 +172,7 @@ pub struct Config {
     pub web: WebSettings,
     pub admin: AdminSettings,
     pub metrics: MetricsSettings,
+    pub cache: CacheSettings,
     pub models: Vec<ModelConfig>,
 }
 
@@ -181,6 +192,7 @@ impl Config {
             || invalid_model
             || invalid_web
             || invalid_grpc
+            || (self.cache.enabled && self.cache.max_bytes == 0)
             || !(self.grpc.enabled || self.web.enabled)
         {
             return Err(Error::Validation("invalid server configuration".into()));

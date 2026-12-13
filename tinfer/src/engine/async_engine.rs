@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use super::engine::StreamEvent;
 use crate::markup::Input;
-use crate::{AudioChunk, Engine, Error, InstanceInfo, InstanceState, ModelConfig, ModelInfo, Recording, Result, Stream, StreamParams};
+use crate::{AudioChunk, CacheFilter, CacheStatus, Engine, Error, InstanceInfo, InstanceState, ModelConfig, ModelInfo, Recording, Result, Stream, StreamParams};
 
 #[derive(Clone)]
 pub struct AsyncEngine {
@@ -67,12 +67,20 @@ impl AsyncEngine {
     /// Makes a voice from a recording on every serving instance of the model.
     pub async fn add_voice(&self, model: &str, voice: &str, recording: Recording) -> Result<()> {
         let (model, voice) = (model.to_owned(), voice.to_owned());
-        self.call(move |engine| engine.serving(&model)?.iter().try_for_each(|instance| instance.add_voice(&voice, &recording))).await
+        self.call(move |engine| {
+            engine.serving(&model)?.iter().try_for_each(|instance| instance.add_voice(&voice, &recording))?;
+            engine.uncache(&model, &voice)
+        })
+        .await
     }
 
     pub async fn remove_voice(&self, model: &str, voice: &str) -> Result<()> {
         let (model, voice) = (model.to_owned(), voice.to_owned());
-        self.call(move |engine| engine.serving(&model)?.iter().try_for_each(|instance| instance.remove_voice(&voice))).await
+        self.call(move |engine| {
+            engine.serving(&model)?.iter().try_for_each(|instance| instance.remove_voice(&voice))?;
+            engine.uncache(&model, &voice)
+        })
+        .await
     }
 
     pub async fn variants(&self, model: &str) -> Result<Vec<String>> {
@@ -84,12 +92,32 @@ impl AsyncEngine {
     /// Takes a variant of the model from its file as it was uploaded.
     pub async fn add_variant(&self, model: &str, variant: &str, weights: Vec<u8>) -> Result<()> {
         let (model, variant) = (model.to_owned(), variant.to_owned());
-        self.call(move |engine| engine.serving(&model)?.iter().try_for_each(|instance| instance.add_variant(&variant, &weights))).await
+        self.call(move |engine| {
+            engine.serving(&model)?.iter().try_for_each(|instance| instance.add_variant(&variant, &weights))?;
+            engine.uncache(&model, &variant)
+        })
+        .await
     }
 
     pub async fn remove_variant(&self, model: &str, variant: &str) -> Result<()> {
         let (model, variant) = (model.to_owned(), variant.to_owned());
-        self.call(move |engine| engine.serving(&model)?.iter().try_for_each(|instance| instance.remove_variant(&variant))).await
+        self.call(move |engine| {
+            engine.serving(&model)?.iter().try_for_each(|instance| instance.remove_variant(&variant))?;
+            engine.uncache(&model, &variant)
+        })
+        .await
+    }
+
+    pub async fn cache(&self) -> Result<CacheStatus> {
+        self.call(|engine| engine.cache()).await
+    }
+
+    pub async fn remove_cached(&self, id: u64) -> Result<()> {
+        self.call(move |engine| engine.remove_cached(id)).await
+    }
+
+    pub async fn purge_cache(&self, filter: CacheFilter) -> Result<usize> {
+        self.call(move |engine| engine.purge_cache(filter)).await
     }
 
     pub fn stream_params(&self) -> StreamParams {

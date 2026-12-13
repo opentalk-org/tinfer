@@ -2,6 +2,7 @@ use std::collections::VecDeque;
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
+use super::cache::Origin;
 use super::engine::Delivery;
 use super::input::{Opened, Timed};
 use super::registry::EntryId;
@@ -67,7 +68,8 @@ pub(crate) struct Request {
     pub sent_end: bool,
     /// The model answered `NeedsInput` and is stepped again only with more input or its end.
     pub waiting: bool,
-    /// Cancelled or failed: the stream renders nothing more and waits to be closed.
+    /// Cancelled, failed or answered from the cache: the stream renders nothing more and
+    /// waits to be closed.
     pub cancelled: bool,
     pub deadline: Option<Instant>,
     pub batch_at: Option<Instant>,
@@ -83,6 +85,8 @@ pub(crate) struct Request {
     pub collected_time: Duration,
     pub chunker: Chunker,
     pub output: Outlet,
+    /// What a request that arrives whole is cached by; gone once the stream has any input.
+    pub origin: Option<Origin>,
 }
 
 impl Request {
@@ -137,6 +141,7 @@ impl Request {
             start_time: None,
             collected_time: Duration::ZERO,
             output,
+            origin: None,
         })
     }
 

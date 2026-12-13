@@ -122,7 +122,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let [path, voice, seed, plans] = args.as_slice() else {
         return Err("usage: codeclm_bench CONFIG VOICE SEED PLANS_JSON".into());
     };
-    let config: Config = serde_yaml::from_str(&fs::read_to_string(path)?)?;
+    let mut config: Config = serde_yaml::from_str(&fs::read_to_string(path)?)?;
+    // The script repeats its lines, and audio taken from the cache would be counted as generated.
+    config.cache.enabled = false;
     let plans: Vec<Plan> = serde_json::from_str(plans)?;
     let seed = seed.parse()?;
     let setup = Instant::now();

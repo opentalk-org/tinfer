@@ -2,6 +2,7 @@ use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, unbounded};
 
+use super::cache::{self, Cache, Origin};
 use super::caller::Workers;
 use super::engine::{Delivery, Message};
 use super::lifecycle::{Instance, InstanceInfo, InstanceState};
@@ -25,6 +26,8 @@ struct State {
     tx: Sender<Message>,
     /// How long a stream ready to start waits for others to batch with.
     batch_wait: Duration,
+    /// None when the configuration turns it off.
+    cache: Option<Cache>,
 }
 
 impl State {
@@ -34,8 +37,8 @@ impl State {
     }
 }
 
-pub(super) fn coordinate(instances: Vec<Instance>, rx: Receiver<Message>, tx: Sender<Message>, batch_wait: Duration) {
-    let mut state = State { registry: Registry::default(), requests: Vec::new(), drains: Vec::new(), next_id: 1, tx, batch_wait };
+pub(super) fn coordinate(instances: Vec<Instance>, rx: Receiver<Message>, tx: Sender<Message>, batch_wait: Duration, cache: Option<Cache>) {
+    let mut state = State { registry: Registry::default(), requests: Vec::new(), drains: Vec::new(), next_id: 1, tx, batch_wait, cache };
     for instance in instances {
         state.add(instance);
     }
@@ -54,7 +57,10 @@ pub(super) fn coordinate(instances: Vec<Instance>, rx: Receiver<Message>, tx: Se
             break;
         }
         dispatch(&mut state.registry, &mut state.requests);
-        lifecycle::settle(&mut state.registry, &mut state.requests, &mut state.drains);
+        let removed = lifecycle::settle(&mut state.registry, &mut state.requests, &mut state.drains);
+        if let Some(cache) = state.cache.as_mut().filter(|_| !removed.is_empty()) {
+            cache.forget(&removed);
+        }
     }
     // Step loops blocked on sending a completion fail once the receiver is gone, so joining cannot deadlock.
     drop(rx);
@@ -62,7 +68,7 @@ pub(super) fn coordinate(instances: Vec<Instance>, rx: Receiver<Message>, tx: Se
 }
 
 fn process(message: Message, state: &mut State) -> bool {
-    let State { registry, requests, drains, next_id, batch_wait, .. } = state;
+    let State { registry, requests, drains, next_id, batch_wait, cache, .. } = state;
     match message {
         Message::Add(instance, reply) => {
             let id = instance.config.id.clone();
@@ -112,7 +118,9 @@ fn process(message: Message, state: &mut State) -> bool {
         Message::Create(model, voice, params, text, reply) => {
             let id = *next_id;
             *next_id += 1;
-            let result = create(registry, requests, id, &model, &voice, params).and_then(|(mut request, rx)| {
+            // Text given with the stream is taken as text that may still grow.
+            let cached = cache.is_some() && text.is_none();
+            let result = create(registry, requests, id, &model, &voice, params, cached).and_then(|(mut request, rx)| {
                 if let Some(text) = text {
                     request.push(vec![Input::Text(text)])?;
                     request.forced = true;
@@ -123,11 +131,17 @@ fn process(message: Message, state: &mut State) -> bool {
             let _ = reply.send(result);
         }
         Message::Push(id, inputs, reply) => {
-            let result = find_request(requests, id).and_then(|request| request.push(inputs));
+            let result = find_request(requests, id).and_then(|request| {
+                request.origin = None;
+                request.push(inputs)
+            });
             let _ = reply.send(result);
         }
         Message::Flush(id, sequence, reply) => {
-            let result = find_request(requests, id).map(|request| request.insert(Barrier::Flush(sequence)));
+            let result = find_request(requests, id).map(|request| {
+                request.origin = None;
+                request.insert(Barrier::Flush(sequence));
+            });
             let _ = reply.send(result);
         }
         Message::Wake(id, reply) => {
@@ -142,7 +156,7 @@ fn process(message: Message, state: &mut State) -> bool {
             let _ = reply.send(result);
         }
         Message::Last(id, inputs, reply) => {
-            let result = find_request(requests, id).and_then(|request| request.push(inputs).map(|()| request.finish()));
+            let result = find_request(requests, id).and_then(|request| cache::last(cache, request, inputs));
             let _ = reply.send(result);
         }
         Message::Cancel(id, reply) => {
@@ -162,7 +176,10 @@ fn process(message: Message, state: &mut State) -> bool {
             let _ = reply.send(result);
         }
         Message::Close(id, reply) => {
-            let result = find_request(requests, id).map(|request| close_session(request, registry.entry(request.entry).model.as_ref()));
+            let result = find_request(requests, id).map(|request| {
+                close_session(request, registry.entry(request.entry).model.as_ref());
+                cache::keep(cache, request);
+            });
             if result.is_ok() {
                 requests.retain(|request| request.id != id);
             }
@@ -170,6 +187,7 @@ fn process(message: Message, state: &mut State) -> bool {
         }
         Message::Complete(call, result) => super::completion::complete(registry, requests, call, result),
         Message::Tokens(results) => super::scheduler::accept_tokens(registry, requests, results, *batch_wait),
+        Message::Cache(query) => cache::answer(cache, query),
         Message::Stop(reply) => {
             for mut request in requests.drain(..) {
                 let model = registry.entry(request.entry).model.clone();
@@ -191,6 +209,7 @@ fn create(
     model: &str,
     voice: &str,
     params: StreamParams,
+    cached: bool,
 ) -> Result<(Request, crossbeam_channel::Receiver<Delivery>)> {
     let streams = |entry| requests.iter().filter(|request| request.entry == entry).count();
     let (base, variant) = variant_of(model);
@@ -220,6 +239,7 @@ fn create(
     }
     let scope = Scope { voice: voice.to_owned(), language, controls: Controls::NEUTRAL, gain: 1.0 };
     entry.model.open(id, &SessionSpec { alignment: params.alignment_type, variant, settings: &settings })?;
+    let origin = cached.then(|| Origin { model: base.to_owned(), variant: variant.map(str::to_owned), settings: settings.clone() });
     // A stalled consumer must not block control messages for every stream.
     let (tx, rx) = unbounded();
     let trace = &params.trace;
@@ -230,7 +250,7 @@ fn create(
     crate::log::enter(id, span.clone());
     let outlet = Outlet::new(tx, id, span, entry.model.sample_rate(), streams(entry.id) + 1);
     match Request::new(id, entry.id, entry.model.text_input(), resolution, scope, entry.model.sample_rate(), params, outlet) {
-        Ok(request) => Ok((request, rx)),
+        Ok(request) => Ok((Request { origin, ..request }, rx)),
         Err(error) => {
             let _ = entry.model.close(id);
             Err(error)

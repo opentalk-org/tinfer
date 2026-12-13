@@ -65,9 +65,11 @@ pub(crate) fn begin(
 }
 
 /// Removes drained instances. At the deadline the remaining streams fail; a step still in
-/// flight closes its session on completion through the call's own model handle.
-pub(crate) fn settle(registry: &mut Registry, requests: &mut Vec<Request>, drains: &mut Vec<Drain>) {
+/// flight closes its session on completion through the call's own model handle. Returns the
+/// instances removed.
+pub(crate) fn settle(registry: &mut Registry, requests: &mut Vec<Request>, drains: &mut Vec<Drain>) -> Vec<EntryId> {
     let now = Instant::now();
+    let mut removed = Vec::new();
     drains.retain(|drain| {
         let working = requests.iter().any(|request| drain.entries.contains(&request.entry) && (!request.cancelled || request.in_flight));
         if working && now < drain.deadline {
@@ -84,9 +86,11 @@ pub(crate) fn settle(registry: &mut Registry, requests: &mut Vec<Request>, drain
             false
         });
         registry.remove(&drain.entries);
+        removed.extend(&drain.entries);
         let _ = drain.reply.send(Ok(()));
         false
     });
+    removed
 }
 
 pub(crate) fn next_deadline(drains: &[Drain]) -> Option<Instant> {

@@ -33,6 +33,7 @@ export default defineConfig({
 						{ slug: 'server/grpc' },
 						{ slug: 'server/http' },
 						{ slug: 'server/websocket' },
+						{ slug: 'server/cache' },
 						{ slug: 'server/api-compatibility' },
 					],
 				},

@@ -2,6 +2,8 @@
 mod admin;
 #[path = "engine/async_engine.rs"]
 mod async_engine;
+#[path = "engine/cache.rs"]
+mod cache;
 mod common;
 #[path = "engine/lifecycle.rs"]
 mod lifecycle;

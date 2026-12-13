@@ -1,5 +1,6 @@
-mod variants;
+mod cache;
 mod server;
+mod variants;
 
 pub use server::AdminServer;
 
@@ -71,6 +72,7 @@ fn router(engine: AsyncEngine, drain_timeout: Duration) -> Router {
         .route("/admin/models/{id}/reload", post(reload))
         .route("/admin/models/{id}/voices/{voice}", post(add_voice).delete(remove_voice).layer(DefaultBodyLimit::max(RECORDING_BYTES)))
         .merge(variants::routes())
+        .merge(cache::routes())
         .with_state(Admin { engine, drain_timeout })
 }
 

@@ -33,6 +33,9 @@ admin:
 metrics:
   enabled: true
   address: 0.0.0.0:9184
+cache:
+  enabled: true
+  max_bytes: 1048576
 models:
   - id: stub
     model: stub

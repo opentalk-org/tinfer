@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use crossbeam_channel::{Receiver, Sender, bounded};
 
+use super::cache::{Cache, Query};
 use super::caller::{Call, Tokenized};
 use super::lifecycle::{Instance, InstanceInfo};
 use crate::markup::Input;
@@ -65,6 +66,7 @@ pub(crate) enum Message {
     Close(u64, Sender<Result<()>>),
     Complete(Call, Result<Vec<Result<StepOutput>>>),
     Tokens(Vec<Tokenized>),
+    Cache(Query),
     Stop(Sender<Result<()>>),
 }
 
@@ -90,7 +92,8 @@ impl Engine {
         let batch_wait = Duration::from_millis(config.engine.engine_timeout_ms);
         let defaults = config.defaults.stream_params();
         let coordinator_tx = tx.clone();
-        let join = std::thread::spawn(move || super::coordinator::coordinate(instances, rx, coordinator_tx, batch_wait));
+        let cache = config.cache.enabled.then(|| Cache::new(config.cache.max_bytes));
+        let join = std::thread::spawn(move || super::coordinator::coordinate(instances, rx, coordinator_tx, batch_wait, cache));
         Ok(Self { tx, join: Arc::new(Mutex::new(Some(join))), defaults })
     }
 
@@ -160,6 +163,11 @@ impl Engine {
         let chunks = stream.collect_audio()?;
         stream.close()?;
         AudioChunk::merge(chunks)
+    }
+
+    /// Asks the coordinator and waits for its answer.
+    pub(super) fn ask<T>(&self, message: impl FnOnce(Sender<Result<T>>) -> Message) -> Result<T> {
+        request(&self.tx, message)
     }
 
     pub fn stop(&self) -> Result<()> {

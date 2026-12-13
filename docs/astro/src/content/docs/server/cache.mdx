@@ -1,0 +1,66 @@
+---
+title: Speech cache
+description: Audio of repeated requests kept in memory, and the admin endpoints that list and drop it.
+---
+
+The server keeps the audio of whole requests in host memory and answers a request that is
+asked for again without running the model. This is separate from a model's own cache, which
+the model's settings size.
+
+```yaml
+cache:
+  enabled: true
+  max_bytes: 6442450944
+```
+
+`max_bytes` bounds the memory of the kept audio. Audio is held as 16-bit samples at the
+model's rate, about 48 kB per second at 24 kHz, so 6 GiB holds roughly 35 hours. Beyond the
+budget the least recently used entry is dropped. The cache is empty after a restart.
+
+## What is cached
+
+A request is looked up when its whole text reaches the engine at once: gRPC `Synthesize` and
+`SynthesizeStream`, and the HTTP stream endpoints. WebSocket streams and
+`SynthesizeIncremental` are never cached, as their text arrives in parts.
+
+Two requests share an entry when they name the same model and variant, voice, language,
+alignment kind, model settings (the seed among them) and input, markup included. The output
+format is not part of it: one entry serves every format.
+
+A request is kept the second time it is asked for, and answered from the cache from the third
+time on. A stream that was cancelled or failed is not kept. A request without a seed is kept
+like any other, so its first kept take is the one served until the entry is dropped.
+
+An answer from the cache carries the same audio chunks, alignments, marks and breaks as the
+rendering it was kept from, all at once. Its samples are the 16-bit ones of that rendering.
+
+Entries are dropped on their own when their model is reloaded or unloaded, and when a voice
+or variant they use is added, replaced or removed.
+
+## Admin endpoints
+
+On the admin address:
+
+- `GET /admin/cache` lists the entries, the most recently used first, with `bytes` in use
+  and `max_bytes`. Each entry has `id`, `model`, `voice`, `language`, `text`, `settings`,
+  `alignment`, `audio_seconds`, `bytes`, `hits` and `last_used_unix_ms`.
+- `DELETE /admin/cache/{id}` drops one entry; the next request for it is rendered anew and
+  kept again. `404` when there is no such entry.
+- `DELETE /admin/cache` drops every entry; `?model=` and `?voice=` narrow it to a model
+  (`model` or `model/variant`), a voice, or both. The response is `{"removed": N}`.
+
+With the cache disabled, listing and dropping one entry answer `422`.
+
+## Metrics
+
+| Metric | Meaning |
+| --- | --- |
+| `tinfer_speech_cache_lookups_total{outcome}` | whole requests looked up, `hit` or `miss` |
+| `tinfer_speech_cache_inserts_total` | requests whose audio was kept |
+| `tinfer_speech_cache_evictions_total` | entries dropped to stay within `max_bytes` |
+| `tinfer_speech_cache_bytes` | memory the entries take |
+| `tinfer_first_audio_seconds{source}` | first audio of a stream, `generated` by a model or `cached` |
+| `tinfer_first_audio_max_seconds` | longest first audio of a generated stream in the last two minutes |
+
+The capacity benchmark turns the cache off: its script repeats its lines, and cached audio
+would count as generated.
