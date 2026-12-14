@@ -1,5 +1,5 @@
-import type { Annotation } from "../../../shared/protocol";
 import type { PcmStore } from "../../audio/pcm-store";
+import { displayAnnotations, type DisplayAnnotation } from "../../state/annotations";
 import type { Chunk, Run } from "../../state/run-model";
 import type { Theme } from "../../theme/tokens";
 
@@ -17,10 +17,10 @@ export interface Lane {
   label: string;
   top: number;
   height: number;
-  items: Annotation[];
+  items: DisplayAnnotation[];
 }
 
-export type Target = { lane: LaneKind; chunk: Chunk } | { lane: LaneKind; annotation: Annotation };
+export type Target = { lane: LaneKind; chunk: Chunk } | { lane: LaneKind; annotation: DisplayAnnotation };
 
 /** Everything one frame is drawn from. */
 export interface Scene {
@@ -42,21 +42,23 @@ const HEIGHTS: Record<LaneKind, number> = { ruler: 22, audio: 76, chunks: 24, wo
 const LABELS: Record<LaneKind, string> = { ruler: "", audio: "Audio", chunks: "Chunks", word: "Words", character: "Characters", phoneme: "Phonemes", events: "Events" };
 
 /** Where an item of `lane` ends, in µs. A word sent while still being said has no end and runs to the next word; an event without an end is a point. */
-export function endOf(lane: Lane, item: Annotation): number {
+export function endOf(lane: Lane, item: DisplayAnnotation): number {
+  if (item.endUs !== undefined) return item.endUs;
   const next = lane.kind === "events" ? undefined : lane.items[lane.items.indexOf(item) + 1];
-  return item.endUs ?? next?.startUs ?? item.startUs ?? 0;
+  return next?.startUs ?? item.startUs ?? 0;
 }
 
 /** The lanes a run needs: audio and chunks always, one per annotation kind that arrived. */
-export function lanesOf(run: Run): Lane[] {
-  const of = (kinds: string[]) => run.annotations.filter((annotation) => kinds.includes(annotation.kind));
-  const optional: [LaneKind, Annotation[]][] = [
+export function lanesOf(run: Pick<Run, "annotations" | "reported" | "chunks">): Lane[] {
+  const annotations = displayAnnotations(run);
+  const of = (kinds: string[]) => annotations.filter((annotation) => kinds.includes(annotation.kind));
+  const optional: [LaneKind, DisplayAnnotation[]][] = [
     ["word", of(["word"])],
     ["character", of(["character"])],
     ["phoneme", of(["phoneme"])],
     ["events", of(["mark", "break", "action", "viseme"])],
   ];
-  const kinds: [LaneKind, Annotation[]][] = [["ruler", []], ["audio", []], ["chunks", []], ...optional.filter(([, items]) => items.length > 0)];
+  const kinds: [LaneKind, DisplayAnnotation[]][] = [["ruler", []], ["audio", []], ["chunks", []], ...optional.filter(([, items]) => items.length > 0)];
   let top = 0;
   return kinds.map(([kind, items]) => {
     const lane = { kind, label: LABELS[kind], top, height: HEIGHTS[kind], items };

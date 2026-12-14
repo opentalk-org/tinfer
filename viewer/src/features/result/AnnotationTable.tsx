@@ -2,6 +2,7 @@ import styled from "styled-components";
 
 import type { Annotation } from "../../../shared/protocol";
 import { player } from "../../audio/player";
+import { displayAnnotations } from "../../state/annotations";
 import type { Run } from "../../state/run-model";
 import { Mono, Scroll } from "../../ui/layout";
 
@@ -51,13 +52,13 @@ export function AnnotationTable({ run }: { run: Run }) {
           </tr>
         </thead>
         <tbody>
-          {run.annotations.map((item, index) => (
+          {displayAnnotations(run).map((item, index) => (
             <tr key={index} onClick={() => player.seek((item.startUs ?? 0) / 1e6)}>
               <td><Kind>{item.kind}</Kind></td>
               <td>{item.value}</td>
               <td><Mono>{seconds(item.startUs)}</Mono></td>
-              <td><Mono>{seconds(item.endUs)}</Mono></td>
-              <td><Mono>{length(item)}</Mono></td>
+              <td title={item.estimatedEnd ? "Estimated end" : undefined}><Mono>{item.estimatedEnd && "≈"}{seconds(item.endUs)}</Mono></td>
+              <td title={item.estimatedEnd ? "Estimated length" : undefined}><Mono>{item.estimatedEnd && "≈"}{length(item)}</Mono></td>
               <td><Mono>{item.sources.map((source) => `${source.start}–${source.end}`).join(" ") || "—"}</Mono></td>
               <td><Kind>{item.provenance}</Kind></td>
             </tr>

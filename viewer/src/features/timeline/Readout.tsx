@@ -43,7 +43,7 @@ export function Readout({ target, x, y, span, flip }: Props) {
         ]
       : [
           ["Start", seconds(target.annotation.startUs)],
-          ["End", seconds(target.annotation.endUs)],
+          [target.annotation.estimatedEnd ? "Estimated end" : "End", seconds(target.annotation.endUs)],
           ["Source", target.annotation.provenance],
         ];
   const title = "chunk" in target ? `Chunk ${target.chunk.index + 1}` : `${target.annotation.kind} · ${target.annotation.value}`;
